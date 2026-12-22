@@ -10,6 +10,7 @@ import time
 import tkinter as tk
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from math import ceil
 from pathlib import Path
 from tkinter import messagebox, simpledialog
@@ -23,7 +24,7 @@ from match_patterns import MatchPatterns, minute_summary
 from situasi import openness_text, plain
 import ringkasan
 from chance_tracker import GoalWatch, goal_text
-from scoreboard_reader import TEAM_CODES, BoardReader, LayoutFinder, board_crops, kit_order, load_profile
+from scoreboard_reader import TEAM_CODES, BoardReader, LayoutFinder, board_crops, kit_order, load_profile, misread
 from scoreboard_reader import read_clock as read_board_clock
 
 from window_capture import VideoSource
@@ -624,9 +625,11 @@ class ScoreTracker:
         self.left_at = seen
 
     def other_match(self,names,total,now):
-        """Both names are known teams and they stay different from this match."""
+        """Both names stay different from this match."""
         old = set(self.names)
-        if len(old)<2 or not set(names)<=TEAM_CODES or set(names)==old:
+        known = set(names)<=TEAM_CODES
+        if (len(old)<2 or set(names)==old or
+                not known and (old&set(names) or not all(re.fullmatch("[A-Z]{3}",n) for n in names))):
             self._other = None
             return False
         jumped = clock_jumped(self._clock_seconds,total,now-(self.clock_seen if self.clock_seen is not None else now))
@@ -637,8 +640,8 @@ class ScoreTracker:
             first,count,jumps = now,0,0
         count,jumps = count+1,jumps+jumped
         self._other = names,first,now,count,jumps,total
-        if shared:
-            # One name may be a misreading, so the clock has to agree twice.
+        if shared or not known:
+            # A name may be a misreading, so the clock has to agree twice.
             return jumps>=2
         rested = self._last_transition is not None and now-self._last_transition<30
         return count>=2 and (rested or jumps>=2) or count>=3 and now-first>=4
@@ -739,6 +742,9 @@ class ScoreTracker:
         now = time.monotonic() if now is None else now
         names = values.get("nama_1"),values.get("nama_2")
         complete = all(names) and names[0]!=names[1]
+        if complete and all(self.names) and names!=self.names and all(
+                a==b or misread(a,b) for a,b in zip(self.names,names)):
+            self.names = names
         changed = complete and all(old and old!=new for old,new in zip(self.names,names))
         clock = values.get("menit")
         total = int(clock[:-3])*60+int(clock[-2:]) if clock else None
@@ -1771,7 +1777,11 @@ def main():
         help="Simpan crop skor/menit, nilai beda gambar skor, dan teks OCR menit ke rekaman/debug_ocr/ tiap 10 detik.",
     )
     parser.add_argument("--debug-analisis",action="store_true",help="Tampilkan perubahan visual, kamera dan tempo mentah.")
+    parser.add_argument("--rekam",action="store_true",
+                        help="Mode layar: simpan gambar permainan ke rekaman/latihan/ sebagai bahan latihan pengenal bola.")
     args = parser.parse_args()
+    if args.rekam and args.source:
+        parser.error("--rekam hanya untuk mode layar, tanpa --sumber.")
     DEBUG_ANALYSIS = args.debug_analisis
     if args.fps < 1 or args.jendela < 5:
         parser.error("FPS minimal 1 dan jendela tempo minimal 5 detik.")
@@ -1890,7 +1900,14 @@ def main():
     tempo = TempoTracker(window_sec=args.jendela)
     analyzer = MatchAnalyzer(window_sec=max(60.0, args.jendela * 4))
 
-    with mss.MSS() as capture, ThreadPoolExecutor(max_workers=1) as executor, AnalysisLogger(args.log) as logger:
+    if args.rekam:
+        from rekam_latihan import TrainingRecorder
+        saving = TrainingRecorder()
+        print(f"Perekam latihan aktif: {saving.folder}",flush=True)
+    else:
+        saving = nullcontext()
+    with (mss.MSS() as capture, ThreadPoolExecutor(max_workers=1) as executor, AnalysisLogger(args.log) as logger,
+          saving as recorder):
         source = VideoSource(capture,area)
         clock = ReportClock(players[0],tempo,logger,time.monotonic(),score_tracker)
         clock.run(root,dashboard.show_report)
@@ -2113,6 +2130,9 @@ def main():
                     logger=logger, score_tracker=score_tracker, players=players,
                     rgb=np.asarray(screenshot)[:, :, 2::-1],
                 )
+                if recorder:
+                    recorder.observe(np.asarray(screenshot)[:, :, 2::-1],frame_time,players[0],logger.match_number,
+                                     score_tracker.clock,"-".join(map(str,score_tracker.score or ())))
                 if score > 18.0 and not was_large:
                     debug_print(f"{time.strftime('%H:%M:%S')} - {label} ({score:.1f}%)", flush=True)
                 was_large = score > 18.0

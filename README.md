@@ -65,7 +65,8 @@ Bola yang tertutup pemain masih sering tidak terbaca.
 
 - Dilatih juga dengan cuplikan SABA (Ghana lawan Rumania), termasuk bola yang menempel di kaki.
 - Bola yang bentuknya sudah jelas tidak lagi ditolak hanya karena diam atau tidak punya bayangan.
-- Kalau belum ada bola yang jelas, aplikasi mencari di sekitar kaki pemain.
+- Kalau belum ada bola yang jelas, aplikasi mencari di sekitar kaki pemain, lalu di seluruh lapangan.
+- Dilatih ulang dengan sekitar 800 contoh dari dua laga SABA (POL-NOR dan PSG-VAL), termasuk titik penalti, bendera sudut, dan sepatu sebagai contoh bukan bola. Diuji silang antar laga, tebakan salah turun lebih dari separuh.
 
 ## Posisi di lapangan
 
@@ -168,6 +169,16 @@ Perlu paling sedikit 30 gol, sebaiknya 100, sebelum hasilnya bisa disimpulkan.
 - Aplikasi mempelajari sendiri letak papan skor dalam sekitar 6 detik. Kalau papan itu hilang setelah kamera berpindah, tayangan dianggap ulangan dan semua hitungan berhenti sampai papan muncul lagi.
 - Tayangan ulang yang tetap menampilkan papan skor yang sama tidak bisa dikenali dengan cara ini.
 - Kalau letak video bergeser, papan skor dipelajari ulang. Kalau jam pertandingan ternyata terus berjalan, status "Dugaan replay" dibatalkan.
+
+## Rekam bahan latihan bola
+
+```powershell
+.venv\Scripts\python.exe monitor_video.py --log auto --rekam
+```
+
+- Menyimpan setiap gambar yang dianalisis selama permainan ke `rekaman/latihan/<waktu>_laga<nomor>/`. Jeda, tayangan ulang, dan video yang membeku tidak disimpan. Tidak ada yang dikirim ke luar komputer.
+- `daftar.csv` di folder yang sama mencatat waktu, menit, skor, dan perkiraan letak bola. Perkiraan itu belum tentu benar dan harus diperiksa sebelum dipakai melatih.
+- Sekitar 100 MB per laga. Berhenti sendiri kalau folder `latihan` mencapai 3 GB atau sisa disk kurang dari 5 GB; analisis tetap jalan.
 
 ## Ringkasan pertandingan
 

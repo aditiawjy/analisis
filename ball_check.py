@@ -1,6 +1,6 @@
 """Small local classifier: is the bright spot at this position a football?
 
-Trained on hand-checked crops from two games. The model is a plain numpy
+Trained on hand-checked crops from several games. The model is a plain numpy
 archive (RBF support vectors), so nothing is downloaded or executed.
 """
 from functools import lru_cache
@@ -109,6 +109,48 @@ class BallCheck:
         spots = spots[:limit]
         best = max(((value,x,y) for value,(x,y) in zip(self.scores(source,spots),spots)),default=None)
         return [(best[1],best[2],.85)] if best and best[0]>=AT_FEET else []
+
+    def sweep(self,source,limit=90):
+        """Look over the whole pitch for a ball far from any player."""
+        spots = small_spots(source)[:limit]
+        found = sorted(((value,x,y) for value,(x,y) in zip(self.scores(source,spots),spots)
+                        if value>=AT_FEET),reverse=True)
+        kept = []
+        for _,x,y in found:
+            if len(kept)<3 and all(abs(x-a)>=5 or abs(y-b)>=5 for a,b,_ in kept):
+                kept.append((x,y,.85))
+        return kept
+
+
+def small_spots(source):
+    """Small bright peaks on grass, brightest first, in 640x360 coordinates."""
+    h,w = source.shape[:2]
+    sx,sy = w/640,h/360
+    red,green,blue = cv2.split(source)
+    sides = cv2.max(red,blue)
+    low = cv2.min(cv2.min(red,green),blue)
+    # The surroundings change slowly, so half the size is enough for them.
+    half = w//2,h//2
+    around = cv2.resize(cv2.medianBlur(cv2.resize(low,half,interpolation=cv2.INTER_AREA),11),(w,h))
+    lift = cv2.subtract(cv2.GaussianBlur(low,(3,3),0),around)
+    grass = cv2.threshold(cv2.resize(cv2.subtract(green,sides),half,interpolation=cv2.INTER_AREA),10,255,cv2.THRESH_BINARY)[1]
+    grass = cv2.resize(cv2.blur(grass,(13,13)),(w,h))
+    peaks = cv2.compare(lift,cv2.max(cv2.dilate(lift,np.ones((5,5),np.uint8)),23),cv2.CMP_GE)
+    v,u = np.nonzero(cv2.bitwise_and(peaks,cv2.compare(grass,115,cv2.CMP_GT)))
+    lift = lift.astype(np.float32)
+    inside = (v>45*sy)&(v<345*sy)&(u>8)&(u<w-9)&(v>8)&(v<h-9)
+    # The two player name panels in the bottom corners.
+    inside &= ~((v>316*sy)&((u<180*sx)|(u>460*sx)))
+    v,u = v[inside],u[inside]
+    # A line stays bright on two opposite sides, a ball does not.
+    reach = 7
+    half = lift[v,u]/2
+    line = np.zeros(len(v),bool)
+    for a,b in ((0,reach),(reach,0),(5,5),(5,-5),(3,6),(6,3),(3,-6),(6,-3)):
+        line |= (lift[v+a,u+b]>half)&(lift[v-a,u-b]>half)
+    v,u = v[~line],u[~line]
+    order = np.argsort(-lift[v,u],kind="stable")
+    return [(float(u[i]/sx),float(v[i]/sy)) for i in order]
 
 
 @lru_cache(maxsize=1)

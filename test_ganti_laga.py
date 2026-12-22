@@ -47,6 +47,20 @@ class SwitchTests(unittest.TestCase):
         self.assertFalse(self.b.observe_board(row("GER","ITA","12:00"),120))
         self.assertTrue(self.b.observe_board(row("GER","ITA","12:10"),122))
 
+    def test_unlisted_clubs_need_the_clock(self):
+        for t in (120,122,124,126):
+            self.assertFalse(self.b.observe_board(row("BAR","RMA",None,(0,1)),t))
+        self.assertFalse(self.b.observe_board(row("BAR","RMA","12:00"),128))
+        self.assertTrue(self.b.observe_board(row("BAR","RMA","12:10"),130))
+        self.assertEqual(self.b.names,("BAR","RMA"))
+
+    def test_misread_club_is_corrected_without_a_new_match(self):
+        self.b.names = "PSS","VAL"
+        self.assertFalse(self.b.observe_board(row("PSG","VAL","69:50",(2,0)),103))
+        self.assertEqual((self.b.names,self.b.score),(("PSG","VAL"),(2,0)))
+        self.assertFalse(self.b.observe_board(row("PSS","VAL","69:58",(2,0)),105))
+        self.assertEqual(self.b.names,("PSG","VAL"))
+
     def test_release_then_other_match_is_a_new_one(self):
         self.b.release()
         self.b.release()

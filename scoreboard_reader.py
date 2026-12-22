@@ -26,7 +26,15 @@ LAYOUTS = {
 TEAM_CODES = set("ALB ALG ARG AUS AUT BEL BIH BOL BRA BUL CAN CHI CHN CIV CMR COL CRC CRO CZE DEN "
                  "ECU EGY ENG ESP FIN FRA GEO GER GHA GRE HUN IRL IRN IRQ ISL ISR ITA JPN KOR KSA "
                  "MAR MEX NED NGA NIR NOR NZL PAN PAR PER POL POR QAT ROU RSA RUS SCO SEN SRB SUI "
-                 "SVK SVN SWE THA TUN TUR UAE UKR URU USA VEN WAL".split())
+                 "SVK SVN SWE THA TUN TUR UAE UKR URU USA VEN WAL "
+                 # Clubs seen on a real board. Add a code only once it was seen.
+                 "PSG VAL".split())
+
+
+def misread(text,code):
+    """An unknown name one letter away from a known one, like PSS for PSG."""
+    return (text not in TEAM_CODES and code in TEAM_CODES and len(text)==len(code)
+            and sum(a!=b for a,b in zip(text,code))==1)
 
 
 def profile_path(layout):
@@ -547,6 +555,7 @@ class BoardReader:
         corrected = text.translate(str.maketrans("10","IO"))
         if corrected in TEAM_CODES and corrected in votes:
             text = corrected
+        text = next((v for v in votes if misread(text,v)),text)
         votes.append(text)
         counts = Counter(votes)
         # A short, clipped code must not win over a full observed abbreviation.
@@ -604,6 +613,9 @@ class BoardReader:
                     values[key] = read_clock(self.executable,crop,last_seconds)
                     continue
                 text = str(match) if match is not None else read_text(self.executable,crop,key)
+                if key.startswith("nama"):
+                    # The colour strip beside the name reads as "POL |" or "POL. |".
+                    text = re.sub(r"^[^A-Z0-9]+|[^A-Z0-9]+$","",text)
                 if key.startswith("nama") and len(text)<=4 and text not in TEAM_CODES and np.ptp(crop)>=40:
                     alt = read_text(self.executable,crop,key,175)
                     if alt in TEAM_CODES and (not text or text in alt or

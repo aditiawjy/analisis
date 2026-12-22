@@ -441,7 +441,7 @@ class BodyTracker:
         if check:
             balls = check.filter(picture,balls,[(x,y) for x,y,_ in airborne])
             if not any(score>=.85 for *_,score in balls):
-                balls.extend(check.at_feet(picture,rows))
+                balls.extend(check.at_feet(picture,rows) or check.sweep(picture))
         self.ball.update(balls,now,self.shift,search if rows else None,rgb,rows,self.pitch.view,self.pitch.outline,
                          verify=(lambda x,y:check(picture,x,y)>=ball_check.REJECT) if check else None,
                          sure=(lambda x,y:check(picture,x,y)>=ball_check.SURE) if check else None)

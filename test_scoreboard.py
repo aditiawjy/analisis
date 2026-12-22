@@ -56,6 +56,20 @@ class BoardTests(unittest.TestCase):
         board.observe_clock("58:42",10)
         self.assertEqual(board.clock,"58:42")
 
+    def test_colour_strip_beside_the_name_is_not_a_letter(self):
+        # POL-NOR: "POL |" was refused for two minutes.
+        crop = np.random.default_rng(1).integers(0,255,(13,26,3),np.uint8)
+        for noisy in ("POL |","POL. |","POL,","| POL"):
+            reader = BoardReader("tesseract")
+            with patch("scoreboard_reader.read_text",return_value=noisy):
+                first = reader.read({"nama_1":crop},0)
+                second = reader.read({"nama_1":crop},2)
+            self.assertEqual((first.get("nama_1"),second.get("nama_1")),(None,"POL"))
+
+    def test_known_club_wins_over_a_misread_letter(self):
+        reader = BoardReader("tesseract")
+        self.assertEqual([reader.vote_name("nama_1",t) for t in ("PSS","PSG","PSS","PSS")],[None,None,"PSG","PSG"])
+
     def test_eight_read_as_three_keeps_the_clock(self):
         board = ScoreTracker()
         for t in range(0,40,2):
