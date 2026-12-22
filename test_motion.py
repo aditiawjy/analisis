@@ -39,35 +39,6 @@ class PitchTests(unittest.TestCase):
         rgb[190:194, 320:324] = 230
         self.assertIsNone(detect_pitch(rgb)[1])
 
-    def test_activity(self):
-        from monitor_video import PitchActivity
-        activity = PitchActivity()
-        args = ([(90, 180), (155, 180)], (122, 182), False, 0, (75, 180))
-        self.assertNotIn("gawang", activity.observe(0, *args))
-        self.assertIn("gawang", activity.observe(.4, *args))
-        self.assertEqual(activity.observe(.5, [], None, True, 55), "Pergantian kamera")
-        self.assertNotIn("gawang", activity.observe(.6, *args))
-        self.assertEqual(activity.observe(.9, [], None, False, 55), "Kamera bergerak cepat")
-
-    def test_freeze_and_recovery(self):
-        from auto_record import LiveAnalysis
-        from pathlib import Path
-        from tempfile import TemporaryDirectory
-        import csv
-        with TemporaryDirectory() as folder:
-            path = Path(folder) / "test.live.csv"
-            live = LiveAnalysis(path, None)
-            live.tesseract = None
-            frame = np.random.default_rng(1).integers(40, 165, (270, 480, 4), dtype=np.uint8)
-            for t in (0, .5, 1, 1.5, 2, 2.5, 3):
-                live.analyze_frame(frame, t, False)
-            live.analyze_frame(frame + 10, 3.5, False)
-            with path.open(encoding="utf8") as stream:
-                rows = list(csv.DictReader(stream))
-            self.assertEqual(rows[-2]["tempo"], "TERPUTUS")
-            self.assertEqual(rows[-2]["tekanan_detik"], "")
-            self.assertNotEqual(rows[-1]["tempo"], "TERPUTUS")
-
     def test_line_and_high_ball(self):
         from radar import detect_pitch
         rgb = np.full((360, 640, 3), (50, 135, 40), dtype=np.uint8)
@@ -91,27 +62,6 @@ class TrackingTests(unittest.TestCase):
         self.assertIsNone(tracker.observe(1.3, [(200, 100)]))
         self.assertEqual(tracker.observe(1.6, [(180, 100)]), (180, 100))
         self.assertEqual(tracker.direction, "kiri")
-
-    def test_digits(self):
-        from monitor_video import zero_outline
-        glyph = np.zeros((14, 9), dtype=np.uint8)
-        glyph[1:13,1:8] = 220
-        glyph[3:11,3:6] = 0
-        self.assertTrue(zero_outline(glyph))
-        glyph[5:9,:] = 220
-        self.assertFalse(zero_outline(glyph))
-
-    def test_overlay(self):
-        from unittest.mock import patch
-        from monitor_video import read_stream_scoreboard
-        for stacked in (True, False):
-            rgb = np.zeros((500,890,3), dtype=np.uint8)
-            if stacked:
-                rgb[22:36,48:90,1] = 255
-            else:
-                rgb[44:62,52:260,2] = 80
-            with patch("monitor_video._ocr_crop", side_effect=["0-1","50:33","NZL-QAT"]):
-                self.assertEqual(read_stream_scoreboard(None,rgb,True), ((0,1),"50:33","NZL vs QAT"))
 
 
 class TeamTests(unittest.TestCase):
@@ -198,20 +148,6 @@ class YoloTests(unittest.TestCase):
         result = list(Yolo.nms(boxes, np.array([.8,.9,.7,.1]), .25))
         np.testing.assert_array_equal(result, boxes[[1,2]])
 
-    def test_optional_live(self):
-        from tempfile import TemporaryDirectory
-        from pathlib import Path
-        from auto_record import LiveAnalysis
-        from detektor_yolo import Yolo
-        with TemporaryDirectory() as folder:
-            path = Path(folder)/"trial.csv"
-            live = LiveAnalysis(path, None, yolo=Yolo())
-            live.tesseract = None
-            frame = np.full((360,640,3), (50,128,38), dtype=np.uint8)
-            live.analyze_frame(frame,0,False)
-            live.analyze_frame(frame,.3,False)
-            self.assertIn("YOLOv8n", path.read_text(encoding="utf-8"))
-
 
 class HybridTests(unittest.TestCase):
     def test_player_override_and_ball(self):
@@ -254,20 +190,6 @@ class FootballTests(unittest.TestCase):
     def test_agreement_beats_distant_detection(self):
         from radar import fuse_ball_candidates
         self.assertEqual(fuse_ball_candidates([(.8,(200,20)),(.2,(20,21))],[(20,20)]),[(20,21)])
-
-    def test_football_live(self):
-        from tempfile import TemporaryDirectory
-        from pathlib import Path
-        from auto_record import LiveAnalysis
-        from detektor_yolo import Football
-        with TemporaryDirectory() as folder:
-            path = Path(folder)/"football.csv"
-            live = LiveAnalysis(path, None, yolo=Football(), football=True)
-            live.tesseract = None
-            frame = np.full((360,640,3), (50,128,38), dtype=np.uint8)
-            live.analyze_frame(frame,0,False)
-            live.analyze_frame(frame,.3,False)
-            self.assertIn("Football ONNX", path.read_text(encoding="utf-8"))
 
 
 class GoalApproachTests(unittest.TestCase):

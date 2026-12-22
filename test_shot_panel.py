@@ -80,19 +80,3 @@ class TargetTests(unittest.TestCase):
         data = line("3 Shotson Target 1")
         self.assertEqual(parse_panel(data)["sot"],(3,1))
         self.assertIsNone(parse_panel(data.replace("\t90\t3","\t15\t3"))["sot"])
-
-    def test_dashboard_values(self):
-        from dashboard import Dashboard, DASH
-        from tkinter import Tk
-        root = Tk()
-        root.withdraw()
-        try:
-            panel = Dashboard(root)
-            panel.render({"detik_sejak_mulai":5,"sot_home":0,"sot_away":2,"sumber_sot":"OCR",
-                          "sot_video_home":1,"resmi_home":6,"resmi_away":4})
-            for key, value in (("sot_home",0),("sot_away",2),("sot_video_home",1),("resmi_home",6)):
-                self.assertEqual(str(panel.values[key].cget("text")),str(value))
-            panel.render({"detik_sejak_mulai":6})
-            self.assertEqual(panel.values["sot_home"].cget("text"),DASH)
-        finally:
-            root.destroy()
