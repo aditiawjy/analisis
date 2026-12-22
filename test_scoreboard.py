@@ -56,6 +56,24 @@ class BoardTests(unittest.TestCase):
         board.observe_clock("58:42",10)
         self.assertEqual(board.clock,"58:42")
 
+    def test_eight_read_as_three_keeps_the_clock(self):
+        board = ScoreTracker()
+        for t in range(0,40,2):
+            board.observe_clock(f"82:{t:02d}",t)
+        for t in range(48,60,2):
+            board.observe_clock(f"33:{t-46:02d}",t)
+        self.assertEqual(board.clock,"83:12")
+        board.observe_clock("83:16",60)
+        self.assertEqual(board.clock,"83:16")
+
+    def test_wrong_start_does_not_hold_the_clock_forever(self):
+        board = ScoreTracker()
+        for t in range(0,6,2):
+            board.observe_clock(f"33:{t:02d}",t)
+        for t in range(6,40,2):
+            board.observe_clock(f"83:{t:02d}",t)
+        self.assertEqual(board.clock,"83:38")
+
     def test_mapping_requires_consensus_and_respects_manual_override(self):
         board = ScoreTracker()
         board.names = ("GER","UKR")
@@ -85,12 +103,12 @@ class BoardTests(unittest.TestCase):
         # Colours measured on a 681x383 video of GER-POL.
         profile = {"nama_1":(.1284,.0393,.1611,.073),"skor_1":(.1695,.0393,.1863,.073),
                    "nama_2":(.1284,.0768,.1611,.1086),"skor_2":(.1695,.0768,.1863,.1086)}
-        def board(*strips):
+        def board(*strips,rows=((21,29),(29,35))):
             image = np.full((383,681,3),(80,140,50),np.uint8)
             image[15:42,87:113] = 245
             image[15:42,113:128] = 22
             image[15:42,112] = 146
-            for (top,bottom),color in zip(((21,29),(29,35)),strips):
+            for (top,bottom),color in zip(rows,strips):
                 image[top:bottom,111] = color
             return image
         grey,red,blue = (107,104,102),(123,101,102),(100,104,124)
@@ -101,6 +119,10 @@ class BoardTests(unittest.TestCase):
         for strips in ((grey,grey),(red,red),(grey,blue)):
             self.assertIsNone(kit_order(board(*strips),profile,teams))
         self.assertIsNone(kit_order(board(grey,red),profile,("Gelap","Putih")))
+        # CZE-ITA: paler still, at the outer ends of the board.
+        ends = (15,21),(36,42)
+        self.assertEqual(kit_order(board((132,119,123),(105,110,104),rows=ends),profile,teams),1)
+        self.assertIsNone(kit_order(board((121,119,120),(108,110,106),rows=ends),profile,teams))
 
     @patch("scoreboard_reader.load_profile",return_value=None)
     def test_find_shifted_layouts_and_drop_missing_board(self,_):

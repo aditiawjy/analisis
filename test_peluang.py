@@ -171,6 +171,19 @@ class GoalTests(unittest.TestCase):
         play(self.p,86,95,False)
         self.assertEqual(self.score((1,0),95)["detik_sebelum_papan"],27)
 
+    def test_celebration_and_replays_of_a_whole_minute(self):
+        # CZE-ITA, 87th minute: the board returned 59 s after the goal.
+        play(self.p,0,39)
+        attack(self.p,40,"b")
+        play(self.p,40,41)
+        self.p.paused = "Dugaan replay"
+        play(self.p,42,91,False)
+        self.p.paused = ""
+        play(self.p,92,103)
+        self.p.board_order = 1
+        row = self.score((0,1),103)
+        self.assertEqual((row["tim"],row["detik_sebelum_papan"]),("b",65))
+
     def test_each_goal_once_and_order_of_the_board(self):
         play(self.p,0,40)
         self.p.board_order = -1

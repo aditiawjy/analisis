@@ -105,9 +105,11 @@ class ChanceTracker:
         for a,b in reversed(self.breaks):
             if a>seen or min(b or seen,seen)-a<3:
                 continue
-            # Celebration and replays follow each other closely. An earlier
-            # break, before open play or another attack, is not part of it.
-            if a<seen-60 or moment is not None and (moment-b>10 or any(b<=t<=moment for t in near)):
+            # Celebration and replays can last a minute, but must have ended
+            # recently. They follow each other closely: an earlier break,
+            # before open play or another attack, is not part of them.
+            if a<seen-150 or (b is not None and b<seen-60 if moment is None else
+                              moment-b>10 or any(b<=t<=moment for t in near)):
                 break
             moment = a
         if moment is None:

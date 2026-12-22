@@ -656,6 +656,7 @@ class ScoreTracker:
         self._clock_seconds = None
         self._clock_chain = []
         self._chain_time = None
+        self._clock_direct = self._clock_repairs = 0
         self._kit_votes = deque(maxlen=3)
         self.auto_mapping = {}
         self.rates = deque(maxlen=4)
@@ -680,6 +681,17 @@ class ScoreTracker:
         def limit(elapsed):
             speed = float(np.median(self.rates)) if len(self.rates)>=2 else 12.
             return min(180,max(15,elapsed*min(20,speed*1.8)+6))
+        # An 8 on a small board can read as a 3 for half a minute. The other
+        # digits still continue the clock, so take the tens from there. Not
+        # forever: the earlier readings may have been the wrong ones.
+        repaired = False
+        if (self.clock_seen is not None and total>=600 and 0<=now-self.clock_seen<=60
+                and self._clock_repairs<min(20,self._clock_direct)):
+            fixed = self._clock_seconds+(total-self._clock_seconds)%600
+            if fixed!=total and fixed-self._clock_seconds<=limit(now-self.clock_seen):
+                total,clock = fixed,f"{fixed//60:02d}:{fixed%60:02d}"
+                self._clock_repairs += 1
+                repaired = True
         if (self._clock_chain and 0<=now-self._chain_time<=12
                 and 0<=total-self._clock_chain[-1]<=limit(now-self._chain_time)):
             self._clock_chain.append(total)
@@ -697,6 +709,9 @@ class ScoreTracker:
                     self.rates.append(rate)
                 else:
                     self.rates.clear()
+            if not repaired:
+                self._clock_direct = self._clock_direct+1 if trusted else 1
+                self._clock_repairs = 0
             self.clock, self._clock_seconds = clock, total
             self.clock_seen = now
             self.estimated = None

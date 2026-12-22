@@ -37,61 +37,66 @@ def normalized(layout):
     return {k:(x/950,y/534,u/950,v/534) for k,(x,y,u,v) in LAYOUTS[layout].items()}
 
 
-NEUTRAL = {"Gelap","Putih"}
+PALE_GAP = 7
+# How strongly a pale (r, g, b) leans towards a kit colour. Black, white and
+# grey lean nowhere.
+LEAN = {"Merah":(1,-.5,-.5),"Biru":(-.5,-.5,1),"Hijau":(-.5,1,-.5),"Kuning":(.5,.5,-1),
+        "Oranye":(1,0,-1),"Gelap":(0,0,0),"Putih":(0,0,0)}
 
 
-def tint(color):
-    """Hue of a washed-out strip: a kit colour, "" for grey, None if unclear."""
-    r,g,b = map(float,color)
-    spread = max(r,g,b)-min(r,g,b)
-    if spread<=9:
-        return ""
-    if spread<14:
+def pale_strips(rgb,profile):
+    """Mean colour of the thin strip beside each name, None where there is none.
+
+    The strips are one or two pixels wide and sit higher or lower beside the
+    name from one match to the next.
+    """
+    h,w = rgb.shape[:2]
+    _,top,left,middle = profile["nama_1"]
+    _,below,_,bottom = profile["nama_2"]
+    if below-top<.7*(middle-top):
         return None
-    if r>=max(g,b) and abs(g-b)<=.4*spread:
-        return "Merah"
-    if b>=max(r,g):
-        return "Biru"
-    if g>=max(r,b) and min(r,g)-b<.6*spread:
-        return "Hijau"
-    if min(r,g)-b>=.75*spread:
-        return "Kuning"
-    return "Oranye" if r>g>b else None
+    first,last = round(w*left)-1,round(w*profile["skor_1"][0])+1
+    border = h*(middle+below)/2
+    rows = []
+    for y in range(max(0,round(h*top)),min(h,round(h*bottom)+1)):
+        line = rgb[y,first:last].astype(float)
+        light = line.mean(axis=1)
+        # A dark dip between the white panel and the pale divider.
+        dips = [i for i in range(1,len(light)-1)
+                if light[i]>60 and light[:i].max()>light[i]+25 and light[i+1:].max()>light[i]+12]
+        if dips:
+            i = min(dips,key=lambda i:light[i])
+            rows.append((y,i,line[i]))
+    if not rows:
+        return None
+    column = Counter(i for _,i,_ in rows).most_common(1)[0][0]
+    halves = [[c for y,i,c in rows if i==column and (y<border)==upper] for upper in (True,False)]
+    return [np.mean(half,axis=0) if len(half)>=3 else None for half in halves]
 
 
 def faint_order(rgb,profile,teams):
-    """Order from the hue of strips one or two pixels wide.
+    """Order from the difference between two strips too pale to name.
 
-    A small video blends each strip with the white panel, so its colour is too
-    pale to name. Its hue still tells a red team from a grey strip.
+    A small video blends each strip with the white panel, but the strip of a
+    red team still stays redder than the other one.
     """
-    h,w = rgb.shape[:2]
-    _,top,left,bottom = profile["nama_1"]
-    below = profile["nama_2"][1]
-    tall = bottom-top
-    if below-top<.7*tall:
+    strips = pale_strips(rgb,profile)
+    if not strips or all(c is None for c in strips) or any(team not in LEAN for team in teams):
         return None
-    middle = (bottom+below)/2
-    first,last = round(w*left)-1,round(w*profile["skor_1"][0])+1
-    def strip(a,b):
-        area = rgb[round(h*(middle+a*tall)):round(h*(middle+b*tall))+1,first:last]
-        if not area.size:
+    first,second = (np.array(LEAN[team]) for team in teams)
+    leans = [[0. if c is None else float(c@axis) for axis in (first,second)] for c in strips]
+    gap = (leans[0][0]-leans[0][1])-(leans[1][0]-leans[1][1])
+    if abs(gap)<PALE_GAP:
+        return None
+    order = 1 if gap>0 else -1
+    # Every coloured team must show some of its own colour, the others none.
+    for team,axis,lean,color in zip(teams,(0,1),leans[::order],strips[::order]):
+        if any(LEAN[team]):
+            if lean[axis]<PALE_GAP/2:
+                return None
+        elif color is not None and np.ptp(color)>2*PALE_GAP:
             return None
-        columns = area.mean(axis=0)
-        light = columns.mean(axis=1)
-        # The strip is a dark dip between the panel and the pale divider.
-        dips = [i for i in range(1,len(light)-1)
-                if light[:i].max()>light[i]+25 and light[i+1:].max()>light[i]+12]
-        return tint(columns[min(dips,key=lambda i:light[i])]) if dips else ""
-    # Video compression lets colour bleed across the border between the strips.
-    # A colour is strongest close to it, while grey is only pure further away.
-    hues = [strip(*near) or (None if strip(*far) else strip(*far))
-            for near,far in (((-.4,-.1),(-.5,-.2)),((.1,.4),(.2,.5)))]
-    if None in hues or hues[0]==hues[1]:
-        return None
-    # One team in a neutral kit may have any grey strip, black or white.
-    wanted = ["" if team in NEUTRAL else team for team in teams]
-    return 1 if hues==wanted else -1 if hues==wanted[::-1] else None
+    return order
 
 
 def kit_order(rgb,profile,teams):
