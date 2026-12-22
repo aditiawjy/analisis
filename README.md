@@ -1,0 +1,169 @@
+# Analisis pertandingan (EA FC)
+
+Membaca video pertandingan dari layar, URL stream, atau file, lalu memperkirakan tempo,
+pola serangan, dan skor. Semua hasil adalah estimasi.
+
+## Pemasangan
+
+```powershell
+uv venv --clear --seed --python 3.12 .venv
+uv pip install --python .venv/Scripts/python.exe -r requirements.txt
+```
+
+OCR memerlukan Tesseract (UB-Mannheim). Model YOLO11n ada di `models/`.
+
+## Menjalankan
+
+Mode layar: pilih area video dan papan skor, lalu jalankan monitor.
+
+```powershell
+.venv\Scripts\python.exe pilih_area_video.py
+.venv\Scripts\python.exe pilih_area_video.py --papan lengkap
+.venv\Scripts\python.exe monitor_video.py --log auto
+```
+
+Mode stream atau file:
+
+```powershell
+.venv\Scripts\python.exe monitor_video.py --sumber https://twitch.tv/ai_rivals_1 --log auto
+```
+
+Kalau skor atau menit kosong, kalibrasi dulu (`--papan lengkap` untuk mode layar,
+`--area-skor` / `--area-menit` untuk mode stream; `--debug-ocr` menyimpan hasil crop).
+
+Kalau banyak laporan berstatus `JEDA`, lihat kolom `alasan_jeda` di CSV `_15s`.
+
+## Tes
+
+```powershell
+.venv\Scripts\python.exe -m unittest discover -p "test_*.py"
+```
+
+## Bola masuk kotak
+
+- `bola_masuk_a/b/total_*`: semua bola yang masuk kotak (`a` = ke kotak tim B).
+- `bola_masuk_serangan_*`: tim penyerang terlihat memegang bola sebelum atau sesudahnya.
+- `bola_masuk_sendiri_*`: tim yang menjaga kotak memainkan bola di kotaknya sendiri.
+- `bola_masuk_tak_pasti_*`: asal bola belum terbaca.
+- Hanya `serangan` di kedua kotak yang ikut menambah skor keterbukaan.
+- Kalau bola tertutup pemain saat melewati garis, tetap dihitung asal terlihat di luar kotak lalu dua kali di dalam, paling lama 3 detik kemudian.
+
+## Jendela video
+
+- Aplikasi mencari sendiri jendela yang menampilkan lapangan di area video, lalu membacanya langsung walau tertutup jendela lain atau dipindah.
+- Letak dan ukuran video di halaman juga dicari sendiri, jadi area tidak perlu dipilih ulang saat jendela diubah atau halaman digulir. Penyesuaiannya butuh beberapa detik sampai sekitar setengah menit.
+- Paling andal: buka SABA dengan `python buka_saba.py [alamat]`. Chrome khusus ini tetap menggambar video saat tertutup atau diperkecil.
+- Kalau jendela video diperkecil (minimize), aplikasi membukanya lagi di belakang jendela lain. Di Chrome biasa atau aplikasi lain, gambarnya bisa hitam sesudah itu. Tab SABA harus tetap aktif di jendelanya.
+- Kalau letak video tetap salah, pilih ulang area dengan `python pilih_area_video.py`.
+- Warna tim otomatis dikenali ulang kalau salah satu warna terkunci hilang dan warna lain terus muncul. Warna dari "Atur tim" tidak pernah diubah.
+
+## Pemeriksa bola
+
+Setiap bercak terang diperiksa `ball_check.py` sebelum dianggap bola, supaya sepatu, kaus kaki, garis, jaring, dan papan iklan tidak ikut terhitung. Modelnya kecil (`models/bola.npz`), dibuat dari sekitar 1.700 contoh dari tiga rekaman yang ditandai lewat pemeriksaan foto. Kalau file itu tidak ada, aplikasi tetap jalan dengan cara lama.
+
+Bola yang tertutup pemain masih sering tidak terbaca.
+
+- Dilatih juga dengan cuplikan SABA (Ghana lawan Rumania), termasuk bola yang menempel di kaki.
+- Bola yang bentuknya sudah jelas tidak lagi ditolak hanya karena diam atau tidak punya bayangan.
+- Kalau belum ada bola yang jelas, aplikasi mencari di sekitar kaki pemain.
+
+## Posisi di lapangan
+
+- Posisi bola dan pemain dihitung dari garis tengah beserta lingkarannya, atau dari garis kotak penalti. Salah satunya cukup.
+- Garis tengah hanya diterima kalau lingkarannya berada di atas rumput. Kalau jatuh di papan iklan, itu garis gawang.
+
+## Membaca tampilan
+
+Tulisan besar di atas menjelaskan keadaan sekarang (`situasi.py`):
+
+- `X MENYERANG` (hijau): bola baru masuk kotak lawan, atau X pegang bola di daerah lawan.
+- `KEMUNGKINAN X MENYERANG` (kuning): baru terlihat dari gerak pemain, atau arah serangan masih perkiraan.
+- `X PEGANG BOLA DI BELAKANG / DI TENGAH`: menguasai bola, belum menyerang.
+- `PERMAINAN TIDAK TERLIHAT` / `JEDA`: kamera dekat, tayangan ulang, atau di luar lapangan.
+
+Di bawahnya ada kesimpulan 1 menit terakhir (terbuka, sedang, atau tertutup) dan laporan 15 detik.
+
+Baris kuning bertanda ⚠ muncul kalau pembacaan buruk, beserta cara mengatasinya (`peringatan.py`): video membeku, lapangan tidak terlihat, pemain atau salah satu tim jarang terbaca, atau arah serangan meragukan.
+
+## Tembus ke kotak lawan
+
+- Baris **Tembus ke kotak lawan** menghitung tiap serangan sejak awal pertandingan: berapa yang sampai ke kotak lawan, berapa detik dari tengah lapangan, lalu MUDAH, SEDANG, atau SULIT.
+- Satu serangan dimulai saat bola masuk sepertiga akhir lapangan (30 m dari garis gawang lawan). Berhasil kalau bola masuk kotak, gagal kalau bola kembali ke tengah atau direbut lawan.
+- MUDAH: paling sedikit 60% serangan sampai ke kotak dan biasanya dalam 9 detik. SULIT: paling banyak sekitar sepertiga. Penilaian baru muncul setelah 3 serangan.
+- Sepak pojok, tendangan gawang, dan tayangan ulang tidak dihitung, karena bolanya tidak datang dari tengah lapangan.
+- Serangan yang terpotong tayangan ulang tidak dihitung berhasil atau gagal, hanya dicatat di CSV (`serangan_putus_a/b`). Kolom lain: `serangan_dicoba`, `serangan_masuk`, `detik_ke_kotak`, `bek_menghadang`, `daya_tembus`.
+- **Bek dilewati** hanya melihat pemain yang menggiring bola melewati bek, jadi angka 0 bukan berarti tidak ada serangan.
+
+## Tembakan
+
+- Dicatat kalau bola melaju kencang (sekitar 20 meter per detik atau lebih) ke arah gawang, atau bola terlihat di gawang setelah berada di sekitar kotak.
+- "Dari dekat" berarti jaraknya 16,5 meter atau kurang dari tengah gawang.
+- Angkanya jumlah minimal. Tembakan dari jarak sangat dekat sering tertutup badan kiper sehingga tidak tercatat.
+
+## Sundulan
+
+- Dicatat kalau bola yang melaju kencang berubah arah di dekat kepala pemain dan tidak ada kaki di dekatnya.
+- Bola yang hanya lewat di belakang kepala pemain tidak dihitung.
+- Kalau kepala pemain kedua tim sama dekatnya, dicatat sebagai "duel udara" tanpa nama tim.
+- Sundulan ke arah gawang juga dihitung sebagai tembakan.
+- Sundulan yang pelan, hanya membelokkan bola sedikit, atau bolanya tidak terlihat sebelum dan sesudahnya tidak tercatat.
+
+## Peluang gol (uji coba)
+
+Tanda RENDAH, SEDANG, atau TINGGI untuk tiap tim, dari kejadian 90 detik terakhir. Kejadian lama makin kecil nilainya.
+
+| Kejadian | Nilai |
+|---|---|
+| Serangan sampai ke kotak lawan | 1, atau 1,5 kalau bek yang menghadang paling banyak 3 |
+| Tembakan | 1, atau 1,5 kalau dari dekat |
+| Serangan yang gagal sampai kotak | 0,4 |
+| Tiga serangan atau lebih | tambah 1 |
+
+SEDANG mulai dari 1,2 dan TINGGI mulai dari 2,5. Setelah gol, nilainya mulai dari nol lagi.
+
+**Tanda ini belum terbukti.** Nilainya ditentukan dengan perkiraan, bukan dipelajari dari gol. Setiap gol disimpan di `analisis_..._gol.csv` bersama tanda 15, 30, dan 60 detik sebelumnya. Untuk memeriksa apakah tandanya benar:
+
+```
+.\.venv\Scripts\python.exe cek_peluang.py
+```
+
+Perlu paling sedikit 30 gol, sebaiknya 100, sebelum hasilnya bisa disimpulkan.
+
+## Arah serangan
+
+- Ditentukan dari posisi rata-rata kedua tim selama permainan: tim yang menjaga gawang kiri rata-rata berdiri lebih ke kiri. Butuh sekitar 12 detik permainan yang terbaca.
+- Setelah pasti, arah baru dibalik kalau posisi kedua tim menunjukkan sebaliknya sekitar 24 detik. Setelah jeda lebih dari 20 detik, misalnya turun minum, cukup 12 detik.
+- Pilihan di **Atur tim** selalu menang.
+
+## Laporan 15 detik
+
+- Tim yang menyerang ditentukan dari serangan yang tercatat dan bola yang masuk kotak, misalnya "Putih menyerang, bola masuk kotak 2 kali". Pemegang bola tidak harus terlihat terus.
+- "Belum ada serangan. Bola lebih banyak di tengah." berarti bolanya terbaca, tetapi tidak ada tim yang sampai ke daerah lawan.
+- Tanda "(belum yakin)" muncul kalau buktinya baru sedikit, atau arah serangan belum pasti.
+
+## Tayangan ulang
+
+- Aplikasi mempelajari sendiri letak papan skor dalam sekitar 6 detik. Kalau papan itu hilang setelah kamera berpindah, tayangan dianggap ulangan dan semua hitungan berhenti sampai papan muncul lagi.
+- Tayangan ulang yang tetap menampilkan papan skor yang sama tidak bisa dikenali dengan cara ini.
+- Kalau letak video bergeser, papan skor dipelajari ulang. Kalau jam pertandingan ternyata terus berjalan, status "Dugaan replay" dibatalkan.
+
+## Ringkasan pertandingan
+
+- Dibuat otomatis di folder `rekaman` (`analisis_..._ringkasan.html`) saat aplikasi ditutup, dan diperbarui tiap menit.
+- Tombol **Ringkasan** di aplikasi membukanya kapan saja.
+- Dari catatan terbaru: `python ringkasan.py`. Untuk catatan tertentu: `python ringkasan.py rekaman\analisis_..._15s.csv`.
+- Catatan dari versi lama yang kolomnya belum lengkap tidak bisa diringkas.
+- Perhatikan bagian **Kepercayaan data**. Kalau rendah, hasilnya hanya perkiraan kasar.
+
+## Ganti pertandingan
+
+- Pindah ke pertandingan lain dikenali otomatis dari nama tim dan jam di papan skor. Hitungan mulai dari nol dan terminal menulis "Laga 2 terdeteksi".
+- Biasanya perlu 8 sampai 16 detik setelah papan skor baru tampil. **Kenali ulang** tidak wajib ditekan. Kalau ditekan, laga baru tetap dikenali dan laga yang sama diteruskan.
+- Kalau nama tim di papan tidak terbaca, laga baru tidak bisa dikenali.
+
+## Papan skor
+
+- Posisinya dicari otomatis, termasuk kalau area video sedikit bergeser. Posisi yang cocok diingat selama aplikasi berjalan.
+- Menit dibaca dengan beberapa cara, dan yang dipakai adalah yang saling cocok. Lompatan menit yang tidak masuk akal diabaikan.
+- Angka skor dikenali dari bentuknya memakai `model_angka.npz` (jangan dihapus). Angka yang terpotong atau meragukan tidak dibaca, dan skor terakhir tetap dipakai.
+- Kalau nama negara tidak muncul di samping warna tim, klik **Atur tim** dan pilih posisi tim di papan skor.

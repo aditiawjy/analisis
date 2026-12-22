@@ -1,0 +1,333 @@
+"""One readable page per session, built from the 15-second report log.
+
+Run it on its own to rebuild a page: python ringkasan.py [analisis_..._15s.csv]
+"""
+import argparse
+import csv
+import os
+from html import escape
+from pathlib import Path
+
+from defense_tracker import verdict
+
+FOLDER = Path(__file__).with_name("rekaman")
+KINDS = ("serangan","tak_pasti","sendiri")
+
+
+def number(value):
+    try:
+        return float(value)
+    except (TypeError,ValueError):
+        return None
+
+
+def sections(rows):
+    """Split where the match or the locked team colours change."""
+    groups = []
+    for row in rows:
+        key = row["laga"],row["warna_a"],row["warna_b"]
+        if row["warna_a"]=="Tim A":
+            continue
+        if not groups or groups[-1][0]!=key:
+            groups.append((key,[]))
+        groups[-1][1].append(row)
+    return [part for _,part in groups]
+
+
+def analyse(rows):
+    """Totals for one match. Unknown stays unknown, never zero."""
+    colours = rows[0]["warna_a"],rows[0]["warna_b"]
+    names = list(colours)
+    for row in rows:
+        for i,key in enumerate(("tim_a","tim_b")):
+            if row[key] and row[key]!=colours[i]:
+                names[i] = f"{colours[i]} ({row[key]})"
+    active = [r for r in rows if r["pola"]!="JEDA"]
+    runs = [sum(number(r["gelombang_"+k]) or 0 for r in active) for k in "ab"]
+    measured = sum(number(r["gelombang_a"]) is not None for r in active)
+
+    # The counters restart when the teams are recognised again.
+    banked = dict.fromkeys((f"{kind}_{k}" for kind in KINDS for k in "ab"),0)
+    current,total,moments = dict(banked),0,[]
+    for row in rows:
+        now = number(row["bola_masuk_total_laga"]) or 0
+        fresh = {key:int(number(row[f"bola_masuk_{key}_laga"]) or 0) for key in banked}
+        if now<total:
+            banked = {key:banked[key]+current[key] for key in banked}
+            current = dict.fromkeys(current,0)
+        for i,k in enumerate("ab"):
+            for _ in range(fresh["serangan_"+k]-current["serangan_"+k]):
+                moments.append((row["waktu"],row["menit"],i))
+        current,total = fresh,now
+    entries = {key:banked[key]+current[key] for key in banked}
+    attacks = [breakthrough(rows,k) for k in "ab"]
+    shots = [shots_seen(rows,k) for k in "ab"]
+
+    players = {}
+    for field in ("pemain_masuk","masuk_tanpa_bola"):
+        for k in "ab":
+            values = [number(r[f"{field}_{k}_30s"]) for r in rows if int(float(r["detik"]))%30==0]
+            values = [v for v in values if v is not None]
+            players[f"{field}_{k}"] = int(sum(values)) if values else None
+
+    minutes = [(r["waktu"],r["menit"],r["keterbukaan_60s"],number(r["skor_keterbukaan_60s"]))
+               for r in rows if int(float(r["detik"]))%60==0]
+    scored = [m for m in minutes if m[3] is not None]
+    motion = [number(r["gerak_pct"]) or 0 for r in active]
+    control = [number(r["kontrol_pct"]) or 0 for r in active]
+    pauses = {}
+    for row in rows:
+        for part in filter(None,row["alasan_jeda"].split("; ")):
+            name,_,seconds = part.rpartition(" ")
+            pauses[name] = pauses.get(name,0)+(number(seconds.rstrip("d")) or 0)
+    result = dict(names=names,start=rows[0]["waktu"],end=rows[-1]["waktu"],seconds=15*len(rows),
+                  runs=runs,entries=entries,attacks=attacks,shots=shots,moments=moments,players=players,minutes=minutes,scored=scored,
+                  motion=sum(motion)/len(motion) if motion else 0,
+                  control=sum(control)/len(control) if control else 0,
+                  measured=measured,active=len(active),pauses=pauses,
+                  score=next((r["skor"] for r in reversed(rows) if r["skor"]),""),
+                  board=next(((r["nama_1"],r["nama_2"]) for r in reversed(rows) if r["nama_1"] and r["nama_2"]),None),
+                  clocks=[r["menit"] for r in rows if r["menit"]])
+    share = len(active)/len(rows)
+    result["trust"] = ("BAIK" if result["motion"]>=70 and result["control"]>=50 and share>=.6 else
+                       "SEDANG" if result["motion"]>=60 and share>=.5 else "RENDAH")
+    return result
+
+
+def shots_seen(rows,k):
+    """All shots and the close ones; older logs have neither."""
+    if f"tembakan_{k}_laga" not in rows[0]:
+        return None
+    totals = []
+    for field in (f"tembakan_{k}_laga",f"tembakan_dekat_{k}_laga"):
+        total = last = 0
+        for row in rows:
+            n = int(number(row[field]) or 0)
+            total,last = total+(n-last if n>=last else n),n
+        totals.append(total)
+    return totals
+
+
+def breakthrough(rows,k):
+    """Attacks tried, those reaching the box, and typical time and defenders."""
+    if f"serangan_dicoba_{k}" not in rows[0]:
+        return None
+    parts,last = [],0
+    for row in rows:
+        tried = int(number(row[f"serangan_dicoba_{k}"]) or 0)
+        if tried<last or not parts:
+            parts.append(None)
+        parts[-1],last = row,tried
+    result = [sum(int(number(r[f"serangan_{field}_{k}"]) or 0) for r in parts) for field in ("dicoba","masuk")]
+    for field in ("detik_ke_kotak","bek_menghadang"):
+        known = [(number(r[f"{field}_{k}"]),number(r[f"serangan_masuk_{k}"]) or 0) for r in parts]
+        known = [(v,n) for v,n in known if v is not None and n]
+        result.append(sum(v*n for v,n in known)/sum(n for _,n in known) if known else None)
+    return result
+
+
+def defence_verdict(d):
+    """Name the defence that lets attacks through, or say nothing."""
+    texts = []
+    for i,data in enumerate(d["attacks"]):
+        state = verdict(*data) if data else ""
+        if state in ("MUDAH","SULIT"):
+            texts.append(f"Pertahanan {d['names'][1-i]} {state.lower()} ditembus.")
+    return " ".join(texts)
+
+
+def attack_verdict(d):
+    a,b = d["runs"]
+    ea,eb = d["entries"]["serangan_a"],d["entries"]["serangan_b"]
+    if d["measured"]<4 or a+b<6:
+        return "Belum cukup data untuk menilai siapa yang lebih banyak menyerang."
+    i = int(b>a)
+    lead = max(a,b)/(a+b)
+    box = (ea-eb)*(1 if i==0 else -1)
+    if lead>=.6 and box>=-1:
+        return f"{d['names'][i]} lebih banyak menyerang."
+    if lead>=.6:
+        return (f"{d['names'][i]} lebih sering maju, tetapi {d['names'][1-i]} lebih sering "
+                "memasukkan bola ke kotak lawan.")
+    if abs(ea-eb)>=2:
+        return f"Gerak maju seimbang, tetapi {d['names'][int(eb>ea)]} lebih sering memasukkan bola ke kotak lawan."
+    return "Kedua tim hampir sama banyak menyerang."
+
+
+def openness_verdict(d):
+    if len(d["scored"])<2:
+        return "Belum cukup data untuk menilai terbuka atau tertutup."
+    mean = sum(m[3] for m in d["scored"])/len(d["scored"])
+    state = "terbuka" if mean>=65 else "sedang" if mean>=35 else "tertutup"
+    return f"Permainan rata-rata {state} ({mean:.0f} dari 100)."
+
+
+def chart(d):
+    """One column per minute. Gaps are minutes that could not be read."""
+    if not d["scored"]:
+        return ""
+    n,plot,left,top = len(d["minutes"]),150,34,12
+    step = max(6,min(34,600/n))
+    width = left+step*n+100
+    y = lambda v:top+plot*(1-v/100)
+    parts = [f'<svg viewBox="0 0 {width:.0f} {top+plot+26}" style="max-width:{width:.0f}px" role="img" '
+             'aria-label="Skor keterbukaan per menit">']
+    for v in (0,50,100):
+        parts.append(f'<line class="grid" x1="{left}" x2="{left+step*n:.1f}" y1="{y(v):.1f}" y2="{y(v):.1f}"/>'
+                     f'<text class="tick" x="{left-6}" y="{y(v)+4:.1f}" text-anchor="end">{v}</text>')
+    every = max(1,round(70/step))
+    for i,(clock,minute,state,score) in enumerate(d["minutes"]):
+        x = left+step*i
+        what = f"{clock[:5]}"+(f" (menit {minute})" if minute else "")
+        tip = f"{what}: "+(f"{state}, {score:.0f} dari 100" if score is not None else "tidak terbaca")
+        if score is not None:
+            bar = min(24,step-2)
+            h = max(1.,plot*score/100)
+            r = min(4,bar/2,h)
+            bx = x+(step-bar)/2
+            parts.append(f'<path class="bar" d="M{bx:.1f} {y(0):.1f}v{-(h-r):.1f}q0 {-r:.1f} {r:.1f} {-r:.1f}'
+                         f'h{bar-2*r:.1f}q{r:.1f} 0 {r:.1f} {r:.1f}v{h-r:.1f}z"/>')
+        parts.append(f'<rect class="hit" x="{x:.1f}" y="{top}" width="{step:.1f}" height="{plot}" '
+                     f'data-tip="{escape(tip)}"><title>{escape(tip)}</title></rect>')
+        if i%every==0:
+            parts.append(f'<text class="tick" x="{x+step/2:.1f}" y="{top+plot+18}" text-anchor="middle">{escape(clock[:5])}</text>')
+    for v,name in ((65,"Terbuka, 65"),(35,"Tertutup, 35")):
+        parts.append(f'<line class="limit" x1="{left}" x2="{left+step*n:.1f}" y1="{y(v):.1f}" y2="{y(v):.1f}"/>'
+                     f'<text class="tick" x="{left+step*n+6:.1f}" y="{y(v)+4:.1f}">{name}</text>')
+    return "".join(parts)+"</svg>"
+
+
+def length(seconds):
+    return f"{seconds//60:.0f} menit" if seconds>=60 else f"{seconds:.0f} detik"
+
+
+def section_html(d,index,many):
+    a,b = map(escape,d["names"])
+    e,p = d["entries"],d["players"]
+    show = lambda v:"tidak terbaca" if v is None else str(v)
+    head = f"{a} lawan {b}"
+    facts = [f"{d['start'][:5]} sampai {d['end'][:5]} ({length(d['seconds'])} dipantau)"]
+    if d["score"]:
+        facts.append("Skor terakhir "+(f"{escape(d['board'][0])} {escape(d['score'])} {escape(d['board'][1])}"
+                                       if d["board"] else escape(d["score"])))
+    if d["clocks"]:
+        facts.append(f"menit {escape(d['clocks'][0])} sampai {escape(d['clocks'][-1])}")
+    rows = [("Gerakan maju bersama",f"{d['runs'][0]:.0f}",f"{d['runs'][1]:.0f}"),
+            ("Bola masuk kotak lawan dari serangan",e["serangan_a"],e["serangan_b"]),
+            ("Bola masuk kotak lawan, belum pasti serangan",e["tak_pasti_a"],e["tak_pasti_b"]),
+            ("Main bola di kotak sendiri",e["sendiri_a"],e["sendiri_b"]),
+            ("Pemain masuk kotak lawan",show(p["pemain_masuk_a"]),show(p["pemain_masuk_b"])),
+            ("Yang pasti masuk tanpa bola",show(p["masuk_tanpa_bola_a"]),show(p["masuk_tanpa_bola_b"]))]
+    if all(d["shots"]):
+        rows[2:2] = [("Tembakan yang terlihat",*(f"{n}{f' ({near} dari dekat)' if near else ''}" for n,near in d["shots"]))]
+    if all(d["attacks"]):
+        words = {"MUDAH":"mudah","SEDANG":"sedang","SULIT":"sulit","":"belum cukup data"}
+        x,y = d["attacks"]
+        rows[1:1] = [("Serangan sampai ke kotak lawan",*(f"{v[1]} dari {v[0]}" for v in (x,y))),
+                     ("Lama dari tengah sampai kotak",*("tidak terbaca" if v[2] is None else f"{v[2]:.0f} detik" for v in (x,y))),
+                     ("Bek lawan yang masih menghadang",*("tidak terbaca" if v[3] is None else f"{v[3]:.0f}" for v in (x,y))),
+                     ("Menembus pertahanan lawan",*(words[verdict(*v)] for v in (x,y)))]
+    table = "".join(f"<tr><th scope='row'>{t}</th><td>{x}</td><td>{y}</td></tr>" for t,x,y in rows)
+    paused = sum(d["pauses"].values())
+    reasons = ", ".join(f"{escape(k.lower())} {length(v)}" for k,v in
+                        sorted(d["pauses"].items(),key=lambda i:-i[1])[:3] if v>=5)
+    trust = {"BAIK":"Hasil di atas bisa dijadikan pegangan.",
+             "SEDANG":"Gambaran umumnya bisa dipakai, angka kecilnya belum tentu tepat.",
+             "RENDAH":"Banyak yang tidak terbaca. Anggap hasil di atas sebagai perkiraan kasar."}[d["trust"]]
+    moments = ""
+    if d["moments"]:
+        items = "".join(f"<li>{escape(t[:5])}{f' (menit {escape(m)})' if m else ''}: bola masuk kotak "
+                        f"{escape(d['names'][1-i])}</li>" for t,m,i in d["moments"][:15])
+        extra = f"<p class='soft'>dan {len(d['moments'])-15} lagi</p>" if len(d["moments"])>15 else ""
+        moments = f"<h3>Serangan yang masuk kotak</h3><ul>{items}</ul>{extra}"
+    figure = chart(d)
+    if figure:
+        cells = "".join(f"<tr><td>{escape(t[:5])}</td><td>{escape(m) or '-'}</td><td>{escape(s)}</td>"
+                        f"<td>{'-' if v is None else f'{v:.0f}'}</td></tr>" for t,m,s,v in d["minutes"])
+        figure = ("<h3>Terbuka atau tertutup, per menit</h3>"
+                  f"<div class='chart'>{figure}</div><p class='soft'>Tempat kosong berarti menit itu tidak terbaca atau jeda.</p>"
+                  f"<details><summary>Lihat sebagai tabel</summary><table><thead><tr><th>Jam</th><th>Menit</th>"
+                  f"<th>Keadaan</th><th>Skor</th></tr></thead><tbody>{cells}</tbody></table></details>")
+    title = f"Bagian {index}: {head}" if many else head
+    return f"""<section><h2>{title}</h2><p class="soft">{' · '.join(facts)}</p>
+<p class="verdict">{escape(attack_verdict(d))} {escape(openness_verdict(d))} {escape(defence_verdict(d))}</p>
+<p><strong>Kepercayaan data: {d['trust'].lower()}.</strong> {trust}</p>
+<table><thead><tr><th></th><th>{a}</th><th>{b}</th></tr></thead><tbody>{table}</tbody></table>
+{figure}{moments}
+<h3>Seberapa banyak yang terbaca</h3>
+<ul><li>Gerak pemain terbaca {d['motion']:.0f}% dari waktu main</li>
+<li>Pemegang bola diketahui {d['control']:.0f}% dari waktu main</li>
+<li>Jeda {length(paused)}{f' ({reasons})' if reasons else ''}</li></ul></section>"""
+
+
+STYLE = """:root{color-scheme:light dark;--bg:#fff;--text:#191919;--soft:#666;--line:#e3e3e3;--series:#257de0}
+@media(prefers-color-scheme:dark){:root{--bg:#191919;--text:#efefef;--soft:#9c9c9c;--line:#383838;--series:#338ced}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.55 "Segoe UI",system-ui,sans-serif}
+main{max-width:760px;margin:0 auto;padding:32px 20px 64px}h1{font-size:26px;margin:0 0 4px}h2{font-size:22px;margin:0}
+h3{font-size:16px;margin:28px 0 6px}section{padding:28px 0;border-top:1px solid var(--line);margin-top:24px}
+.soft{color:var(--soft);margin:4px 0;font-size:14px}.verdict{font-size:20px;line-height:1.4;font-weight:600;margin:16px 0 8px}
+table{border-collapse:collapse;width:100%;margin-top:12px}th,td{text-align:right;padding:7px 8px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+th:first-child,td:first-child{text-align:left;padding-left:0}tbody th{font-weight:400}ul{margin:6px 0;padding-left:20px}
+.chart{overflow-x:auto}svg{width:100%;height:auto;display:block}.grid{stroke:var(--line)}.limit{stroke:var(--soft);stroke-width:1.5;stroke-dasharray:6 4}
+.bar{fill:var(--series)}.tick{fill:var(--soft);font-size:11px}.hit{fill:transparent}.hit:hover{fill:var(--text);fill-opacity:.08}
+summary{cursor:pointer;color:var(--soft);font-size:14px}#tip{position:fixed;display:none;pointer-events:none;background:var(--text);color:var(--bg);padding:4px 8px;border-radius:4px;font-size:13px}"""
+SCRIPT = """const tip=document.getElementById('tip');document.querySelectorAll('.hit').forEach(h=>{h.querySelector('title').remove();
+h.addEventListener('mousemove',e=>{tip.textContent=h.dataset.tip;tip.style.display='block';tip.style.left=Math.min(e.clientX+12,innerWidth-tip.offsetWidth-8)+'px';tip.style.top=e.clientY-34+'px'});
+h.addEventListener('mouseleave',()=>tip.style.display='none')})"""
+
+
+def page(rows,date=""):
+    parts = sections(rows)
+    # A wrong first guess of the kits lasts only a few reports.
+    kept = [p for p in parts if len(p)>=4 and any(r["pola"]!="JEDA" for r in p)]
+    body = "".join(section_html(analyse(p),i,len(kept)>1) for i,p in enumerate(kept,1))
+    notes = []
+    if len(kept)>1:
+        notes.append("Dibagi menjadi beberapa bagian karena pertandingan atau warna tim yang dikenali berubah.")
+    skipped = sum(len(p) for p in parts if p not in kept)
+    if skipped:
+        notes.append(f"{length(15*skipped)} tidak dimasukkan karena terlalu singkat atau jeda terus.")
+    if not kept:
+        body = "<section><p class='verdict'>Belum ada pertandingan yang cukup terbaca.</p><p>Perlu paling sedikit 1 menit permainan dengan kedua tim dikenali.</p></section>"
+    note = "".join(f"<p class='soft'>{n}</p>" for n in notes)
+    return (f'<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+            f"<title>Ringkasan pertandingan</title><style>{STYLE}</style></head><body><main><h1>Ringkasan pertandingan</h1>"
+            f"<p class='soft'>{escape(date)}</p>{note}{body}</main><div id='tip'></div><script>{SCRIPT}</script></body></html>")
+
+
+def write(log):
+    """Build the page next to a *_15s.csv log and return its path."""
+    log = Path(log)
+    with log.open(newline="",encoding="utf-8-sig") as file:
+        rows = list(csv.DictReader(file))
+    needed = {"warna_a","keterbukaan_60s","bola_masuk_serangan_a_laga","pemain_masuk_a_30s"}
+    if rows and not needed<=set(rows[0]):
+        raise ValueError("Catatan ini dibuat versi lama dan tidak punya data yang diperlukan")
+    stem = log.stem.removesuffix("_15s")
+    digits = stem.split("_")
+    date = ""
+    if len(digits)>1 and digits[1].isdigit() and len(digits[1])==8:
+        date = f"{digits[1][6:]}/{digits[1][4:6]}/{digits[1][:4]}"
+    target = log.with_name(stem+"_ringkasan.html")
+    target.write_text(page(rows,date),encoding="utf-8")
+    return target
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Buat halaman ringkasan dari catatan pertandingan.")
+    parser.add_argument("catatan",nargs="?",help="File analisis_..._15s.csv. Kosongkan untuk yang terbaru.")
+    args = parser.parse_args()
+    log = Path(args.catatan) if args.catatan else max(FOLDER.glob("*_15s.csv"),key=os.path.getmtime,default=None)
+    if log is None or not log.is_file():
+        raise SystemExit("Catatan pertandingan tidak ditemukan.")
+    try:
+        target = write(log)
+    except ValueError as error:
+        raise SystemExit(str(error))
+    print(f"Ringkasan: {target}")
+    if hasattr(os,"startfile"):
+        os.startfile(target)
+
+
+if __name__ == "__main__":
+    main()

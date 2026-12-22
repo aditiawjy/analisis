@@ -1,0 +1,8 @@
+imageio-ffmpeg==0.8.2
+mss==10.2.0
+numpy==2.2.6
+streamlink==8.6.3
+opencv-python-headless==4.12.0.88
+onnxruntime-directml==1.24.4
+supervision==0.30.0
+scipy==1.18.1

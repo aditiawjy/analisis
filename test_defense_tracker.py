@@ -1,0 +1,126 @@
+import unittest
+from types import SimpleNamespace as NS
+
+import numpy as np
+
+from defense_tracker import DefenseTracker
+from dashboard import draw_defense, defense_text
+
+
+class DefenseTests(unittest.TestCase):
+    def setUp(self):
+        self.d = DefenseTracker()
+        view = NS(ground=lambda x,y:(x,y),column=lambda u,y:5*u)
+        body = NS(generation=1,shift=(0,0),pitch=NS(view=view),ball=NS(discontinuity=False))
+        self.t = NS(teams=("A","B"),direction=1,body=body,orientation=NS(manual=True))
+
+    def feed(self,t,x,team=1,stop=False,lateral=30,identity=3,passed=False,free=False):
+        groups = [[(20,30),(22,44)],[(x,lateral)]]
+        if team==0:
+            groups = [[(105-u,v) for u,v in g] for g in groups]
+        body = self.t.body
+        body.ids = dict(zip(groups[0]+groups[1],[1,2,identity]))
+        body.sizes = {xy:(4,6) for xy in body.ids}
+        self.t.visible = groups if team else groups[::-1]
+        sample = NS(seen=True,owner=-1 if free else team,absolute=x if team else 105-x,
+                    identity=identity,passed=passed)
+        self.d.observe(self.t,sample,t,stop)
+
+    def test_confirmed_carrier_without_id(self):
+        self.feed(0,22)
+        self.feed(.2,18,identity=None)
+        self.assertFalse(self.d.events)
+        s = NS(seen=True,owner=1,identity=None,absolute=18,lateral=33,foot_offset=(0,.24))
+        self.d.observe(self.t,s,.4)
+        self.assertEqual(self.d.counts(.4,0),(1,1))
+
+    def test_isolated_keeper_does_not_hide_pair(self):
+        self.feed(0,24)
+        self.t.visible[0].append((2,34))
+        self.t.body.ids[2,34] = 9
+        self.t.body.sizes[2,34] = (4,6)
+        self.d.observe(self.t,NS(seen=False),.2)
+        self.assertEqual(self.d.lines,[(0,100,100)])
+
+    def test_pair_and_expiry(self):
+        self.feed(0,24)
+        self.feed(.3,18)
+        self.feed(.5,24)
+        self.feed(.8,18)
+        self.assertEqual(self.d.counts(1,0),(1,1))
+        self.assertEqual(self.d.counts(1,1),(None,None))
+        self.assertEqual(self.d.counts(31,0),(None,1))
+        self.assertEqual(self.d.counts(61,0),(None,None))
+        self.assertIn("A 1 / 1",defense_text(self.d,["A","B"],1))
+
+    def test_pass_other_direction_two_defenders(self):
+        self.feed(0,24,0,lateral=37)
+        self.feed(.4,18,0,lateral=37,identity=4,passed=True)
+        self.assertEqual(self.d.counts(1,1),(0,0))
+        self.assertEqual(self.d.counts(1,1,"pass"),(1,1))
+        self.assertFalse(self.d.marks)
+        self.assertEqual(self.d.counts(30.4,1,"pass"),(None,1))
+        self.assertEqual(self.d.counts(60.4,1,"pass"),(None,None))
+
+    def test_dribble_other_direction_two_defenders(self):
+        self.feed(0,24,0,lateral=37)
+        self.feed(.4,18,0,lateral=37)
+        self.assertEqual(self.d.counts(1,1),(2,2))
+        self.assertEqual(len(self.d.marks),2)
+        frame = np.zeros((360,640,3),np.uint8)
+        draw_defense(frame,self.d,.5)
+        self.assertTrue(frame[:,425].any())
+        self.assertTrue((frame[:,:,0]==255).any())
+        frame.fill(0)
+        draw_defense(frame,self.d,2)
+        self.assertFalse(frame.any())
+
+    def test_pass_must_reach_beyond_deepest_defender(self):
+        self.feed(0,26)
+        self.feed(.4,21,identity=4,passed=True)
+        self.assertFalse(self.d.passes)
+        self.feed(.7,17,identity=5,passed=True)
+        self.assertEqual(self.d.counts(1,0,"pass"),(1,1))
+        self.assertFalse(self.d.events)
+
+    def test_shot_through_line_both_sides(self):
+        from shot_tracker import ShotTracker
+        for team in (0,1):
+            shot = ShotTracker()
+            for j,x in enumerate((23,18,13)):
+                t = .2*j+team*5
+                self.feed(t,x,team,free=True)
+                shot.observe(t,(x if team else 105-x,34),None,1)
+                self.d.follow_shots(shot.done,t)
+            self.d.follow_shots(shot.done,t+.1)
+            self.assertEqual(self.d.counts(t+.1,1-team,"shot"),(1,1))
+        self.assertFalse(self.d.events or self.d.passes)
+        self.assertEqual(self.d.counts(31,1,"shot"),(None,1))
+        self.assertEqual(self.d.counts(61,1,"shot"),(None,None))
+        self.assertEqual(len(defense_text(self.d,iter(("A","B")),6).splitlines()),3)
+
+    def test_shot_inside_line_and_cut_are_not_crossings(self):
+        self.feed(0,17,free=True)
+        self.feed(.2,12,free=True)
+        self.d.follow_shots([(0,"b",17)],.2)
+        self.feed(1,24,free=True)
+        self.feed(1.1,20,stop=True)
+        self.feed(1.4,14,free=True)
+        self.d.follow_shots([(1,"b",24)],1.4)
+        self.assertFalse(self.d.shots)
+
+    def test_break_or_missing_identity(self):
+        self.feed(0,24)
+        self.feed(.1,23,stop=True)
+        self.feed(.3,18)
+        self.assertEqual(self.d.counts(.3,0),(0,0))
+        self.feed(.5,24)
+        self.feed(.8,18,identity=None)
+        self.assertFalse(self.d.events)
+
+    def test_wrong_flank_and_camera_cut(self):
+        self.feed(0,24)
+        self.feed(.3,18,lateral=12)
+        self.t.body.generation += 1
+        self.feed(.5,18)
+        self.assertFalse(self.d.events)

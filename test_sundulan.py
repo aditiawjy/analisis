@@ -1,0 +1,119 @@
+import unittest
+from types import SimpleNamespace as NS
+
+from defense_tracker import AttackTracker, attack_text
+from header_tracker import HeaderTracker, at_goal
+from match_patterns import MatchPatterns
+from shot_tracker import ShotTracker
+
+STEP = 1/6
+# A player 30 px high standing at (300,200): head near y 187, feet near y 214.
+MAN = (0,300.,200.,30.)
+IN = [(240,170),(260,176),(280,182)]
+OUT = [(280,170),(255,160),(230,150)]
+
+
+class HeaderTests(unittest.TestCase):
+    def setUp(self):
+        self.h = HeaderTracker()
+
+    def feed(self,balls,players=(MAN,),shift=(0,0),t=10.):
+        found = []
+        for i,ball in enumerate(balls):
+            moved = [(k,x+shift[0]*i,y+shift[1]*i,h) for k,x,y,h in players]
+            point = ball and (ball[0]+shift[0]*i,ball[1]+shift[1]*i)
+            result = self.h.observe(t+i*STEP,point,shift if i else (0,0),moved)
+            if result:
+                found.append(result)
+        return found
+
+    def test_ball_turning_at_a_head(self):
+        found = self.feed(IN+[None]+OUT)
+        self.assertEqual([f[1] for f in found],[0])
+        self.assertAlmostEqual(found[0][0],10.45,delta=.2)
+
+    def test_same_header_with_a_moving_camera(self):
+        self.assertEqual(len(self.feed(IN+[None]+OUT,shift=(9,-4))),1)
+
+    def test_ball_rolling_behind_the_player(self):
+        path = [(240+20*i,187) for i in range(8)]
+        self.assertEqual(self.feed(path),[])
+
+    def test_kick_by_a_player_whose_foot_is_there(self):
+        kicker = (1,302.,172.,30.)
+        self.assertEqual(self.feed(IN+[None]+OUT,(MAN,kicker)),[])
+
+    def test_ball_brought_under_control(self):
+        self.assertEqual(self.feed(IN+[None,(298,188),(297,190),(296,192)]),[])
+
+    def test_kick_at_the_feet(self):
+        low = lambda path:[p and (p[0],p[1]+27) for p in path]
+        self.assertEqual(self.feed(low(IN+[None]+OUT)),[])
+
+    def test_duel_has_no_team(self):
+        found = self.feed(IN+[None]+OUT,(MAN,(1,303.,201.,30.)))
+        self.assertEqual([f[1] for f in found],[None])
+
+    def test_break_between_the_two_paths(self):
+        for i,p in enumerate(IN):
+            self.h.observe(10+i*STEP,p,(0,0),[MAN])
+        self.h.observe(10.5,None,None,[MAN])
+        for i,p in enumerate(OUT):
+            self.assertIsNone(self.h.observe(10.7+i*STEP,p,(0,0),[MAN]))
+
+    def test_stats_and_text(self):
+        self.h.done = [(10,0),(70,0),(75,1),(76,None)]
+        s = self.h.stats(80)
+        self.assertEqual([s[f"sundulan_a_{w}"] for w in ("30s","60s","laga")],[1,1,2])
+        self.assertEqual((s["sundulan_b_laga"],s["sundulan_duel_laga"]),(1,1))
+        text = attack_text({**AttackTracker().stats(80),**s},("Putih","Biru")).split("\n")
+        self.assertTrue(text[0].endswith("2 sundulan"))
+        self.assertTrue(text[1].endswith("1 sundulan  ·  1 duel udara"))
+
+
+class HeadedShotTests(unittest.TestCase):
+    ground = staticmethod(lambda x,y:(x,y))
+
+    def test_direction_of_the_header(self):
+        path = lambda *p:[(1,*p[0]),(1.2,*p[1])]
+        side,distance = at_goal(self.ground,path((97,30),(100,31)),(95,36))
+        self.assertEqual((side,round(distance)),(1,10))
+        self.assertIsNone(at_goal(self.ground,path((97,30),(94,31)),(95,36)))      # cleared
+        self.assertIsNone(at_goal(self.ground,path((97,30),(98,34)),(95,36)))      # across the box
+        self.assertIsNone(at_goal(self.ground,path((72,30),(75,30)),(70,34)))      # midfield
+        self.assertIsNone(at_goal(lambda x,y:None,path((97,30),(100,31)),(95,36)))
+
+    def patterns(self,ball=(97,30)):
+        p = MatchPatterns()
+        p.reset(("Merah","Putih"))
+        p.tracker.body = NS(pitch=NS(view=NS(ground=self.ground)))
+        return p,[(5,*ball),(5.2,ball[0]+3,ball[1]+1)]
+
+    def test_attacker_counts_and_defender_does_not(self):
+        for team,expected in ((0,[(5,"a")]),(None,[(5,"a")]),(1,[])):
+            p,path = self.patterns()
+            p.head_shot((5,team,path,(95,36)))
+            self.assertEqual([s[:2] for s in p.shots.done],expected)
+        p.head_shot(None)
+
+    def test_not_counted_twice(self):
+        s = ShotTracker()
+        s.add(5,1,9.,1)
+        s.add(6,1,9.,1)
+        s.add(12,1,9.,None)
+        self.assertEqual((len(s.done),len(s.waiting)),(1,1))
+
+    def test_header_is_a_touch(self):
+        p = MatchPatterns()
+        p.reset(("Merah","Putih"))
+        p.find_header = lambda now,stop:(now-.4,1,[],())
+        p.head_shot = lambda header:None
+        seen = []
+        p.entries.observe = lambda tracker,now,pause,changed,touch:seen.append(touch)
+        p.tracker.observe = lambda rgb,now:None
+        p.observe(None,10.)
+        self.assertEqual(seen,[1])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,312 @@
+import csv
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import cv2
+import numpy as np
+
+from match_patterns import MatchPatterns
+from monitor_video import AnalysisLogger, ReportClock, ScoreTracker, TempoTracker
+from scoreboard_reader import BoardReader, FIELDS, LAYOUTS, LayoutFinder, board_crops, load_profile, match_digit, normalized, parse_clock
+from scoreboard_reader import alignment, read_clock, text_room
+
+
+class BoardTests(unittest.TestCase):
+    def test_midgame_switch_after_break_without_reliable_clock(self):
+        board = ScoreTracker()
+        board.names,board.score = ("ITA","MEX"),(1,1)
+        board.expire_clock(10,True)
+        row = dict(nama_1="CRO",nama_2="WAL",skor_1=1,skor_2=0)
+        self.assertFalse(board.observe_board(row,12))
+        self.assertTrue(board.observe_board(row,14))
+        self.assertEqual((board.names,board.score),(("CRO","WAL"),(1,0)))
+        self.assertFalse(board.observe_board(row,16))
+
+    def test_resync_does_not_invent_goals(self):
+        b = ScoreTracker()
+        b.names,b.score = ("ITA","MEX"),(4,0)
+        for i in range(3):
+            b.observe_board(dict(nama_1="ITA",nama_2="MEX",skor_1=1,skor_2=1,menit="37:12"),i*2)
+        self.assertEqual(b.score,(1,1))
+        self.assertEqual(b.recent_goals(),0)
+
+    def test_narrow_score_with_white_divider(self):
+        reader = BoardReader(None)
+        crop = np.zeros((16,13,3),np.uint8)
+        crop[:,0] = 220
+        crop[4:12,8:10] = 225
+        crop[5,7] = 200
+        reader.read({"skor_1":crop},0)
+        self.assertEqual(reader.read({"skor_1":crop},2)["skor_1"],1)
+
+    @patch("scoreboard_reader.read_text",side_effect=["7:53","57:53","57:53"])
+    def test_clipped_minutes_retry_with_other_contrast(self,ocr):
+        reader = BoardReader("ocr")
+        result = reader.read({"menit":np.ones((10,20,3),np.uint8)},0,57*60+40)
+        self.assertEqual(result["menit"],"57:53")
+
+    def test_reject_spurious_clock_jump_then_reacquire(self):
+        board = ScoreTracker()
+        for t,reading in [(0,"57:40"),(2,"57:53"),(4,"60:48"),(6,"08:20")]:
+            board.observe_clock(reading,t)
+        self.assertEqual(board.clock,"57:53")
+        board.observe_clock("58:42",10)
+        self.assertEqual(board.clock,"58:42")
+
+    def test_mapping_requires_consensus_and_respects_manual_override(self):
+        board = ScoreTracker()
+        board.names = ("GER","UKR")
+        p = MatchPatterns()
+        p.tracker.teams = ("Kuning","Putih")
+        for order in (1,-1,-1):
+            board.observe_kits(p.tracker.teams,order)
+        self.assertIsNone(board.team_order(p))
+        board.observe_kits(p.tracker.teams,-1)
+        self.assertEqual(board.team_order(p),-1)
+        p.board_order = 1
+        self.assertEqual(board.team_order(p),1)
+        p.board_order = None
+        board.reset()
+        self.assertIsNone(board.team_order(p))
+
+    @patch("scoreboard_reader.load_profile",return_value=None)
+    def test_find_shifted_layouts_and_drop_missing_board(self,_):
+        for name,layout in LAYOUTS.items():
+            with self.subTest(layout=name):
+                finder = LayoutFinder()
+                image = np.full((534,950,3),(50,140,40),np.uint8)
+                for x,y,u,v in layout.values():
+                    image[y:v,x+8:u+8] = 25
+                    image[y+4:v-4,(x+u)//2+7:(x+u)//2+10] = 240
+                crops = finder.find(image)
+                self.assertEqual(set(crops),set(FIELDS))
+                self.assertEqual(finder.quality(crops),5)
+                image[:] = (50,140,40)
+                self.assertFalse(finder.find(image))
+                self.assertFalse(finder.find(image))
+                self.assertIsNone(finder.lock)
+
+    def test_clock_estimate_short_and_never_crosses_half_time(self):
+        board = ScoreTracker()
+        for t in range(0,8,2):
+            board.observe_clock(f"21:{t*5:02d}",t)
+        board.expire_clock(10)
+        self.assertEqual(board.shown_clock(),"~21:50")
+        self.assertEqual(board.clock,"21:30")
+        board.expire_clock(11,paused=True)
+        self.assertFalse(board.estimated)
+        board.expire_clock(15)
+        self.assertEqual(board.shown_clock(),"")
+        board.reset()
+        for t in range(0,8,2):
+            board.observe_clock(f"44:{20+t*5:02d}",t)
+        board.expire_clock(10)
+        self.assertFalse(board.estimated)
+
+    def test_new_names_alone_do_not_reset_the_match(self):
+        board = ScoreTracker()
+        board.names = ("ABC","DEF")
+        board.observe_clock("86:00",0)
+        board.observe_clock("86:10",2)
+        values = dict(nama_1="ITA",nama_2="ESP",skor_1=0,skor_2=0)
+        self.assertFalse(board.observe_board(values,4))
+        self.assertEqual(board.names,("ABC","DEF"))
+        self.assertFalse(board.observe_board(dict(values,menit="00:05"),6))
+        self.assertTrue(board.observe_board(dict(values,menit="00:15"),8))
+        self.assertEqual((board.names,board.clock),(("ITA","ESP"),"00:15"))
+
+    def test_interval_history_survives_new_match(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"game.csv"
+            with AnalysisLogger(path) as logger:
+                clock = ReportClock(MatchPatterns(),TempoTracker(),logger,0)
+                clock.tick(15)
+                clock.next_match(TempoTracker(),21)
+                clock.tick(36)
+                self.assertEqual(len(clock.history),1)
+            with (Path(tmp)/"game_15s.csv").open(encoding="utf8") as f:
+                self.assertEqual([(r["laga"],r["detik"]) for r in csv.DictReader(f)],[("1","15"),("2","15")])
+
+    def test_digit_templates_reject_ambiguous_match(self):
+        image = np.zeros((28,20),np.uint8)
+        cv2.putText(image,"7",(0,24),cv2.FONT_HERSHEY_SIMPLEX,.9,255,2)
+        self.assertEqual(match_digit(image,{7:image}),7)
+        self.assertIsNone(match_digit(image,{1:image,7:image}))
+
+    def test_name_vote_requires_confirmed_full_code(self):
+        r = BoardReader("ocr")
+        self.assertIsNone(r.vote_name("nama_1","TA"))
+        self.assertIsNone(r.vote_name("nama_1","TA"))
+        self.assertIsNone(r.vote_name("nama_1","ITA"))
+        self.assertEqual(r.vote_name("nama_1","1TA"),"ITA")
+
+    def test_profile_and_no_board(self):
+        frame = np.full((454,802,3),(45,130,60),dtype=np.uint8)
+        self.assertFalse(board_crops(frame))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"board.json"
+            path.write_text(json.dumps(dict.fromkeys(FIELDS,[.1,0,.2,.1])))
+            self.assertEqual(board_crops(frame,load_profile(path))["nama_1"].shape,(45,80,3))
+            path.write_text('{"menit": [0,0,2,1]}')
+            self.assertIsNone(load_profile(path))
+
+    def test_clock_requires_chain_and_expires(self):
+        board = ScoreTracker()
+        self.assertIsNone(parse_clock("58:69"))
+        self.assertIsNone(parse_clock("131:20"))
+        board.observe_clock(parse_clock("5807"))
+        self.assertIsNone(board.clock)
+        board.observe_clock(parse_clock("58:19"))
+        board.observe_clock("08:30")
+        self.assertEqual(board.clock,"58:19")
+        board.expire_clock(board.clock_seen+9)
+        self.assertIsNone(board.clock)
+
+    @patch("scoreboard_reader.read_text",side_effect=["AAA","ABC","ABC","DEF","DEF"])
+    def test_confirm_cache_and_change(self,ocr):
+        reader = BoardReader("tesseract")
+        frame = np.zeros((15,40,3),np.uint8)
+        self.assertFalse(reader.read({"nama_1":frame},0))
+        self.assertFalse(reader.read({"nama_1":frame},2))
+        self.assertEqual(reader.read({"nama_1":frame},4)["nama_1"],"ABC")
+        self.assertEqual(reader.read({"nama_1":frame},6)["nama_1"],"ABC")
+        self.assertEqual(ocr.call_count,3)
+        self.assertFalse(reader.read({"nama_1":frame+200},8))
+        self.assertEqual(reader.read({"nama_1":frame+200},10)["nama_1"],"DEF")
+
+    def test_score_change_does_not_duplicate_goal(self):
+        board = ScoreTracker()
+        for goals in (0,0,1,1,1,9,9):
+            board.observe_board(dict(skor_1=goals,skor_2=0))
+        self.assertEqual(board.score,(1,0))
+        self.assertEqual(board.recent_goals(),1)
+
+    def test_scoreboard_order_independent_of_field_direction(self):
+        board = ScoreTracker()
+        board.names = ("ABC","XYZ")
+        board.manual_names = ("","DEF")
+        p = MatchPatterns()
+        p.configure_sides("Merah","Putih","Kiri")
+        p.board_order = -1
+        p.swap()
+        clock = ReportClock(p,TempoTracker(),Mock(),0,board)
+        clock.tick(15)
+        row = clock.history[0]
+        self.assertEqual((row["tim_a"],row["tim_b"]),("DEF","ABC"))
+        self.assertEqual(row["warna_a"],"Merah")
+        self.assertEqual(p.tracker.teams,("Merah","Putih"))
+
+
+class LayoutTrustTests(unittest.TestCase):
+    def test_clock_chooses_between_layouts(self):
+        rng = np.random.default_rng(1)
+        frame = rng.integers(0,255,(534,950,3),np.uint8)
+        finder = LayoutFinder()
+        crops = finder.find(frame)
+        self.assertEqual(finder.name,"bertingkat")
+        right = board_crops(frame,normalized("efootball"))["menit"]
+        found = finder.probe(frame,crops,lambda crop:np.array_equal(crop,right))
+        self.assertEqual(finder.name,"efootball")
+        self.assertTrue(np.array_equal(found["menit"],right))
+        finder.clocks = 1
+        self.assertIs(finder.probe(frame,crops,lambda crop:self.fail()),crops)
+
+    def test_layout_without_clock_is_skipped_and_never_reports_a_score(self):
+        finder = LayoutFinder()
+        finder.name,finder.lock = "bertingkat",{}
+        for _ in range(3):
+            self.assertEqual(finder.accept({"menit":None,"skor_1":0,"skor_2":7,"nama_1":"PC"}),{"menit":None})
+        self.assertIn("bertingkat",finder.skip)
+        finder.name = "efootball"
+        finder.accept({"menit":"65:00","skor_1":0})
+        self.assertEqual(finder.accept({"menit":"65:09","skor_1":0})["skor_1"],0)
+
+
+class AlignmentTests(unittest.TestCase):
+    def board(self,dx,dy):
+        image = np.full((534,950,3),(50,140,40),np.uint8)
+        for key,(x,y,u,v) in LAYOUTS["bertingkat"].items():
+            x,y,u,v = x+dx,y+dy,u+dx,v+dy
+            back,ink = (25,235) if key.startswith("skor") else (235,25)
+            image[y:v,x:u] = back
+            half = 3 if key.startswith("skor") else 10
+            image[y+5:v-5,(x+u)//2-half:(x+u)//2+half:3] = ink
+        return image
+
+    def test_board_off_by_a_few_pixels_is_centred_before_reading(self):
+        image = self.board(-4,8)
+        finder = LayoutFinder()
+        crops = finder.find(image)
+        found = finder.probe(image,crops,lambda crop:"73:42" if text_room(crop) else None)
+        self.assertEqual(finder.name,"bertingkat")
+        self.assertTrue(finder.fitted)
+        self.assertEqual(alignment(found)[0],5)
+        self.assertLessEqual(abs(finder.lock["menit"][1]*534-29),2)
+        # The place is remembered for after a replay.
+        finder.accept({"menit":"73:42"})
+        finder.accept({"menit":"73:52"})
+        self.assertEqual(finder.profiles["bertingkat"],finder.lock)
+
+    def test_cut_text_has_no_room(self):
+        crop = np.full((16,40,3),235,np.uint8)
+        crop[5:11,10:30:3] = 25
+        self.assertGreater(text_room(crop),0)
+        self.assertEqual(text_room(crop[7:]),0)
+        self.assertEqual(text_room(np.full((16,40,3),90,np.uint8)),0)
+
+    def read(self,texts,last=None):
+        with patch("scoreboard_reader.read_text",side_effect=texts) as ocr:
+            return read_clock("ocr",np.zeros((15,40,3),np.uint8),last),ocr.call_count
+
+    def test_clock_needs_agreement_and_prefers_soft_digits(self):
+        self.assertEqual(self.read(["74:13","74:13"]),("74:13",2))
+        self.assertEqual(self.read(["7501","78:01","",""])[0],"75:01")
+        self.assertEqual(self.read(["7348","73:46","73:46"])[0],"73:46")
+        self.assertEqual(self.read(["75:01","78:01","","78:01"],74*60+58)[0],"75:01")
+        self.assertEqual(self.read(["",""]),(None,2))
+
+
+class RegressionTests(unittest.TestCase):
+    def test_goal_still_counted_after_persistent_drift(self):
+        import numpy as np
+        from monitor_video import ScoreChangeDetector
+        def frame(left=0, drift=0):
+            gray = np.zeros((20, 100))
+            gray[:, :left] = 255
+            gray[0:int(drift*20), :] = 255
+            return gray
+        detector = ScoreChangeDetector()
+        for now in range(6):
+            detector.observe(frame(), now)
+        for now in range(6, 14):  # noise 5% pada kedua sisi
+            detector.observe(frame(drift=.05), now)
+        self.assertEqual(detector.score, (0, 0))
+        for now in range(14, 22):
+            detector.observe(frame(left=15, drift=.05), now)
+        self.assertEqual(detector.score, (1, 0))
+
+    def test_report_names_pause_reason(self):
+        from match_patterns import MatchPatterns
+        patterns = MatchPatterns()
+        patterns.quality.extend((i*.25, False, False, False, "Gambar diam") for i in range(1, 61))
+        row = patterns.report_15(15)
+        self.assertEqual(row["pola"], "JEDA")
+        self.assertTrue(row["alasan_jeda"].startswith("Gambar diam"))
+        self.assertIn("Gambar diam", row["kesimpulan"])
+
+    def test_ffmpeg_error_is_reported(self):
+        from monitor_video import StreamFrameReader
+        reader = StreamFrameReader("tidak-ada.mp4", is_live=False)
+        try:
+            reader._thread.join(timeout=15)
+            self.assertTrue(reader.ended)
+            self.assertIn("tidak-ada.mp4", reader.error)
+        finally:
+            reader.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

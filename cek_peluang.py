@@ -1,0 +1,88 @@
+"""Test the goal sign against the goals that really happened in the logs.
+
+python cek_peluang.py            all logs in the rekaman folder
+"""
+import argparse
+import csv
+from pathlib import Path
+
+FOLDER = Path(__file__).resolve().parent/"rekaman"
+LEVELS = ("RENDAH","SEDANG","TINGGI")
+SOON = 10,70      # the goal has to follow this many seconds after the sign
+FEW,GOOD = 30,100
+
+
+def seconds(clock):
+    h,m,s = map(int,clock.split()[-1].split(":"))
+    return 3600*h+60*m+s
+
+
+def after(start,end):
+    """Seconds from start to end, also across midnight."""
+    return (seconds(end)-seconds(start)+43200)%86400-43200
+
+
+def read(path):
+    with path.open(newline="",encoding="utf-8-sig") as file:
+        return list(csv.DictReader(file))
+
+
+def collect(folder):
+    """Every 15 s report with a sign, and whether a goal soon followed."""
+    signs,goals,logs = [],[],0
+    for path in sorted(Path(folder).glob("*_15s.csv")):
+        rows = read(path)
+        if not rows or "peluang_a" not in rows[0]:
+            continue
+        logs += 1
+        other = path.with_name(path.name.replace("_15s.csv","_gol.csv"))
+        found = read(other) if other.is_file() else []
+        goals += found
+        for row in rows:
+            if row["pola"]=="JEDA" or not row["peluang_a"] or not row["peluang_b"]:
+                continue
+            near = [g for g in found if g["laga"]==row["laga"]
+                    and SOON[0]<=after(row["waktu"],g["waktu"])-float(g["detik_sebelum_papan"])<=SOON[1]]
+            best = max(LEVELS.index(row["peluang_a"]),LEVELS.index(row["peluang_b"]))
+            signs.append((LEVELS[best],bool(near)))
+    return signs,goals,logs
+
+
+def report(signs,goals,logs):
+    lines = [f"Catatan yang punya tanda peluang: {logs}",f"Gol yang tercatat: {len(goals)}"]
+    if not signs:
+        return "\n".join(lines+["","Belum ada data. Jalankan monitor dengan --log auto dulu."])
+    lines += ["","Tanda        Lama tampil   Diikuti gol dalam 1 menit"]
+    shares = {}
+    for name in LEVELS:
+        hits = [hit for level,hit in signs if level==name]
+        share = 100*sum(hits)/len(hits) if hits else None
+        shares[name] = share
+        lines.append(f"{name:<12} {len(hits)/4:>6.0f} menit   "+("-" if share is None else f"{share:.0f}% ({sum(hits)} dari {len(hits)} laporan)"))
+    total = 100*sum(hit for _,hit in signs)/len(signs)
+    lines += [f"{'Rata-rata':<12} {len(signs)/4:>6.0f} menit   {total:.0f}%",""]
+    if len(goals)<FEW:
+        lines.append(f"Belum bisa disimpulkan. Perlu paling sedikit {FEW} gol, sebaiknya {GOOD}.")
+    else:
+        high,low = shares["TINGGI"],shares["RENDAH"]
+        if high is None or low is None:
+            lines.append("Belum bisa disimpulkan. Salah satu tanda belum pernah muncul.")
+        elif high>=2*low and high>=1.5*total:
+            lines.append("Tanda TINGGI memang lebih sering diikuti gol.")
+        elif high<=1.2*total:
+            lines.append("Tanda TINGGI tidak lebih sering diikuti gol. Jangan dipakai sebagai pegangan.")
+        else:
+            lines.append("Tanda TINGGI sedikit lebih sering diikuti gol, tetapi bedanya kecil.")
+        if len(goals)<GOOD:
+            lines.append(f"Hasil ini masih kasar karena baru {len(goals)} gol.")
+    return "\n".join(lines)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Periksa apakah tanda peluang gol memang diikuti gol.")
+    parser.add_argument("folder",nargs="?",default=FOLDER)
+    print(report(*collect(parser.parse_args().folder)))
+
+
+if __name__ == "__main__":
+    main()

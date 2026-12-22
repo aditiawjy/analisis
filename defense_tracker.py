@@ -1,0 +1,412 @@
+"""Estimate defenders beaten and how easily each attack reaches the box."""
+from collections import deque
+from statistics import median
+
+
+class DefenseTracker:
+    def __init__(self):
+        self.events = deque()
+        self.passes = deque()
+        self.shots = deque()
+        self.shot_seen = [None,None]
+        self.seen = [None,None]
+        self.source = None
+        self.clear_tracks()
+
+    def clear_tracks(self):
+        self.lines = []
+        self.marks = []
+        self.before = {}
+        self.release = {}
+        self.path = [deque(),deque()]
+        self.recent = {}
+        self.last = None
+
+    def counts(self,now,team,kind="dribble"):
+        events = {"dribble":self.events,"pass":self.passes,"shot":self.shots}[kind]
+        seen = (self.shot_seen if kind=="shot" else self.seen)[team]
+        return tuple(sum(now-span<t<=now and i==team for t,i,*_ in events)
+                     if seen is not None and 0<=now-seen<span else None
+                     for span in (30,60))
+
+    def observe(self,tracker,sample,now,stop=False):
+        for events in (self.events,self.passes,self.shots):
+            while events and now-events[0][0]>=60:
+                events.popleft()
+        body = tracker.body
+        mode = tracker.orientation
+        view = getattr(getattr(body,"pitch",None),"view",None)
+        if (stop or not view or not tracker.teams or not tracker.visible
+                or not (mode.manual or (mode.confirmed and not mode.conflict))):
+            self.clear_tracks()
+            return
+        source = (tuple(tracker.teams),tracker.direction,body.generation)
+        if self.source and source[0]!=self.source[0]:
+            self.events.clear()
+            self.passes.clear()
+            self.shots.clear()
+            self.shot_seen = [None,None]
+            self.seen = [None,None]
+        if (source!=self.source or self.last is None or now-self.last>.65
+                or body.shift is None or body.ball.discontinuity):
+            self.clear_tracks()
+        self.source,self.last = source,now
+        self.lines,self.marks = [],[]
+        self.before = {k:v for k,v in self.before.items() if now-v[0]<=1.2}
+        self.recent = {k:t for k,t in self.recent.items() if now-t<3}
+        feet = {}
+        players = [{},{}]
+        for i,group in enumerate(tracker.visible):
+            for xy in group:
+                identity = body.ids.get(xy)
+                size = body.sizes.get(xy)
+                if identity is None or not size:
+                    continue
+                x,y = xy
+                foot = y+.46*size[1]
+                point = view.ground(x,foot)
+                if point is None:
+                    continue
+                players[i][identity] = point
+                feet[i,identity] = (x,foot)
+                if now-self.recent.get((i,identity),-100)<1.8:
+                    self.marks.append((x,foot))
+        if sample.seen and sample.owner in (0,1):
+            self.before = {k:v for k,v in self.before.items() if k[0]!=sample.owner}
+            self.release.pop(sample.owner,None)
+        for i,sign in enumerate((tracker.direction,-tracker.direction)):
+            # Use the deepest visible outfield group in its own half.
+            backs = sorted((sign*(x-52.5),k) for k,(x,y) in players[i].items()
+                           if sign*(x-52.5)<=0)
+            if len(backs)<2:
+                continue
+            # A lone keeper or an isolated last player is not a back line.
+            first = next((j for j in range(min(3,len(backs)-1))
+                          if backs[j+1][0]-backs[j][0]<=10),None)
+            if first is None:
+                continue
+            line = [k for depth,k in backs[first:first+5] if depth-backs[first][0]<=10]
+            u = players[i][line[0]][0]
+            self.lines.append((i,view.column(u,35),view.column(u,335)))
+            if sample.seen and sample.absolute is not None:
+                self.shot_seen[i] = now
+                path = self.path[i]
+                path.append((now,sample.absolute,sign*(u-sample.absolute)))
+                while now-path[0][0]>4:
+                    path.popleft()
+            if not sample.seen or sample.owner!=1-i or sample.absolute is None:
+                continue
+            carrier = players[1-i].get(sample.identity)
+            if carrier is None:
+                # PossessionTracker stores the measured offset even if the
+                # carrier lacks a ByteTrack ID. Defenders still require IDs.
+                offset = getattr(sample,"foot_offset",None)
+                if (sample.identity is not None or not offset or sample.lateral is None
+                        or offset[0]**2+offset[1]**2>2.2**2):
+                    continue
+                carrier = sample.absolute-offset[0],sample.lateral-offset[1]
+            self.seen[i] = now
+            # A completed pass must cross the deepest visible defender,
+            # with a different teammate controlling it beyond the line.
+            prev = self.release.get(i)
+            self.release[i] = now,sample.absolute,sample.identity,sign*(u-sample.absolute)
+            if getattr(sample,"passed",False):
+                if (prev and 0<now-prev[0]<=1.6 and prev[2] is not None
+                        and sample.identity is not None and prev[2]!=sample.identity
+                        and prev[3]<-.65 and sign*(u-sample.absolute)>.65
+                        and sign*(u-carrier[0])>.35 and sign*(prev[1]-sample.absolute)>1):
+                    self.passes.append((now,i))
+                self.before = {k:v for k,v in self.before.items() if k[0]!=i}
+            for k in line:
+                key = i,k
+                x,y = players[i][k]
+                gap = sign*(x-sample.absolute)
+                if key in self.recent:
+                    continue
+                if gap<-.65 and gap>=-18:
+                    self.before[key] = now,sample.absolute,sample.identity,carrier
+                    continue
+                old = self.before.get(key)
+                if (not old or gap<.65 or sign*(x-carrier[0])<.35
+                        or abs(y-carrier[1])>8 or now<=old[0]):
+                    continue
+                if old[2] is None or sample.identity!=old[2]:
+                    # A brief missing ID is usable only for a continuous short carry.
+                    if (sample.identity is not None or old[2] is None or now-old[0]>.45
+                            or (carrier[0]-old[3][0])**2+(carrier[1]-old[3][1])**2
+                            > (1+10*(now-old[0]))**2):
+                        continue
+                advance = sign*(old[1]-sample.absolute)
+                if (not 1<=advance<=2+14*(now-old[0])
+                        or sign*(old[3][0]-carrier[0])<.65):
+                    continue
+                if getattr(sample,"passed",False):
+                    continue
+                self.events.append((now,i))
+                self.recent[key] = now
+                self.before.pop(key,None)
+                self.marks.append(feet[key])
+
+
+    def follow_shots(self,done,now):
+        """Match a confirmed shot to measured line positions during its flight."""
+        for stamp,attacker,_ in reversed(done):
+            if not 0<=now-stamp<=3.5:
+                continue
+            i = 1 if attacker=="a" else 0
+            if any(team==i and start==stamp for _,team,start in self.shots):
+                continue
+            path = self.path[i]
+            start = next((p for p in path if p[0]==stamp),None)
+            if not start or start[2]>=-.65:
+                continue
+            sign = self.source[1] if i==0 else -self.source[1]
+            for t,x,gap in path:
+                if (stamp<t<=stamp+1.6 and gap>.65
+                        and 1<sign*(start[1]-x)<=2+45*(t-stamp)):
+                    self.shots.append((now,i,stamp))
+                    break
+
+
+# One record per attack, from ball position and visible players. Attacks whose
+# end was not seen are kept apart and never counted as success or failure.
+MIDFIELD = 60.   # metres from the attackers' own goal line
+FINAL = 70.
+MINIMUM = 3      # finished attacks before giving a verdict
+
+
+def inside_box(x,y,side):
+    """At least a metre inside the box attacked towards side."""
+    return (x if side==1 else 105-x)>=89.5 and abs(y-34)<=19.16
+
+
+def attack_text(stats,names):
+    """How easily each team breaks through, in plain words."""
+    groups = []
+    for key,name in zip("ab",names):
+        tried,entered = stats[f"serangan_dicoba_{key}"],stats[f"serangan_masuk_{key}"]
+        shots = stats.get(f"tembakan_{key}_laga",0)
+        shots = f"  ·  {shots} tembakan" if shots else ""
+        heads = stats.get(f"sundulan_{key}_laga",0)
+        shots += f"  ·  {heads} sundulan" if heads else ""
+        duels = stats.get("sundulan_duel_laga",0) if key=="b" else 0
+        shots += f"  ·  {duels} duel udara" if duels else ""
+        if not tried:
+            groups.append(name+" belum ada serangan"+shots)
+            continue
+        seconds,rate = stats[f"detik_ke_kotak_{key}"],stats[f"daya_tembus_{key}"]
+        groups.append(f"{name} {entered} dari {tried} serangan"
+                      +(f", {seconds:.0f} detik" if seconds!="" else "")
+                      +(f" = {rate}" if rate else " (belum cukup data)")+shots)
+    return "\n".join("Tembus ke kotak lawan    "+group for group in groups)
+
+
+class Attack:
+    def __init__(self,side,now,start,touches):
+        self.side,self.began,self.start = side,now,start
+        self.touches = list(touches)
+        self.entered = self.ended = None
+        self.result = ""
+        self.ahead = []
+        self.best = 0.
+
+    def votes(self,attacker):
+        mine = sum(team==attacker for _,team in self.touches)
+        return mine,len(self.touches)-mine
+
+    def kind(self,direction):
+        """Who had the ball decides whether this was an attack at all."""
+        attacker = 0 if self.side==direction else 1
+        mine,theirs = self.votes(attacker)
+        # Losing the ball at the end is normal; never having it is not.
+        last = max((i for i,(_,team) in enumerate(self.touches) if team==attacker),default=-1)
+        if mine and last+1-mine<mine:
+            return "serangan"
+        return "sendiri" if theirs>=2 else "tak_pasti"
+
+    @property
+    def seconds(self):
+        if self.start is not None and self.entered is not None:
+            return self.entered-self.start
+
+    @property
+    def defenders(self):
+        """Opponents between ball and goal just before the box entry."""
+        if self.entered is None:
+            return None
+        near = [n for t,n in self.ahead if self.entered-1.2<=t<=self.entered+.4]
+        return median(near) if near else None
+
+
+def verdict(tried,entered,seconds,defenders):
+    if tried<MINIMUM:
+        return ""
+    share = entered/tried
+    if share>=.6 and (seconds is None or seconds<=9) and (defenders is None or defenders<=5):
+        return "MUDAH"
+    return "SULIT" if share<=.34 else "SEDANG"
+
+
+class AttackTracker:
+    def __init__(self):
+        self.done = []
+        self.waiting = []
+        self.clear()
+
+    def clear(self):
+        self.active = None
+        self.touches = deque()
+        # No attack counts until the ball has been in midfield. This leaves out
+        # goal kicks, corners, and replays shown after an interruption.
+        self.middle = {1:None,-1:None}
+        self.last = None     # last mapped ball: time, position
+        self.back = None
+        self.settled = None  # side of an attack that already reached the box
+        self.inside = None
+
+    def finish(self,result,now):
+        attack,self.active = self.active,None
+        self.back = None
+        if attack:
+            attack.result,attack.ended = result,now
+            self.waiting.append(attack)
+
+    def interrupt(self,now):
+        """The view is gone; the attack has no known ending."""
+        self.finish("putus",now)
+        self.clear()
+
+    def observe(self,tracker,sample,touch,entry,now,stop=False):
+        """entry is the side of a box entry recorded at this moment, or None."""
+        mode = tracker.orientation
+        ready = bool(tracker.teams and (mode.manual or (mode.confirmed and not mode.conflict)))
+        if ready:
+            # Late touches still help to name the attacking team.
+            for attack in [a for a in self.waiting if now-a.ended>=2.5 or stop]:
+                self.waiting.remove(attack)
+                if now-attack.ended<=300:
+                    self.done.append((attack.ended,"a" if attack.side==tracker.direction else "b",
+                                      attack.kind(tracker.direction),attack))
+        if stop:
+            self.interrupt(now)
+            return
+        while self.touches and now-self.touches[0][0]>4:
+            self.touches.popleft()
+        if touch is not None:
+            self.touches.append((now,touch))
+            if self.active:
+                self.active.touches.append((now,touch))
+            for attack in self.waiting:
+                if attack.result=="masuk" and now-attack.ended<=2.5:
+                    attack.touches.append((now,touch))
+        if self.active and self.last and now-self.last[0]>6:
+            self.interrupt(now)
+        x = sample.absolute if sample.seen else None
+        if entry is not None:
+            self.enter(entry,now)
+        if x is None:
+            return
+        previous,self.last = self.last,(now,x)
+        # One stray reading must not start or end an attack.
+        steady = previous and now-previous[0]<=1.2 and abs(x-previous[1])<=4+34*(now-previous[0])
+        # A crossing hidden by players is still an entry once the ball is
+        # clearly seen inside the box twice.
+        side = 1 if x>52.5 else -1
+        if sample.lateral is not None and inside_box(x,sample.lateral,side):
+            first,self.inside = self.inside,self.inside or now
+            if self.active and self.active.side==side and steady and first is not None and now-first>=.15:
+                self.enter(side,first)
+        else:
+            self.inside = None
+        for side in (1,-1):
+            progress = x if side==1 else 105-x
+            if progress<=MIDFIELD:
+                if steady:
+                    self.middle[side] = now
+                    if self.settled==side:
+                        self.settled = None
+                if self.active and self.active.side==side:
+                    if steady and self.back is not None:
+                        self.finish("gagal",now)
+                    else:
+                        self.back = now
+            elif self.active and self.active.side==side:
+                self.back = None
+                self.active.best = max(self.active.best,progress)
+                self.count_ahead(tracker,side,x,now)
+            elif progress>=FINAL and steady and self.settled!=side and self.middle[side] is not None:
+                if self.active:
+                    self.finish("gagal",now)
+                start = self.middle[side]
+                self.active = Attack(side,now,start if start is not None and now-start<=12 else None,self.touches)
+                self.count_ahead(tracker,side,x,now)
+        attack = self.active
+        if not attack:
+            return
+        attacker = 0 if attack.side==tracker.direction else 1
+        late = []
+        for t,team in reversed(attack.touches):
+            if team==attacker:
+                break
+            late.append(t)
+        if len(late)>=3 and late[0]-late[-1]>=.8 and len(late)<len(attack.touches):
+            self.finish("gagal",now)
+            self.settled = attack.side
+        elif now-attack.began>25:
+            self.finish("gagal",now)
+            self.settled = attack.side
+
+    def enter(self,side,now):
+        if self.settled==side or self.middle[side] is None:
+            return
+        if self.active is None or self.active.side!=side:
+            if self.active:
+                self.finish("gagal",now)
+            start = self.middle[side]
+            self.active = Attack(side,now,start if start is not None and now-start<=12 else None,self.touches)
+        self.active.entered = max(now,self.active.began)
+        self.finish("masuk",self.active.entered)
+        self.settled = side
+
+    def count_ahead(self,tracker,side,x,now):
+        body = tracker.body
+        view = body.pitch.view if body else None
+        if view is None or not tracker.visible or not all(tracker.visible):
+            return
+        defender = 1 if side==tracker.direction else 0
+        n = 0
+        for team,u,v in tracker.feet():
+            point = view.ground(u,v) if team==defender else None
+            if point and side*(point[0]-x)>.5:
+                n += 1
+        self.active.ahead.append((now,n))
+
+    def during(self,start,end,direction):
+        """Real attacks that touch this period, for team a and team b."""
+        found = {"a":[],"b":[]}
+        for _,key,kind,attack in self.done:
+            if kind=="serangan" and attack.began<=end and attack.ended>start:
+                found[key].append(attack)
+        for attack in self.waiting+([self.active] if self.active else []):
+            if (attack.began<=end and (attack.ended is None or attack.ended>start)
+                    and attack.kind(direction)=="serangan"):
+                found["a" if attack.side==direction else "b"].append(attack)
+        return found
+
+    def stats(self,end):
+        """Whole match, per attacking team. Unknown values stay empty."""
+        result = {}
+        for key in "ab":
+            real = [a for t,k,kind,a in self.done if k==key and kind=="serangan" and t<=end]
+            entered = [a for a in real if a.result=="masuk"]
+            tried = len(entered)+sum(a.result=="gagal" for a in real)
+            seconds = [a.seconds for a in entered if a.seconds is not None]
+            defenders = [a.defenders for a in entered if a.defenders is not None]
+            seconds = median(seconds) if seconds else None
+            defenders = median(defenders) if defenders else None
+            result.update({f"serangan_dicoba_{key}":tried,f"serangan_masuk_{key}":len(entered),
+                           f"serangan_putus_{key}":sum(a.result=="putus" for a in real),
+                           f"detik_ke_kotak_{key}":"" if seconds is None else round(seconds,1),
+                           f"bek_menghadang_{key}":"" if defenders is None else round(defenders,1),
+                           f"daya_tembus_{key}":verdict(tried,len(entered),seconds,defenders)})
+        return result

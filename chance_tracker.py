@@ -1,0 +1,160 @@
+"""An unproven sign of how close each team is to scoring, and a record of goals.
+
+The points are a plain judgement, not learned from goals. Every goal is stored
+with the sign as it was shown earlier, so cek_peluang.py can test the sign.
+"""
+from bisect import bisect_right
+from collections import deque
+
+
+SPAN = 90.        # an event loses its weight evenly over this time
+MEDIUM,HIGH = 1.2,2.5
+ENOUGH = 30       # seconds of visible play needed in the last SPAN
+LEADS = (0,15,30,60)
+
+
+def level(points):
+    if points is None:
+        return ""
+    return "TINGGI" if points>=HIGH else "SEDANG" if points>=MEDIUM else "RENDAH"
+
+
+class ChanceTracker:
+    def __init__(self):
+        self.history = deque()      # time, points a, points b; as shown then
+        self.live = deque()         # seconds with visible play
+        self.breaks = deque()       # start and end of recent pauses
+        self.since = float("-inf")
+
+    def restart(self,now):
+        """After a goal the pressure starts from nothing again."""
+        self.since = now
+        self.history.append((now,0.,0.) if self.shown(now)[0] is not None else (now,None,None))
+
+    def observe(self,patterns,now,playing):
+        """Once a second is enough; playing means both teams can be seen."""
+        if playing:
+            if self.breaks and self.breaks[-1][1] is None:
+                self.breaks[-1][1] = now
+        elif patterns.paused and (not self.breaks or self.breaks[-1][1] is not None):
+            self.breaks.append([now,None])
+        if self.history and 0<=now-self.history[-1][0]<1:
+            return
+        if playing:
+            self.live.append(now)
+        while self.live and now-self.live[0]>SPAN:
+            self.live.popleft()
+        while self.breaks and self.breaks[0][1] is not None and now-self.breaks[0][1]>180:
+            self.breaks.popleft()
+        while self.history and now-self.history[0][0]>240:
+            self.history.popleft()
+        mode = patterns.tracker.orientation
+        sure = patterns.tracker.teams and (mode.manual or (mode.confirmed and not mode.conflict))
+        if not sure or len(self.live)<ENOUGH:
+            self.history.append((now,None,None))
+            return
+        self.history.append((now,*(self.points(patterns,key,now) for key in "ab")))
+
+    def points(self,patterns,key,now):
+        start = max(self.since,now-SPAN)
+        weight = lambda t:1-(now-t)/SPAN
+        inside = lambda t:start<t<=now
+        attacks = [(t,a) for t,k,kind,a in patterns.attacks.done
+                   if k==key and kind=="serangan" and inside(t)]
+        reached = [(t,1.+.5*(a.defenders is not None and a.defenders<=3))
+                   for t,a in attacks if a.result=="masuk"]
+        failed = [t for t,a in attacks if a.result=="gagal"]
+        # The same entry is seen by two trackers; count it once.
+        for t,k in patterns.entries.events:
+            if (k==key and inside(t) and patterns.entries.origin(t,k,now)=="serangan"
+                    and all(abs(t-other)>3 for other,_ in reached)):
+                reached.append((t,1.))
+        shots = [(t,1.5 if d<=16.5 else 1.) for t,k,d in patterns.shots.done if k==key and inside(t)]
+        total = (sum(weight(t)*w for t,w in reached+shots)+.4*sum(map(weight,failed)))
+        if len(reached)+len(failed)>=3:
+            total += 1      # repeated pressure
+        return round(total,2)
+
+    def shown(self,now):
+        """Points for a and b as they were known at that time."""
+        i = bisect_right(self.history,now,key=lambda row:row[0])-1
+        if i<0 or now-self.history[i][0]>20:
+            return None,None
+        return self.history[i][1:]
+
+    def stats(self,end):
+        points = self.shown(end)
+        result = {f"peluang_{k}":level(p) for k,p in zip("ab",points)}
+        result.update({f"nilai_peluang_{k}":"" if p is None else p for k,p in zip("ab",points)})
+        return result
+
+    def goal_time(self,patterns,seen):
+        """The board changes late, usually after the celebration and replay.
+
+        Go back to the attack that made the goal. Otherwise that attack itself
+        would look like a sign that came before it.
+        """
+        started = [a for a,b in self.breaks if seen-60<=a<=seen and (b or seen)-a>=3]
+        moment = started[0] if started else seen
+        near = ([t for t,_ in patterns.entries.events]+[t for t,_,_ in patterns.shots.done]
+                +[a.entered for _,_,_,a in patterns.attacks.done if a.entered is not None])
+        return max((t for t in near if moment-30<=t<=moment),default=moment)
+
+    def before_goal(self,patterns,seen):
+        """Signs at the goal and 15, 30 and 60 seconds earlier."""
+        moment = self.goal_time(patterns,seen)
+        result = {"detik_sebelum_papan":round(seen-moment)}
+        for lead in LEADS:
+            for key,points in zip("ab",self.shown(moment-lead)):
+                result[f"peluang_{key}_{lead}d"] = level(points)
+                result[f"nilai_{key}_{lead}d"] = "" if points is None else points
+        return result
+
+
+def chance_text(patterns,names,now):
+    """One short line for the screen, and whether it deserves attention."""
+    points = patterns.chances.shown(now)
+    if points[0] is None:
+        return "PELUANG GOL (uji coba):  belum cukup terbaca",""
+    return ("PELUANG GOL (uji coba):  "+"  ·  ".join(f"{name} {level(value)}" for name,value in zip(names,points)),
+            level(max(points)))
+
+
+class GoalWatch:
+    """Notice each new goal once and say which team scored, when known."""
+    def __init__(self,board):
+        self.board = board
+        self.score,self.stamp = board.score,board.last_goal_at
+
+    def poll(self,patterns,now):
+        board,before = self.board,self.score
+        fresh = board.last_goal_at is not None and board.last_goal_at!=self.stamp
+        self.score,self.stamp = board.score,board.last_goal_at
+        if not fresh or before is None or board.score is None:
+            return None
+        gain = [new-old for new,old in zip(board.score,before)]
+        if sorted(gain)!=[0,1]:
+            return None
+        side = gain.index(1)
+        order = board.team_order(patterns)
+        teams = patterns.tracker.teams
+        team = "" if not order or not teams else "ab"[side if order==1 else 1-side]
+        names = board.display_names()
+        row = dict(menit=board.shown_clock(),skor="-".join(map(str,board.score)),
+                   nama_1=names[0],nama_2=names[1],
+                   pencetak=names[side] or (teams["ab".index(team)] if team else ""),tim=team,
+                   warna_a=teams[0] if teams else "",warna_b=teams[1] if teams else "",
+                   **patterns.chances.before_goal(patterns,now))
+        patterns.chances.restart(now)
+        return row
+
+
+def goal_text(row):
+    """What the sign said 15 seconds before the goal."""
+    who = f" {row['pencetak']}" if row["pencetak"] else ""
+    if row["tim"]:
+        said = row[f"peluang_{row['tim']}_15d"]
+    else:
+        values = [row[f"nilai_{key}_15d"] for key in "ab"]
+        said = "" if "" in values else level(max(values))
+    return f"GOL{who}!  Skor {row['skor']}.  Tanda 15 detik sebelumnya: {said or 'belum terbaca'}."

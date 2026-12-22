@@ -1,0 +1,641 @@
+"""Screen monitor layout. Pixel fonts keep controls legible at different DPI."""
+from pathlib import Path
+import tkinter as tk
+import time
+
+import cv2
+import numpy as np
+from defense_tracker import attack_text
+from peringatan import Warning as Advice, diagnose
+from player_tracker import visible_motion
+from chance_tracker import chance_text
+from situasi import Situation, openness_text, plain, read as read_situation
+
+CAMERA_FILE = Path(__file__).with_name("kamera_saba.txt")
+
+
+def camera_choice(path):
+    try:
+        value = path.read_text(encoding="utf8").strip()
+    except (OSError, UnicodeError):
+        return "Auto"
+    return value if value in ("16","15/20") else "Auto"
+
+
+BG = "#101b2c"
+CARD = "#1b2a40"
+TEXT = "#f4f8ff"
+MUTED = "#bac9dd"
+MINT = "#5ce6bf"
+GOLD = "#ffd180"
+PENS = ((80, 245, 235), (255, 203, 74))
+
+
+class StableLabel(tk.Label):
+    def configure(self,cnf=None,**kwargs):
+        if cnf is not None or not kwargs:
+            return super().configure(cnf,**kwargs)
+        previous = self.__dict__.setdefault("_shown",{})
+        changes = {k:v for k,v in kwargs.items() if previous.get(k)!=v}
+        if changes:
+            super().configure(**changes)
+            previous.update(changes)
+
+    config = configure
+
+
+def show_frame(widget,frame):
+    h,w = frame.shape[:2]
+    data = f"P6\n{w} {h}\n255\n".encode()+frame.tobytes()
+    if getattr(widget,"_frame_size",None)!=(w,h):
+        widget.image = tk.PhotoImage(master=widget,data=data,format="PPM")
+        widget.configure(image=widget.image)
+        widget._frame_size = w,h
+    else:
+        widget.image.configure(data=data,format="PPM")
+
+
+class BallOverlay:
+    def __init__(self):
+        self.point = self.sample = None
+
+    def position(self,point,sample):
+        if point is None:
+            self.point = self.sample = None
+        elif self.sample!=sample:
+            if (self.point is not None and 0<sample-self.sample<.35 and
+                    sum((x-y)**2 for x,y in zip(point,self.point))<12**2):
+                point = tuple(.7*x+.3*y for x,y in zip(point,self.point))
+            self.point,self.sample = point,sample
+        return self.point
+
+
+def draw_defense(frame,defense,now):
+    if defense.last is None or now-defense.last>.45:
+        return
+    h,w = frame.shape[:2]
+    for team,top,bottom in defense.lines:
+        def point(y):
+            return round((top+(bottom-top)*(y-35)/300)*w/640),round(y*h/360)
+        for y in range(35,330,16):
+            cv2.line(frame,point(y),point(y+9),PENS[team],2,cv2.LINE_AA)
+    for x,y in defense.marks:
+        center = round(x*w/640),round(y*h/360)
+        cv2.ellipse(frame,center,(12,6),0,0,360,(40,10,10),4,cv2.LINE_AA)
+        cv2.ellipse(frame,center,(12,6),0,0,360,(255,69,69),2,cv2.LINE_AA)
+
+
+def defense_text(defense,names,now):
+    names = tuple(names)
+    rows = []
+    for kind,title in (("dribble","Bek dilewati (giring)"),("pass","Garis ditembus umpan"),
+                       ("shot","Tembakan tembus pertahanan")):
+        groups = []
+        for i,name in enumerate(names):
+            values = defense.counts(now,i,kind)
+            groups.append(name+" "+" / ".join("—" if n is None else str(n) for n in values))
+        rows.append(title+" (30 d / 60 d)    "+"    |    ".join(groups))
+    return "\n".join(rows)
+
+
+def draw_penalty_players(frame,p,now):
+    if p.last is None or now-p.last>.35 or p.paused:
+        return
+    height,width = frame.shape[:2]
+    for i,x,y,role in p.boxes.marks:
+        at = round(x*width/640),round(y*height/360)
+        cv2.ellipse(frame,at,(11,4),0,0,360,PENS[i],2,cv2.LINE_AA)
+        tag = {"tanpa_bola":"TB","pembawa":"B"}.get(role,"?")
+        label_at = (min(width-20,at[0]+12),at[1])
+        cv2.putText(frame,tag,label_at,cv2.FONT_HERSHEY_SIMPLEX,.42,(10,20,28),3,cv2.LINE_AA)
+        cv2.putText(frame,tag,label_at,cv2.FONT_HERSHEY_SIMPLEX,.42,PENS[i],1,cv2.LINE_AA)
+
+
+def draw_penalty(frame,patterns,now):
+    body = patterns.tracker.body
+    if not body or patterns.paused or patterns.last is None or now-patterns.last>.45:
+        return
+    box = body.pitch.outline
+    if box is None:
+        view = body.pitch.view
+        if view is None or view.field_x not in (16.5,88.5):
+            return
+        # Do not keep drawing a box from lines that are no longer visible.
+        seen = getattr(body.pitch,"seen",None)
+        if seen is not None and now-seen>.6:
+            return
+        def project(u,v):
+            depth = v-view.field_y
+            y = view.y+.45*view.scale*depth/(1-.45*.038*depth)
+            return view.column(u,y),y
+        front = view.field_x
+        goal = 0 if front==16.5 else 105
+        corners = [project(front,13.84),project(goal,13.84),project(goal,54.16),project(front,54.16)]
+    else:
+        corners = box.corners
+    h,w = frame.shape[:2]
+    points = [(round(x*w/640),round(y*h/360)) for x,y in corners]
+    # Front and observed flank are solid. Extrapolated edges and brief
+    # camera-following estimates are dashed.
+    top = corners[3][1]>340
+    for i,a in enumerate(points):
+        b = points[(i+1)%4]
+        ok,a,b = cv2.clipLine((0,0,w,h),a,b)
+        if not ok:
+            continue
+        solid = box is not None and box.stamp==patterns.last and i in (3,0 if top else 2)
+        color = (92,255,171) if solid else (255,209,101)
+        if solid:
+            cv2.line(frame,a,b,color,2,cv2.LINE_AA)
+        else:
+            length = max(1,int(((b[0]-a[0])**2+(b[1]-a[1])**2)**.5))
+            def at(t):
+                return tuple(round(x+(y-x)*t/length) for x,y in zip(a,b))
+            for t in range(0,length,12):
+                cv2.line(frame,at(t),at(min(length,t+6)),color,1,cv2.LINE_AA)
+
+
+def draw_ball(frame, patterns, now, debug=False, overlay_state=None):
+    body = patterns.tracker.body
+    if patterns.paused or not body or patterns.last is None or now-patterns.last>.45:
+        if overlay_state:
+            overlay_state.position(None,None)
+        return
+    h,w = frame.shape[:2]
+    def pixel(x,y):
+        return round(x*w/640),round(y*h/360)
+    view = body.pitch.view
+    if view:
+        overlay = frame.copy()
+        for u in (35,70):
+            cv2.line(overlay,pixel(view.column(u,44),44),pixel(view.column(u,318),318),(255,255,255),2)
+        cv2.addWeighted(overlay,.36,frame,.64,0,frame)
+    ball = body.ball
+    if patterns.possession.our_direction and w>=260 and h>=120:
+        direction = patterns.possession.our_direction
+        left,right = ("KITA","LAWAN") if direction==1 else ("LAWAN","KITA")
+        lo,hi,y = w//2-67,w//2+67,h-15
+        cv2.rectangle(frame,(lo-48,y-11),(hi+48,y+10),(16,27,44),-1)
+        cv2.line(frame,(lo,y),(hi,y),(169,185,202),2)
+        for title,x in ((left,lo-43),(right,hi+6)):
+            cv2.putText(frame,title,(x,y+4),cv2.FONT_HERSHEY_SIMPLEX,.37,(245,248,255),1,cv2.LINE_AA)
+        if view and ball.measured:
+            pos = view.ground(*ball.point)
+            if pos:
+                cv2.circle(frame,(round(lo+(hi-lo)*pos[0]/105),y),5,(255,225,60),-1)
+    if debug:
+        for x,y,score in ball.options:
+            u,v = pixel(x,y)
+            cv2.circle(frame,(u,v),4,(95,215,255),1)
+            cv2.putText(frame,f"{score:.2f}",(u+5,v-6),cv2.FONT_HERSHEY_SIMPLEX,.36,(95,215,255),1,cv2.LINE_AA)
+        for x,y,reason in ball.rejected[:6]:
+            u,v = pixel(x,y)
+            cv2.drawMarker(frame,(u,v),(255,80,80),cv2.MARKER_TILTED_CROSS,9,2)
+            cv2.putText(frame,reason,(max(0,min(u+6,w-120)),max(12,v-6)),
+                        cv2.FONT_HERSHEY_SIMPLEX,.37,(255,95,95),1,cv2.LINE_AA)
+        state = "terukur" if ball.measured else "perkiraan" if ball.point else "mencari"
+        cv2.putText(frame,f"Bola {state} | skor {ball.confidence:.2f}",(10,20),
+                    cv2.FONT_HERSHEY_SIMPLEX,.47,(255,235,97),1,cv2.LINE_AA)
+    trace = getattr(getattr(patterns,"entries",None),"trace",None)
+    outline = getattr(body.pitch,"outline",None)
+    if trace and outline and now-trace[0]<.8 and trace[1]==outline.side:
+        inverse = cv2.invert(outline.matrix)[1]
+        start,end = cv2.perspectiveTransform(np.float32([[trace[2],trace[3]]]),inverse)[0]
+        cv2.arrowedLine(frame,pixel(*start),pixel(*end),(255,205,55),2,cv2.LINE_AA)
+    point = overlay_state.position(ball.point,patterns.last) if overlay_state else ball.point
+    if point is None:
+        return
+    color = (255,228,42) if ball.measured else (176,184,202)
+    trail = list(ball.trail)
+    for a,b in zip(trail,trail[1:]):
+        cv2.line(frame,pixel(*a),pixel(*b),color,1,cv2.LINE_AA)
+    cv2.circle(frame,pixel(*(ball.point if debug else point)),8,color,2,cv2.LINE_AA)
+    if patterns.possession.carrier:
+        cv2.ellipse(frame,pixel(*patterns.possession.carrier),(12,5),0,0,360,(76,255,151),2)
+
+
+def label(parent, text="", size=14, color=TEXT, bold=False, **kwargs):
+    return StableLabel(parent, text=text, bg=parent["bg"], fg=color, bd=0,
+                    font=("Segoe UI", -size, "bold" if bold else "normal"), **kwargs)
+
+
+def button(parent, title, action):
+    b = tk.Button(parent, text=title, command=action, bg="#2a405d", fg=TEXT,
+                  activebackground="#385573", activeforeground=TEXT, relief="flat",
+                  cursor="hand2", font=("Segoe UI", -13, "bold"), padx=9, pady=4, bd=0)
+    b.pack(side="left", padx=(0, 6))
+    return b
+
+
+def place_monitor(root, area):
+    sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+    left, right = area["left"], area["left"] + area["width"]
+    space = max(left, sw-right)
+    width = min(760, max(550, space-48), sw-32)
+    height = min(sh-104, 390+round(width*.5625))
+    x = 14 if left >= sw-right else sw-width-16
+    root.geometry(f"{width}x{height}+{x}+34")
+    root.minsize(560, 640)
+
+
+class CountDisplay:
+    """Hold only the display, never feed estimates into match statistics."""
+    def __init__(self):
+        self.last = None
+
+    def resolve(self, motion, source, now, active):
+        if not active:
+            self.last = None
+            return None,False
+        if motion is not None:
+            self.last = source,now,motion
+        elif self.last:
+            key,stamp,value = self.last
+            if key==source and 0<=now-stamp<=.55:
+                return value,True
+            self.last = None
+        return motion,False
+
+
+class Dashboard:
+    def __init__(self, root, area, details):
+        self.root, self.area = root, area
+        self.mark = tk.BooleanVar(root, True)
+        self.ball_overlay = BallOverlay()
+        self.last_count = -1
+        self.count_source = None
+        self.count_display = CountDisplay()
+        self.situation = Situation()
+        self.names = {}
+        root.configure(bg=BG)
+        root.title("SABA  |  Monitor pertandingan")
+        place_monitor(root, area)
+        top = tk.Frame(root, bg=BG)
+        top.pack(fill="x", padx=16, pady=(10, 6))
+        label(top, "SABA  ·  LIVE", 13, MINT, True).pack(side="left")
+        self.engine = label(top,"",13,MUTED,anchor="w")
+        self.engine.pack(side="left",padx=8)
+        self.tempo = label(top, "Tempo —", 13, MUTED, True)
+        self.tempo.pack(side="right")
+        self.board = label(root,"Papan skor: menunggu pembacaan",15,MINT,True,anchor="w")
+        self.board.pack(fill="x",padx=16)
+        card = tk.Frame(root,bg=CARD)
+        card.pack(fill="x",padx=16,pady=(6,6))
+        self.now_title = label(card,"MEMBACA PERMAINAN",24,TEXT,True,anchor="w")
+        self.now_title.pack(fill="x",padx=12,pady=(5,0))
+        self.now_text = label(card,"Menunggu pemain terlihat di lapangan.",14,MUTED,anchor="w")
+        self.now_text.pack(fill="x",padx=12)
+        self.chance = label(card,"PELUANG GOL (uji coba):  belum cukup terbaca",14,MUTED,True,anchor="w")
+        self.chance.pack(fill="x",padx=12,pady=(0,6))
+        self.advice = Advice()
+        self.covered = False
+        self.warning = label(root,"",13,GOLD,True,anchor="w",justify="left")
+        self.head = label(root,"",15,TEXT,True,anchor="w",justify="left")
+        self.head.pack(fill="x", padx=16)
+        self.windows = label(root,"",13,MUTED,True,anchor="w")
+        self.windows.pack(fill="x",padx=16)
+        self.hint = label(root, "Laporan 15 detik pertama sedang dikumpulkan.", 13, MUTED, anchor="w",justify="left",height=2)
+        self.hint.pack(fill="x", padx=16, pady=(1, 9))
+
+        self.controls = tk.Frame(root, bg=BG)
+        self.controls.pack(side="bottom", fill="x", padx=16, pady=(9, 12))
+        tk.Checkbutton(self.controls, text="Penanda", variable=self.mark, bg=BG,
+                       fg=TEXT, selectcolor=CARD, activebackground=BG, activeforeground=MINT,
+                       font=("Segoe UI", -13), bd=0).pack(side="right")
+        self.details = details
+        self.debug_ball = tk.BooleanVar(root,False)
+        self.performance = tk.Label(details,text="Mode ringan | Menunggu sampel")
+        self.performance.pack()
+        tk.Checkbutton(details,text="Debug bola: kandidat, skor dan penolakan (B)",variable=self.debug_ball).pack()
+        root.bind("<KeyPress-b>",lambda _: self.debug_ball.set(not self.debug_ball.get()))
+        periods = tk.Frame(details, bg=BG)
+        periods.pack(side="bottom", fill="x", padx=13, pady=(10, 0))
+        self.periods = []
+        self.spans = (15,30,60,120)
+        for i, sec in enumerate(self.spans):
+            periods.columnconfigure(i, weight=1, uniform="time")
+            cell = tk.Frame(periods, bg=CARD)
+            cell.grid(row=0, column=i, sticky="ew", padx=3)
+            label(cell, f"{sec} detik terakhir", 13, MUTED).pack(pady=(6,0))
+            status = label(cell, "Menunggu", 15, TEXT, True)
+            status.pack(pady=(0,7))
+            self.periods.append(status)
+
+        self.stats = label(root, "", 13, MUTED, anchor="w",justify="left",height=4)
+        self.stats.pack(side="bottom",fill="x",padx=16,pady=4)
+        self.ball_entries = label(root,"",13,GOLD,True,anchor="w",justify="left",height=4)
+        self.ball_entries.pack(side="bottom",fill="x",padx=16,pady=2)
+        self.penalty = label(root,"",13,TEXT,anchor="w",justify="left",height=3)
+        self.penalty.pack(side="bottom",fill="x",padx=16,pady=1)
+        self.defense = label(root,"",13,TEXT,True,anchor="w",justify="left",height=5)
+        self.defense.pack(side="bottom",fill="x",padx=16,pady=1)
+        table = tk.Frame(root, bg=CARD)
+        table.pack(side="bottom", fill="x", padx=16)
+        self.rows = []
+        for i, title in enumerate(("Tim dan arah serangan", "Lari maju", "Lari mundur", "Mengejar")):
+            table.columnconfigure(i, weight=2 if i==0 else 1, uniform="col")
+            label(table, title, 13, MUTED, anchor="w" if not i else "center").grid(
+                row=0,column=i,sticky="ew",padx=12,pady=(6,2))
+        for row, color in enumerate(("#50f5eb","#ffcb4a"),1):
+            cells = []
+            for j in range(4):
+                field = label(table,"—",16,color if not j else TEXT,True,
+                              anchor="w" if not j else "center")
+                field.grid(row=row,column=j,sticky="ew",padx=12,pady=(0,5))
+                cells.append(field)
+            self.rows.append(cells)
+        self.note = label(root,"",13,MUTED,anchor="w")
+        self.note.pack(side="bottom",fill="x",padx=16,pady=6)
+        self.preview = tk.Label(root, bg="#080f19", bd=0, highlightthickness=0)
+        self.preview.pack(fill="both",expand=True,padx=16)
+        self.blocked = False
+        self.notice = ""
+        self.last_update = -1
+        self.compact = False
+
+    def attach(self, patterns, configure, swap, reset):
+        self.patterns = patterns
+        patterns.enable_body_tracking()
+        button(self.controls,"Atur tim",configure)
+        button(self.controls,"Balik babak",swap)
+        button(self.controls,"Kenali ulang",reset)
+        button(self.controls,"Detail",self.details.deiconify)
+        self.profile = tk.StringVar(self.root,camera_choice(CAMERA_FILE))
+        def change_profile(value,save=True):
+            if save:
+                try:
+                    CAMERA_FILE.write_text(value,encoding="utf8")
+                except OSError as error:
+                    print(f"Gagal menyimpan kamera: {error}",flush=True)
+            body = self.patterns.tracker.body
+            if body:
+                body.pitch.profile = value
+                body.pitch.wide = value=="16"
+                body.pitch.track_until = -1.
+                body.pitch.view = body.pitch.outline = None
+                self.patterns.direction_changed = True
+        change_profile(self.profile.get(),False)
+        menu = tk.OptionMenu(self.controls,self.profile,"Auto","16","15/20",command=change_profile)
+        menu.config(bg=CARD,fg=TEXT,highlightthickness=0,font=("Segoe UI",-13))
+        menu.pack(side="left")
+
+    def overlaps(self):
+        a = self.area
+        for w in (self.root, *self.root.winfo_children()):
+            if not isinstance(w,(tk.Tk,tk.Toplevel)) or not w.winfo_viewable():
+                continue
+            x,y = w.winfo_rootx(),w.winfo_rooty()
+            if (x < a["left"]+a["width"] and x+w.winfo_width()>a["left"]
+                and y-32 < a["top"]+a["height"] and y+w.winfo_height()>a["top"]):
+                return True
+        return False
+
+    def show_report(self,history,seconds,minute=""):
+        self.tempo.config(text=f"Laporan baru {seconds:02d} detik lagi")
+        if self.blocked:
+            return
+        if not history:
+            self.stats.config(text="")
+            self.hint.config(text="Laporan 15 detik pertama sedang dikumpulkan.")
+            return
+        row = history[0]
+        unsure = "  (belum yakin)" if row["keyakinan"]=="RENDAH" else ""
+        self.hint.config(text=f"15 DETIK TERAKHIR:  {plain(row['kesimpulan'])}{unsure}",
+                         wraplength=max(490,self.root.winfo_width()-38))
+        lines = []
+        for r in list(history)[1:]:
+            text = plain(r["kesimpulan"])
+            lines.append(f"Laporan {r['waktu']}   {text if len(text)<=72 else text[:70]+'…'}")
+        if minute:
+            lines.insert(0,"Ringkasan 1 menit:  "+minute.split("\n")[-1].split(" | ")[0])
+        self.stats.config(text="\n".join(lines[:1] if self.compact else lines),height=1 if self.compact else 4)
+
+    def refresh(self, tempo, now):
+        p = self.patterns
+        body = p.tracker.body
+        samples = p.performance
+        if self.details.winfo_viewable() and len(samples)>1:
+            span = samples[-1][0]-samples[0][0]
+            ms = sum(s[1] for s in samples)/len(samples)
+            extra = max(0,samples[-1][2]-samples[0][2])/span
+            method = body.ball.method if body else "Tanpa YOLO"
+            self.performance.config(text=f"{body.device if body else 'Warna'} | Pelacakan {ms:.0f} ms | {(len(samples)-1)/span:.1f} FPS"
+                                         f" | YOLO tambahan {extra:.1f}/d | Bola: {method}")
+        engine = self.ball_line()
+        span = p.samples[-1][0]-p.samples[0][0] if p.samples else 0
+        compact = self.root.winfo_height() < 860
+        if compact != self.compact:
+            self.compact = compact
+            self.stats.config(height=1 if compact else 4)
+            self.controls.pack_configure(pady=(3,4) if compact else (9,12))
+            self.hint.pack_configure(pady=(0,3) if compact else (1,9))
+            self.note.pack_configure(pady=2 if compact else 6)
+            self.root.update_idletasks()
+        if not self.blocked:
+            readings = {sec:p.openness(sec) for sec in self.spans}
+            main = readings[60]
+            state = main["keterbukaan"]
+            score = main["skor_keterbukaan"]
+            color = {"Terbuka":MINT,"Sedang":GOLD,"Tertutup":"#ff8894"}.get(state,TEXT)
+            self.head.config(text=openness_text(main,span),fg=color,
+                             wraplength=max(490,self.root.winfo_width()-38))
+            self.windows.config(text="   ·   ".join(f"{sec} dtk: {r['keterbukaan'].lower()}" for sec,r in readings.items()))
+            now_reading = self.situation.update(read_situation(p,now,self.names),now)
+            tint = {"serang":MINT,"mungkin":GOLD,"bangun":TEXT}.get(now_reading.level,MUTED)
+            self.now_title.config(text=now_reading.title,fg=tint,
+                                  font=("Segoe UI",-19 if compact or len(now_reading.title)>32 else -24,"bold"))
+            text,strength = chance_text(p,[self.named(t) for t in p.tracker.teams or ("Tim A","Tim B")],now)
+            self.chance.config(text=text,fg={"TINGGI":MINT,"SEDANG":GOLD,"RENDAH":TEXT}.get(strength,MUTED))
+            self.now_text.config(text=now_reading.detail+("  "+self.notice if self.notice else ""),
+                                 wraplength=max(470,self.root.winfo_width()-60))
+        if p.tracker.body:
+            camera = p.tracker.body.pitch
+            engine = "Kamera "+("16" if camera.wide else "15/20")+" · "+engine
+        self.engine.config(text=engine)
+        self.warn(now)
+        if not self.details.winfo_viewable():
+            return
+        for sec,cell in zip(self.spans,self.periods):
+            reading = p.openness(sec)
+            state = reading["keterbukaan"]
+            color = {"Terbuka":MINT,"Sedang":GOLD,"Tertutup":"#ff7780"}.get(state,TEXT)
+            if reading["skor_keterbukaan"]!="":
+                state += f" {reading['skor_keterbukaan']}"
+            if state in ("Mengisi","Menunggu"):
+                state = f"{int(span)} / {sec} detik"
+                color = MUTED
+            elif state=="Data kurang":
+                state,color = "Data kurang",MUTED
+            cell.config(text="Jeda" if p.paused else state,fg=color)
+
+    def ball_line(self):
+        p = self.patterns
+        if p.paused or not p.tracker.body:
+            return "Jeda" if p.paused else "Bola tidak dibaca"
+        return "Bola terlihat" if p.tracker.body.ball.measured else "Bola tidak terlihat"
+
+    def warn(self,now):
+        """The advice line only takes space while there is something to say."""
+        text = self.advice.update(diagnose(self.patterns,now,self.covered,self.area["width"]),now)
+        if ("⚠  "+text if text else "")!=self.warning.cget("text"):
+            self.warning.config(text="⚠  "+text if text else "",wraplength=max(490,self.root.winfo_width()-38))
+            if text:
+                self.warning.pack(fill="x",padx=16,pady=(0,4),before=self.head)
+            else:
+                self.warning.pack_forget()
+
+    def show_problem(self,title,text):
+        self.now_title.config(text=title,fg=GOLD,font=("Segoe UI",-24,"bold"))
+        self.now_text.config(text=text,wraplength=max(470,self.root.winfo_width()-60))
+        self.situation = Situation()
+
+    def named(self,team):
+        code = self.names.get(team)
+        return code if code else team
+
+    def update_penalty(self,now):
+        p = self.patterns
+        entries = p.entries.stats(now)
+        names = {key:self.named(team) for key,team in zip(("a","b"),p.tracker.teams or ("Tim A","Tim B"))}
+        self.defense.config(text=attack_text({**p.attacks.stats(now),**p.shots.stats(now),**p.headers.stats(now)},names.values())+"\n"
+                            +defense_text(p.defense,names.values(),now))
+        groups = []
+        for key,name in (*names.items(),("total","Gabungan")):
+            seen = p.entries.observed.values() if key=="total" else [p.entries.observed[key]]
+            numbers = []
+            for window,span in (("30s",30),("60s",60),("laga",float("inf"))):
+                count = sum(entries[f"bola_masuk_serangan_{side}_{window}"]
+                            for side in "ab" if key=="total" or side==key)
+                known = any(t is not None and 0<=now-t<span for t in seen)
+                numbers.append(str(count) if count or known else "—")
+            groups.append(name+"  "+" / ".join(numbers))
+        last = "belum ada"
+        if p.entries.events:
+            stamp,team = p.entries.events[-1]
+            kind = p.entries.origin(stamp,team,now)
+            who = names["b" if team=="a" else "a"] if kind=="sendiri" else names[team]
+            text = {"serangan":"serangan","sendiri":"di kotak sendiri, bukan serangan","tak_pasti":"belum pasti serangan"}[kind]
+            last = f"{who}, {max(0,int(now-stamp))} detik lalu ({text})"
+        if p.entries.waiting:
+            last += f"  ·  {len(p.entries.waiting)} menunggu arah serangan"
+        origin = "Kotak sendiri (total)  "+", ".join(
+            f"{name} {entries[f'bola_masuk_sendiri_{key}_laga']}" for key,name in names.items())
+        unsure = entries["bola_masuk_tak_pasti_a_laga"]+entries["bola_masuk_tak_pasti_b_laga"]
+        if unsure:
+            origin += "  ·  Belum pasti  "+", ".join(
+                name+" "+"/".join(str(entries[f"bola_masuk_tak_pasti_{key}_{w}"])
+                                  for w in ("30s","60s","laga"))
+                for key,name in names.items())
+        self.ball_entries.config(text="BOLA MASUK TERKONFIRMASI  (30 detik / 1 menit / total)\n"+"     |     ".join(groups)+"\nTerakhir: "+last+"\n"+origin)
+        short = p.boxes.stats(30,now)
+        minute = p.boxes.stats(60,now)
+        inside,moved,free,unsure = [],[],[],[]
+        for key,team in zip(("a","b"),p.tracker.teams or ("Tim A","Tim B")):
+            name = self.named(team)
+            def value(field,window=minute):
+                number = window[field+"_"+key]
+                return "—" if number=="" else str(number)
+            tb = value("tanpa_bola_di_kotak")
+            minimum = value("minimal_tanpa_bola")
+            if minimum!=tb:
+                tb = "≥"+minimum
+            elif tb=="0" and value("di_kotak")=="1" and any(
+                    role=="tidak_pasti" and team==int(key=="b") for team,_,_,role in p.boxes.marks):
+                tb = "?"
+            inside.append(name+(" belum terlihat" if value("di_kotak")=="—" else
+                                f" {value('di_kotak')} ({tb} tanpa bola, {value('bek_lawan')} bek)"))
+            moved.append(f"{name} {value('pemain_masuk',short)} / {value('pemain_masuk')}")
+            free.append(f"{name} {value('masuk_tanpa_bola',short)} / {value('masuk_tanpa_bola')}")
+            unsure.append(value("masuk_tidak_pasti"))
+        self.penalty.config(text="Pemain di kotak lawan sekarang:  "+"   |   ".join(inside)
+                            +"\nPemain masuk kotak (30 detik / 1 menit):  "+"   |   ".join(moved)
+                            +"\nMasuk tanpa bola (30 detik / 1 menit):  "+"   |   ".join(free)
+                            +("   ·   belum pasti "+" dan ".join(unsure) if any(u not in ("0","—") for u in unsure) else ""))
+
+    def team_title(self,i):
+        team = self.patterns.tracker.teams[i]
+        code = self.names.get(team)
+        return f"{team} ({code})" if code else team
+
+    def update_counts(self, m, estimated=False):
+        p = self.patterns
+        mode = p.tracker.orientation
+        uncertain = mode.conflict and not mode.manual
+        if uncertain:
+            m = None
+        for i,cells in enumerate(self.rows):
+            name = f"Tim {i+1}"
+            if p.tracker.teams:
+                arrow = "→" if p.tracker.direction==(-1)**i else "←"
+                if uncertain:
+                    arrow = "?"
+                if p.possession.our_direction:
+                    name = f"{'Kita' if i==0 else 'Lawan'}: {self.team_title(i)} {arrow}"
+                else:
+                    name = f"{self.team_title(i)} {arrow}"
+            cells[0].config(text=name)
+            for j,key in enumerate(("forward","back","chase"),1):
+                prefix = "~" if estimated else ""
+                cells[j].config(text=prefix+str(getattr(m,key)[i]) if m else "—")
+        note = ("Kotak = pemain   ·   Panah = arah larinya"
+                if m else "Gerakan belum terbaca, kedua tim harus terlihat")
+        if not self.mark.get() and m:
+            note = "Penanda disembunyikan, hitungan tetap jalan"
+        if not p.tracker.teams:
+            note = "Mengenali warna kaus. Klik Atur tim kalau warnanya salah."
+        if self.mark.get() and not p.paused and p.tracker.body and p.tracker.body.pitch.outline:
+            note = "Garis hijau = kotak penalti   ·   TB = tanpa bola   ·   B = pegang bola"
+        if estimated:
+            note = "Tanda ~ berarti angka dari hitungan terakhir"
+        if self.mark.get() and p.defense.lines and not estimated and not self.blocked:
+            note = "Garis putus-putus = pertahanan   ·   Lingkaran merah = bek dilewati"
+            if p.tracker.body.pitch.outline:
+                note += "   ·   TB = tanpa bola"
+        self.note.config(text=note,fg=MUTED if m and not estimated else GOLD)
+
+    def draw(self, rgb, tempo, now=None):
+        if now is None:
+            now = time.monotonic()
+        if now-self.last_update>=.25:
+            self.refresh(tempo,now)
+            self.last_update=now
+        p = self.patterns
+        self.update_penalty(now)
+        teams = p.tracker.markers.update(rgb, now, p.tracker, p.last)
+        movement, arrows = visible_motion(teams, p, now)
+        source = (p.tracker.markers,p.tracker.teams,p.tracker.direction,p.paused,self.mark.get())
+        mode = p.tracker.orientation
+        active = (not p.paused and not self.blocked and bool(p.tracker.teams)
+                  and (not mode.conflict or mode.manual) and all(teams))
+        shown,estimated = self.count_display.resolve(movement,source,now,active)
+        state = source,estimated,shown is None,bool(p.defense.lines),bool(p.defense.marks)
+        if state!=self.count_source or now-self.last_count>=.2:
+            self.update_counts(shown,estimated)
+            self.last_count,self.count_source = now,state
+        h,w = rgb.shape[:2]
+        ratio = min(self.preview.winfo_width()/w, self.preview.winfo_height()/h)
+        width,height = max(1,int(w*ratio)),max(1,int(h*ratio))
+        frame = cv2.resize(rgb,(width,height),interpolation=cv2.INTER_LINEAR)
+        if self.mark.get():
+            draw_penalty(frame,p,now)
+            for color,team in zip(PENS,teams):
+                for marker in team:
+                    x,y = marker.x,marker.y
+                    arrow = arrows.get(id(marker))
+                    pen = color
+                    u,v = round(x*width/640),round(y*height/360)
+                    bw = max(5,round(marker.size[0]*width/1280))
+                    bh = max(8,round(marker.size[1]*height/720))
+                    cv2.rectangle(frame,(u-bw,v-bh),(u+bw,v+bh),pen,1,cv2.LINE_AA)
+                    if arrow:
+                        start = max(0,min(width-1,u))
+                        end = max(1,min(width-2,u+18*arrow))
+                        if abs(end-start)<9:
+                            start = end-16*arrow
+                        top = max(3,v-bh-3)
+                        cv2.arrowedLine(frame,(start,top),(end,top),pen,2,cv2.LINE_AA,tipLength=.35)
+            if not self.blocked:
+                draw_defense(frame,p.defense,now)
+            draw_penalty_players(frame,p,now)
+            draw_ball(frame,p,now,self.debug_ball.get(),self.ball_overlay)
+        show_frame(self.preview,frame)

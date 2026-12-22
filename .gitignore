@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+rekaman/
+*.log
+.omc/
+.claude/settings.local.json
+.chrome_saba/
