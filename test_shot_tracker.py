@@ -71,7 +71,7 @@ class ShotTests(unittest.TestCase):
         p.reset(("Merah","Putih"))
         mode = p.tracker.orientation
         mode.manual,mode.confirmed = False,True
-        p.shots.waiting = [(5,1,12.)]
+        p.shots.waiting = [(5,1,12.,None)]
         p.possession.history.append(Sample(6,.2))
         p.follow_shots(None,6,False)
         self.assertEqual(p.shots.done,[])

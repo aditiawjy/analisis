@@ -5,7 +5,7 @@ import cv2
 import numpy as np
 
 from pitch_mapper import PitchMapper, PenaltyOutline, align_front, track_visible
-from vision_yolo import keeper_tint
+from vision_yolo import is_lime, keeper_tint
 from player_tracker import PenaltyTracker
 from ball_tracker import BallEntries
 
@@ -41,6 +41,16 @@ class CameraTests(unittest.TestCase):
     def test_yellow_keeper_not_white_kit(self):
         self.assertTrue(keeper_tint(np.full((8,5,3),[183,196,117],np.uint8)))
         self.assertFalse(keeper_tint(np.full((8,5,3),[190,196,181],np.uint8)))
+
+    def test_lime_keeper_is_no_white_player(self):
+        lime,white,referee,grass = (np.full((8,5,3),c,np.uint8) for c in (
+            (180,217,155),(205,212,186),(110,215,125),(80,125,55)))
+        self.assertTrue(is_lime(lime))
+        for other in (white,referee,grass,lime[:0]):
+            self.assertFalse(is_lime(other))
+        half = grass.copy()
+        half[:4] = 180,217,155                                  # a small shirt with turf around it
+        self.assertTrue(is_lime(half))
 
     def test_off_ball_from_identified_teammate(self):
         boxes = PenaltyTracker()

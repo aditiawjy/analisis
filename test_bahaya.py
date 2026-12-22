@@ -1,0 +1,239 @@
+import unittest
+from types import SimpleNamespace as NS
+
+from chance_tracker import ChanceTracker, GoalWatch, chance_text
+from shot_tracker import ShotTracker
+
+
+class DangerTests(unittest.TestCase):
+    def setUp(self):
+        self.s = ShotTracker()
+
+    def carry(self,team=0,direction=1,t=10.,side=1):
+        """The ball carried slowly to 10 metres from the goal."""
+        for i,x in enumerate((90.,91.5,93.,94.5,96.)):
+            self.s.observe(t+i/6,(x if side==1 else 105-x,36.),team,direction)
+        return t+4/6
+
+    def shots(self):
+        return [(k,round(d)) for _,k,d in self.s.done]
+
+    def hide(self,start,end,direction=1):
+        while start+1/6<end:
+            start += 1/6
+            self.s.observe(start,None,None,direction)
+
+    def test_ball_lost_at_the_kick_and_back_at_the_goal_line(self):
+        for team,side in ((0,1),(1,-1)):
+            with self.subTest(team=team):
+                self.setUp()
+                end = self.carry(team,side=side)
+                self.hide(end,end+1.8)
+                self.s.observe(end+1.8,(102.6 if side==1 else 2.4,18.3),None,1)
+                self.assertEqual(self.shots(),[("ab"[team],9)])
+                self.assertEqual(self.s.done[0][0],end)
+                stats = self.s.stats(end+2)
+                self.assertEqual((stats[f"tembakan_dugaan_{'ab'[team]}_30s"],stats[f"bahaya_{'ab'[team]}_30s"]),(1,1))
+
+    def test_long_shot_next_seen_at_the_keeper(self):
+        for team,side in ((0,1),(1,-1)):
+            with self.subTest(team=team):
+                self.setUp()
+                at = lambda x:x if side==1 else 105-x
+                self.s.observe(10,(at(77),32.),team,1)
+                self.hide(10,11.8)
+                self.s.observe(11.8,(at(104),37.),None,1)
+                self.assertEqual(self.shots(),[("ab"[team],28)])
+
+    def test_passes_into_the_box_are_not_long_shots(self):
+        for start,end,dt,touch in (((77,32.),(97,36.),2.,None),     # too slow
+                                   ((77,32.),(99,36.),1.2,1),       # a defender has it
+                                   ((77,32.),(99,36.),1.2,0),       # received by a team mate
+                                   ((85,10.),(99,36.),1.2,None),    # a cross
+                                   ((77,32.),(99,18.),1.2,None),    # aimed well wide
+                                   ((60,32.),(99,34.),1.8,None)):   # from too far out
+            with self.subTest(start=start,end=end,touch=touch):
+                self.setUp()
+                self.s.observe(10,start,0,1)
+                self.hide(10,10+dt)
+                self.s.observe(10+dt,end,touch,1)
+                self.assertEqual(self.shots(),[])
+
+    def test_long_clearance_towards_the_own_goal(self):
+        self.s.observe(10,(77,32.),1,1)
+        self.s.observe(11.5,(100,34.),None,1)
+        self.assertEqual(self.shots(),[])
+
+    def test_ball_kept_in_sight_or_won_by_a_defender(self):
+        end = self.carry()
+        for i in range(1,6):                                    # dribbled to the line
+            self.s.observe(end+i/6,(96+i*1.4,38.),None,1)
+        end = self.carry(t=30.)
+        self.s.observe(end+.5,(97,36.),1,1)                     # the keeper or a defender has it
+        self.hide(end+.5,end+2)
+        self.s.observe(end+2,(103,30.),None,1)
+        end = self.carry(t=50.)
+        self.s.observe(end+1,(64,36.),0,1)                      # played back out
+        self.hide(end+1,end+2)
+        self.s.observe(end+2,(103,30.),None,1)
+        end = self.carry(t=70.)
+        self.hide(end,end+5)
+        self.s.observe(end+5,(103,30.),None,1)                  # too late
+        end = self.carry(t=90.)
+        self.hide(end,end+1)
+        self.s.observe(end+1,(103,50.),None,1)                  # near the corner flag
+        self.assertEqual(self.shots(),[])
+
+    def test_broadcast_cuts_away(self):
+        end = self.carry()
+        for i in range(1,10):
+            self.s.observe(end+1+i/6,None,None,None,True,cut=True)
+        self.s.observe(end+4,None,None,1)
+        self.assertEqual(self.shots(),[("a",9)])
+
+    def test_frozen_video_flicker_and_late_cut(self):
+        end = self.carry()
+        for i in range(1,10):
+            self.s.observe(end+i/6,None,None,None,True)         # frozen or hidden
+        end = self.carry(t=30.)
+        for i in (1,2,3):
+            self.s.observe(end+i/6,None,None,None,True,cut=True)
+        self.s.observe(end+1,None,None,1)                       # play goes on
+        for i in range(8,18):
+            self.s.observe(end+i/6,None,None,None,True,cut=True)
+        end = self.carry(t=50.)
+        for i in range(24,40):
+            self.s.observe(end+i/6,None,None,None,True,cut=True)
+        self.s.observe(end+9,None,None,1)
+        self.assertEqual(self.shots(),[])
+
+    def test_defender_in_his_own_box(self):
+        for direction in (1,None):
+            with self.subTest(direction=direction):
+                self.setUp()
+                end = self.carry(1,direction)
+                self.assertIsNone(self.s.danger(end,1))
+                self.hide(end,end+1,direction)
+                self.s.observe(end+1,(103,30.),None,direction)
+                self.s.observe(end+2,None,None,1)
+                self.assertEqual((self.s.done,self.s.dangers),([],[]))
+
+    def scramble(self,before,last,end,direction=1):
+        """Touches one by one, then the ball is hidden and seen again at end."""
+        self.setUp()
+        for i,team in enumerate((*before,last)):
+            self.s.observe(10+i*.3,(97+i*.5,38.),team,direction)
+        start = 10+len(before)*.3
+        self.hide(start,start+.8,direction)
+        self.s.observe(start+.8,end,None,direction)
+        self.s.observe(start+1.5,None,None,1)
+        return self.shots()
+
+    def test_duel_in_front_of_goal_belongs_to_the_attackers(self):
+        for direction in (1,None):
+            with self.subTest(direction=direction):
+                self.assertEqual(self.scramble((0,0,0),1,(104,33.),direction),[("a",8)])
+
+    def test_defender_who_really_has_the_ball_does_not_shoot(self):
+        for before,last,end in (((0,0,1),1,(104,33.)),          # he touched it twice
+                                ((1,),1,(104,33.)),
+                                ((0,),1,(104,33.)),             # too little to judge
+                                ((0,0,0),1,(104,18.))):         # put behind, wide of the goal
+            with self.subTest(before=before,end=end):
+                self.assertEqual(self.scramble(before,last,end),[])
+
+    def fly(self,path,direction=1,extra=((60.,20.),(98.,50.))):
+        """Highlights every sixth of a second, among specks that stay put."""
+        for i,spot in enumerate(path):
+            self.s.flying(10+i/6,[*extra,*([spot] if spot else [])],direction)
+        return self.shots()
+
+    def test_shot_in_the_air_without_a_shadow(self):
+        path = [(84,34.),(89,33.),(94,32.),(99,31.)]
+        self.assertEqual(self.fly(path),[("a",21)])
+        self.setUp()
+        self.assertEqual(self.fly([(105-x,y) for x,y in path]),[("b",21)])
+        self.setUp()
+        self.assertEqual(self.fly(path,None),[])                # direction not known yet
+        self.s.observe(12,None,None,1)
+        self.assertEqual(self.shots(),[("a",21)])
+
+    def test_other_highlights_are_no_shot(self):
+        for name,path in (("berhenti",[(94,32.)]*5),
+                          ("dua gambar",[(90,33.),(95,32.)]),
+                          ("terputus",[(84,34.),(89,33.),None,None,(99,31.)]),
+                          ("pelan",[(90+i*2.,34.) for i in range(5)]),
+                          ("menjauh",[(99-i*5.,34.) for i in range(4)]),
+                          ("umpan silang",[(98.,2.+i*5) for i in range(5)]),
+                          ("tidak rata",[(84,34.),(87,38.),(94,30.),(97,35.)]),
+                          ("melebar",[(84,40.),(89,44.),(94,48.),(99,52.)])):
+            with self.subTest(name):
+                self.setUp()
+                self.assertEqual(self.fly(path),[])
+
+    def test_flying_shot_is_counted_once(self):
+        self.fly([(84,34.),(89,33.),(94,32.),(99,31.)])
+        end = self.carry(t=11.)
+        self.hide(end,end+.8)
+        self.s.observe(end+.8,(103,33.),None,1)
+        self.assertEqual(len(self.s.done),1)
+
+    def test_seen_shot_is_not_counted_again(self):
+        end = self.carry()
+        for i,x in enumerate((96.2,100.,103.8),1):
+            self.s.observe(end+i/6,(x-3,34),None,1)
+        for i in range(8,20):
+            self.s.observe(end+i/6,None,None,None,True,cut=True)
+        self.assertEqual(len(self.s.done),1)
+
+    def test_goal_adds_the_unseen_shot_once(self):
+        self.s.scored(100,"b")
+        self.s.scored(101,"b")
+        self.assertEqual([k for _,k,_ in self.s.done],["b"])
+        stats = self.s.stats(110)
+        self.assertEqual((stats["tembakan_b_laga"],stats["tembakan_dekat_b_laga"]),(1,0))
+
+
+class LineTests(unittest.TestCase):
+    def setUp(self):
+        self.shots = ShotTracker()
+        self.p = NS(paused="",shots=self.shots,chances=ChanceTracker(),
+                    entries=NS(events=[]),attacks=NS(done=[]),
+                    tracker=NS(direction=1,teams=("Merah","Putih"),
+                               orientation=NS(manual=False,confirmed=True,conflict=False)))
+
+    def text(self,now):
+        return chance_text(self.p,["Merah","Putih"],now)[0]
+
+    def test_danger_then_shot_then_the_usual_line(self):
+        for i in range(4):
+            self.shots.observe(10+i/6,(94+i,36.),0,1)
+        self.assertEqual(self.text(10.6),"BAHAYA:  Merah pegang bola di depan gawang, 8 meter")
+        self.p.tracker.orientation.conflict = True
+        self.assertIn("belum cukup",self.text(10.6))
+        self.p.tracker.orientation.conflict = False
+        self.shots.observe(11.5,(103.,30.),None,1)
+        self.assertTrue(self.text(11.6).startswith("TEMBAKAN Merah!"))
+        self.assertIn("belum cukup",self.text(16))
+
+    def test_goal_on_the_board_counts_for_the_last_attacker(self):
+        board = NS(score=(0,0),last_goal_at=None,team_order=lambda p:None,
+                   display_names=lambda:("DEN","NOR"),shown_clock=lambda:"69:37")
+        watch = GoalWatch(board)
+        self.p.entries.events.append((80.,"b"))
+        board.score,board.last_goal_at = (1,0),100
+        row = watch.poll(self.p,100.)
+        self.assertEqual(row["tim"],"")
+        self.assertEqual([k for _,k,_ in self.shots.done],["b"])
+
+    def test_goal_without_any_attack_seen(self):
+        board = NS(score=(0,0),last_goal_at=None,team_order=lambda p:None,
+                   display_names=lambda:("DEN","NOR"),shown_clock=lambda:"69:37")
+        watch = GoalWatch(board)
+        board.score,board.last_goal_at = (1,0),100
+        self.assertTrue(watch.poll(self.p,100.))
+        self.assertEqual(self.shots.done,[])
+
+
+if __name__ == "__main__":
+    unittest.main()

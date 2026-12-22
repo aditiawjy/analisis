@@ -86,7 +86,8 @@ def draw_defense(frame,defense,now):
         cv2.ellipse(frame,center,(12,6),0,0,360,(255,69,69),2,cv2.LINE_AA)
 
 
-def defense_text(defense,names,now):
+def defense_text(defense,names,now,short=False):
+    """Four counts; short keeps only the one that covers the others."""
     names = tuple(names)
     rows = []
     for kind,title in (("ball","Bola melewati garis bek"),("dribble","Bek dilewati (giring)"),("pass","Garis ditembus umpan"),
@@ -98,6 +99,9 @@ def defense_text(defense,names,now):
             numbers = [("—" if n is None else str(n))+(f" (+{m}?)" if m else "")
                        for n,m in zip(values,possible)]
             groups.append(name+" "+" / ".join(numbers))
+        if short:
+            # The narrowest window must still show both teams completely.
+            return "Bola lewat bek (30/60 d)  "+"  |  ".join(groups)
         rows.append(title+" (30 d / 60 d)    "+"    |    ".join(groups))
     if any("?" in row for row in rows):
         rows[0] += "    +? indikasi"
@@ -327,6 +331,12 @@ class Dashboard:
             status.pack(pady=(0,7))
             self.periods.append(status)
 
+        # Small windows leave lines out, so the full numbers are always here.
+        full = tk.Frame(details,bg=CARD)
+        full.pack(side="bottom",fill="x",padx=16,pady=(10,0))
+        self.full = label(full,"",13,TEXT,anchor="w",justify="left")
+        self.full.pack(fill="x",padx=12,pady=6)
+
         self.stats = label(root, "", 13, MUTED, anchor="w",justify="left",height=4)
         self.stats.pack(side="bottom",fill="x",padx=16,pady=4)
         self.ball_entries = label(root,"",13,GOLD,True,anchor="w",justify="left",height=4)
@@ -358,6 +368,7 @@ class Dashboard:
         self.notice = ""
         self.last_update = -1
         self.compact = False
+        self.tight = False
 
     def attach(self, patterns, configure, swap, reset):
         self.patterns = patterns
@@ -433,9 +444,21 @@ class Dashboard:
         if compact != self.compact:
             self.compact = compact
             self.stats.config(height=1 if compact else 4)
+            self.defense.config(height=3 if compact else 6)
             self.controls.pack_configure(pady=(3,4) if compact else (9,12))
             self.hint.pack_configure(pady=(0,3) if compact else (1,9))
             self.note.pack_configure(pady=2 if compact else 6)
+            self.root.update_idletasks()
+        tight = self.root.winfo_height() < 740
+        if tight != self.tight:
+            self.tight = tight
+            self.ball_entries.config(height=3 if tight else 4)
+            if tight:
+                self.stats.pack_forget()
+                self.note.pack_forget()
+            else:
+                self.stats.pack(side="bottom",fill="x",padx=16,pady=4,before=self.ball_entries)
+                self.note.pack(side="bottom",fill="x",padx=16,pady=2 if compact else 6,before=self.preview)
             self.root.update_idletasks()
         if not self.blocked:
             readings = {sec:p.openness(sec) for sec in self.spans}
@@ -503,8 +526,8 @@ class Dashboard:
         p = self.patterns
         entries = p.entries.stats(now)
         names = {key:self.named(team) for key,team in zip(("a","b"),p.tracker.teams or ("Tim A","Tim B"))}
-        self.defense.config(text=attack_text({**p.attacks.stats(now),**p.shots.stats(now),**p.headers.stats(now)},names.values())+"\n"
-                            +defense_text(p.defense,names.values(),now))
+        attacks = attack_text({**p.attacks.stats(now),**p.shots.stats(now),**p.headers.stats(now)},names.values())
+        self.defense.config(text=attacks+"\n"+defense_text(p.defense,names.values(),now,self.compact))
         groups = []
         for key,name in (*names.items(),("total","Gabungan")):
             seen = p.entries.observed.values() if key=="total" else [p.entries.observed[key]]
@@ -532,7 +555,8 @@ class Dashboard:
                 name+" "+"/".join(str(entries[f"bola_masuk_tak_pasti_{key}_{w}"])
                                   for w in ("30s","60s","laga"))
                 for key,name in names.items())
-        self.ball_entries.config(text="BOLA MASUK TERKONFIRMASI  (30 detik / 1 menit / total)\n"+"     |     ".join(groups)+"\nTerakhir: "+last+"\n"+origin)
+        balls = "BOLA MASUK TERKONFIRMASI  (30 detik / 1 menit / total)\n"+"     |     ".join(groups)+"\nTerakhir: "+last
+        self.ball_entries.config(text=balls+("" if self.tight else "\n"+origin))
         short = p.boxes.stats(30,now)
         minute = p.boxes.stats(60,now)
         inside,moved,free,unsure = [],[],[],[]
@@ -553,10 +577,14 @@ class Dashboard:
             moved.append(f"{name} {value('pemain_masuk',short)} / {value('pemain_masuk')}")
             free.append(f"{name} {value('masuk_tanpa_bola',short)} / {value('masuk_tanpa_bola')}")
             unsure.append(value("masuk_tidak_pasti"))
-        self.penalty.config(text="Pemain di kotak lawan sekarang:  "+"   |   ".join(inside)
-                            +"\nPemain masuk kotak (30 detik / 1 menit):  "+"   |   ".join(moved)
-                            +"\nMasuk tanpa bola (30 detik / 1 menit):  "+"   |   ".join(free)
-                            +("   ·   belum pasti "+" dan ".join(unsure) if any(u not in ("0","—") for u in unsure) else ""))
+        players = ("Pemain di kotak lawan sekarang:  "+"   |   ".join(inside)
+                   +"\nPemain masuk kotak (30 detik / 1 menit):  "+"   |   ".join(moved)
+                   +"\nMasuk tanpa bola (30 detik / 1 menit):  "+"   |   ".join(free)
+                   +("   ·   belum pasti "+" dan ".join(unsure) if any(u not in ("0","—") for u in unsure) else ""))
+        self.penalty.config(text=players)
+        if self.details.winfo_viewable():
+            self.full.config(text="\n\n".join((attacks+"\n"+defense_text(p.defense,names.values(),now),
+                                               players,balls+"\n"+origin)))
 
     def team_title(self,i):
         team = self.patterns.tracker.teams[i]

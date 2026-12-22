@@ -100,6 +100,22 @@ Baris kuning bertanda ⚠ muncul kalau pembacaan buruk, beserta cara mengatasiny
 - "Dari dekat" berarti jaraknya 16,5 meter atau kurang dari tengah gawang.
 - Angkanya jumlah minimal. Tembakan dari jarak sangat dekat sering tertutup badan kiper sehingga tidak tercatat.
 
+## Bahaya dan tembakan
+
+- **BAHAYA** muncul saat penyerang memegang bola di depan gawang (paling jauh 18 m, tidak di sayap).
+- **TEMBAKAN** muncul saat tembakan terbaca. Kalau bola hilang saat ditendang, tembakan disimpulkan dari bola yang
+  muncul lagi di dekat gawang (juga dari jarak jauh) atau tayangan yang langsung berpindah. Kolom `tembakan_dugaan_*` mencatat jumlahnya.
+- Bola tendangan yang melayang ikut dibaca dari tiga gambar berturut-turut, walau siapa penendangnya tidak terlihat.
+- Kiper berbaju hijau muda tidak dihitung sebagai pemain Putih, juga saat ia maju di dalam kotaknya.
+- Gol di papan skor dihitung sebagai tembakan kalau tembakannya tidak terlihat.
+- `gambar_per_detik` di CSV 15 detik: gambar yang dianalisis per detik, paling banyak sekitar 6. Angka kecil berarti komputer kewalahan.
+
+## Jendela kecil
+
+- Tinggi di bawah 860: hitungan bek diringkas menjadi satu baris, "Bola lewat bek". Tanda (+1?) berarti indikasi.
+- Tinggi di bawah 740: laporan lama, keterangan penanda, dan "Kotak sendiri" juga disembunyikan.
+- Klik **Detail** untuk melihat semua angkanya.
+
 ## Pemegang bola
 
 - Kalau bola tidak terlihat sebentar (paling lama 1,5 detik) dan tim yang sama menyentuhnya sebelum dan sesudahnya, waktu itu dihitung milik tim tersebut. Operan ke teman satu tim juga ikut.

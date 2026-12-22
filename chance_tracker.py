@@ -100,6 +100,13 @@ class ChanceTracker:
                 +[a.entered for _,_,_,a in patterns.attacks.done if a.entered is not None])
         return max((t for t in near if moment-30<=t<=moment),default=moment)
 
+    @staticmethod
+    def last_attacker(patterns,moment):
+        """Who was at the goal just before, for when the board cannot tell."""
+        near = ([(t,k) for t,k in patterns.entries.events]+[(t,k) for t,k,_ in patterns.shots.done]
+                +[(a.entered,k) for _,k,_,a in patterns.attacks.done if a.entered is not None])
+        return max((row for row in near if moment-30<=row[0]<=moment+1),default=(None,""))[1]
+
     def before_goal(self,patterns,seen):
         """Signs at the goal and 15, 30 and 60 seconds earlier."""
         moment = self.goal_time(patterns,seen)
@@ -113,6 +120,16 @@ class ChanceTracker:
 
 def chance_text(patterns,names,now):
     """One short line for the screen, and whether it deserves attention."""
+    if not patterns.paused:
+        shots = patterns.shots
+        if shots.told and 0<=now-shots.told[0]<=4:
+            _,key,distance = shots.told
+            return f"TEMBAKAN {names['ab'.index(key)]}!  dari sekitar {distance:.0f} meter","TINGGI"
+        mode = patterns.tracker.orientation
+        sure = mode.manual or (mode.confirmed and not mode.conflict)
+        close = shots.danger(now,patterns.tracker.direction if sure else None)
+        if close:
+            return f"BAHAYA:  {names['ab'.index(close[0])]} pegang bola di depan gawang, {close[1]:.0f} meter","TINGGI"
     points = patterns.chances.shown(now)
     if points[0] is None:
         return "PELUANG GOL (uji coba):  belum cukup terbaca",""
@@ -145,6 +162,10 @@ class GoalWatch:
                    pencetak=names[side] or (teams["ab".index(team)] if team else ""),tim=team,
                    warna_a=teams[0] if teams else "",warna_b=teams[1] if teams else "",
                    **patterns.chances.before_goal(patterns,now))
+        moment = now-row["detik_sebelum_papan"]
+        shooter = team or patterns.chances.last_attacker(patterns,moment)
+        if shooter:
+            patterns.shots.scored(moment,shooter)
         patterns.chances.restart(now)
         return row
 

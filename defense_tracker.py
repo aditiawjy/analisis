@@ -1,6 +1,7 @@
 """Estimate defenders beaten and how easily each attack reaches the box."""
 from collections import deque
 from statistics import median
+from math import hypot
 
 
 class DefenseTracker:
@@ -84,6 +85,68 @@ class DefenseTracker:
         else:
             self.crossings.append((now,i))
 
+    def track_flight(self,i,sign,u,sample,now,held=False):
+        if not sample.seen or sample.absolute is None:
+            return
+        path = self.path[i]
+        x,y = sample.absolute,getattr(sample,"lateral",None)
+        gap = sign*(u-x)
+        depth = x if sign==1 else 105-x
+        if not held:
+            self.shot_seen[i] = now
+        # A sample on the stripe must not erase the approach to it.
+        if (gap>.65 and y is not None and 0<=depth<=14 and sample.owner<0
+                and getattr(sample,"pending_team",-1)<0
+                and not any(team==i and now-t<1.6 for t,team,_ in self.shots)):
+            for t,a,old_gap,b,_ in reversed(path):
+                dt = now-t
+                if not 0<dt<=.6 or b is None:
+                    break
+                gain = sign*(a-x)
+                if gain<-.6:
+                    break
+                if old_gap>=-.65:
+                    continue
+                if (gain>=max(5,20*dt) and hypot(gain,y-b)<=45*dt
+                        and abs(y+(y-b)*depth/gain-34)<=6):
+                    self.suggest(now,i,"shot")
+                    self.shot_seen[i] = now
+                break
+        path.append((now,x,gap,y,held))
+        while now-path[0][0]>4:
+            path.popleft()
+
+    def pending_control(self,i,sign,u,players,line,sample,now):
+        """A likely first touch is evidence only, never confirmed possession."""
+        if (not sample.seen or sample.absolute is None or sample.owner>=0
+                or getattr(sample,"pending_team",-1)!=1-i or sample.lateral is None):
+            return
+        x,y = sample.absolute,sample.lateral
+        near = [(k,p) for k,p in players[1-i].items() if hypot(p[0]-x,p[1]-y)<=2.2]
+        if len(near)!=1:
+            return
+        identity,foot = near[0]
+        prev = self.release.get(i)
+        if not prev or prev[2] is None or not 0<now-prev[0]<=1.6:
+            return
+        dt = now-prev[0]
+        gain = sign*(prev[1]-x)
+        if prev[2]!=identity:
+            if (prev[3]<-.65 and sign*(u-x)>.65 and sign*(u-foot[0])>.35
+                    and 3<=gain<=2+32*dt):
+                self.suggest(now,i,"pass")
+            return
+        for k in line:
+            old = self.before.get((i,k))
+            a,b = players[i][k]
+            if (old and old[2]==identity and 0<now-old[0]<=1.2
+                    and (i,k) not in self.recent and abs(b-foot[1])<=8
+                    and sign*(a-x)>.65 and sign*(a-foot[0])>.35
+                    and 1<=sign*(old[1]-x)<=2+14*(now-old[0])
+                    and sign*(old[3][0]-foot[0])>.65):
+                self.suggest(now,i,"dribble")
+                break
+
     def hold_line(self,i,sign,view,shift,sample,now):
         if i not in self.line_cache:
             return
@@ -95,6 +158,7 @@ class DefenseTracker:
         if view is not None:
             top,bottom = view.column(u,35),view.column(u,335)
             self.crossing(i,sign,u,sample,now,True)
+            self.track_flight(i,sign,u,sample,now,True)
         else:
             if i in self.approach:
                 self.approach[i] = (*self.approach[i][:3],True)
@@ -149,9 +213,8 @@ class DefenseTracker:
         if not view or not tracker.visible:
             for i,sign in enumerate((tracker.direction,-tracker.direction)):
                 self.hold_line(i,sign,view,body.shift,sample,now)
-            self.before.clear()
-            self.release.clear()
-            self.path = [deque(),deque()]
+            # Retain measured touches through short occlusions; the gap,
+            # camera and identity checks above still end discontinuous play.
             return
         self.before = {k:v for k,v in self.before.items() if now-v[0]<=1.2}
         self.recent = {k:t for k,t in self.recent.items() if now-t<3}
@@ -196,25 +259,8 @@ class DefenseTracker:
             self.lines.append((i,top,bottom))
             self.line_cache[i] = now,u,top,bottom
             self.crossing(i,sign,u,sample,now,False)
-            if sample.seen and sample.absolute is not None:
-                self.shot_seen[i] = now
-                path = self.path[i]
-                gap = sign*(u-sample.absolute)
-                lateral = getattr(sample,"lateral",None)
-                if path and lateral is not None and sample.owner<0:
-                    t,x,old_gap,y = path[-1]
-                    dt = now-t
-                    gain = sign*(x-sample.absolute)
-                    depth = sample.absolute if sign==1 else 105-sample.absolute
-                    # Two measured positions can suggest a shot, never confirm it.
-                    if (y is not None and 0<dt<=.45 and old_gap<-.65 and gap>.65
-                            and max(5,20*dt)<=gain<=45*dt and 0<=depth<=14
-                            and abs(lateral+(lateral-y)*depth/gain-34)<=6
-                            and not any(team==i and now-stamp<1.6 for stamp,team,_ in self.shots)):
-                        self.suggest(now,i,"shot")
-                path.append((now,sample.absolute,gap,lateral))
-                while now-path[0][0]>4:
-                    path.popleft()
+            self.track_flight(i,sign,u,sample,now)
+            self.pending_control(i,sign,u,players,line,sample,now)
             if not sample.seen or sample.owner!=1-i or sample.absolute is None:
                 continue
             carrier = players[1-i].get(sample.identity)
@@ -233,6 +279,13 @@ class DefenseTracker:
             self.release[i] = now,sample.absolute,sample.identity,sign*(u-sample.absolute)
             switched = (prev and prev[2] is not None and sample.identity is not None
                         and prev[2]!=sample.identity)
+            # Two controlled endpoints can indicate a pass even if a tracking
+            # ID dropped, but only when a single runner could not cover the gap.
+            if (prev and (prev[2] is None or sample.identity is None)
+                    and 0<now-prev[0]<=1.2 and prev[3]<-.65
+                    and sign*(u-sample.absolute)>.65 and sign*(u-carrier[0])>.35
+                    and max(5,2+12*(now-prev[0]))<sign*(prev[1]-sample.absolute)<=2+32*(now-prev[0])):
+                self.suggest(now,i,"pass")
             if switched or getattr(sample,"passed",False):
                 if (switched and 0<now-prev[0]<=1.6 and prev[3]<-.65
                         and sign*(u-sample.absolute)>.65 and sign*(u-carrier[0])>.35
@@ -292,9 +345,15 @@ class DefenseTracker:
             if not start or start[2]>=-.65:
                 continue
             sign = self.source[1] if i==0 else -self.source[1]
-            for t,x,gap,_ in path:
+            for t,x,gap,_,held in path:
                 if (stamp<t<=stamp+1.6 and gap>.65
                         and 1<sign*(start[1]-x)<=2+45*(t-stamp)):
+                    self.shot_seen[i] = now
+                    if held or start[4]:
+                        if not any(team==i and kind=="shot" and when>=stamp
+                                   for when,team,kind in self.possible):
+                            self.suggest(now,i,"shot")
+                        continue
                     self.resolve(i,"shot",stamp)
                     self.shots.append((now,i,stamp))
                     break

@@ -148,6 +148,61 @@ class DefenseTests(unittest.TestCase):
         self.assertTrue(self.d.lines)
         self.assertFalse(self.d.crossings or self.d.possible)
 
+    def pending(self,t,x,team,identity):
+        self.feed(t,x,team,identity=identity,free=True)
+        self.d.observe(self.t,NS(seen=True,owner=-1,pending_team=team,
+                               absolute=x if team else 105-x,lateral=33),t+.01)
+
+    def test_pending_then_confirmed_both_teams(self):
+        for team in (0,1):
+            for identity,kind in ((3,"dribble"),(4,"pass")):
+                self.d = DefenseTracker()
+                self.feed(0,23,team)
+                self.pending(.35,18,team,identity)
+                self.assertEqual(self.d.indications(.4,1-team,kind),(1,1))
+                self.assertEqual(self.d.counts(.4,1-team,kind),(0,0))
+                self.assertEqual(self.d.indications(.4,team,kind),(0,0))
+                self.feed(.55,17,team,identity=identity,passed=identity==4)
+                self.assertEqual(self.d.indications(.6,1-team,kind),(0,0))
+                self.assertEqual(self.d.counts(.6,1-team,kind),(1,1))
+                self.assertEqual(self.d.counts(31,1-team,kind),(None,1))
+                self.assertEqual(self.d.counts(61,1-team,kind),(None,None))
+
+    def test_anonymous_fast_reception_is_only_possible(self):
+        self.feed(0,27)
+        self.feed(.3,18,identity=None)
+        sample = NS(seen=True,owner=1,identity=None,absolute=18,lateral=33,foot_offset=(0,.24))
+        self.d.observe(self.t,sample,.35)
+        self.assertEqual(self.d.indications(.4,0,"pass"),(1,1))
+        self.assertFalse(self.d.passes or self.d.events)
+
+    def test_unseen_receiver_does_not_imply_pass(self):
+        self.feed(0,25)
+        self.feed(.3,18,identity=4,free=True)
+        self.d.observe(self.t,NS(seen=True,owner=-1,pending_team=1,
+                               absolute=18,lateral=55),.35)
+        self.assertFalse(self.d.possible)
+
+    def test_shot_sample_exactly_on_line(self):
+        for team in (0,1):
+            self.d = DefenseTracker()
+            for t,x in ((0,26),(.2,20),(.4,14)):
+                self.feed(t,x,team,lateral=34,free=True)
+            self.assertEqual(self.d.indications(.4,1-team,"shot"),(1,1))
+            self.d.follow_shots([(0,"ab"[team],26)],.41)
+            self.assertEqual(self.d.indications(.5,1-team,"shot"),(0,0))
+            self.assertEqual(self.d.counts(.5,1-team,"shot"),(1,1))
+
+    def test_held_line_shot_is_only_possible_once(self):
+        self.feed(0,24,free=True,lateral=34)
+        self.t.visible = ()
+        self.d.observe(self.t,NS(seen=True,owner=-1,absolute=14,lateral=34),.4)
+        for t in (.4,.5,2.2):
+            self.d.follow_shots([(0,"b",24)],t)
+        self.assertEqual(self.d.indications(3,0,"shot"),(1,1))
+        self.assertEqual(self.d.indications(31,0,"shot"),(0,1))
+        self.assertFalse(self.d.shots)
+
     def test_pair_and_expiry(self):
         self.feed(0,24)
         self.feed(.3,18)

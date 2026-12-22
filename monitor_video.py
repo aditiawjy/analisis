@@ -1144,6 +1144,8 @@ class ReportClock:
             entries.update(self.patterns.headers.stats(end))
             entries.update(self.patterns.chances.stats(end))
             row.update(entries)
+            # Too few analysed pictures make the ball and shots disappear.
+            row["gambar_per_detik"] = round(sum(end-15<s[0]<=end for s in self.patterns.samples)/15,1)
             self.history.appendleft(row)
             board_line = board.board_text()+"\n" if board and (board.clock or board.score or any(names)) else ""
             unsure = " (belum yakin)" if row["keyakinan"]=="RENDAH" else ""

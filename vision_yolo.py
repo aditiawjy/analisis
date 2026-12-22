@@ -319,6 +319,18 @@ def keeper_tint(patch):
     return bool(tinted.sum()>=max(5,.50*bright.sum(),.13*g.size))
 
 
+def is_lime(patch):
+    """A lime shirt taken for white: clearly tinted, yet not green like the referee."""
+    if not patch.size:
+        return False
+    r,g,b = (c.ravel() for c in cv2.split(patch.astype(np.int16)))
+    lit = (g>=145)&(r>=110)
+    if lit.sum()<max(4,.2*lit.size):
+        return False
+    return bool(np.median((g-b)[lit])>=50 and 24<=np.median((g-r)[lit])<=50
+                and np.median((r-b)[lit])>=14)
+
+
 class BodyTracker:
     def __init__(self):
         from supervision.tracker.byte_tracker.core import ByteTrack
@@ -505,6 +517,13 @@ class BodyTracker:
                 if is_goal_tint(foot,torso,rgb[roi]):
                     if identity is not None:
                         self.keeper_ids[identity] = now
+                    self.colors.pop(identity,None)
+                    continue
+            # A keeper who leaves his line is still no team-mate of the attackers.
+            if color=="Putih" and keeper_map and teams and not set(teams).intersection(("Hijau","Kuning")):
+                foot = keeper_map.ground(x,y+.46*h)
+                if (foot and min(foot[0],105-foot[0])<=16.5 and abs(foot[1]-34)<=20.2
+                        and is_lime(rgb[roi])):
                     self.colors.pop(identity,None)
                     continue
             if color=="Putih" and outline and teams and "Hijau" not in teams:
