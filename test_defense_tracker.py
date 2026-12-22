@@ -93,6 +93,61 @@ class DefenseTests(unittest.TestCase):
         self.feed(1.3,13,lateral=34,free=True)
         self.assertFalse(self.d.possible)
 
+    def test_ball_both_directions_without_receiver(self):
+        for team in (0,1):
+            self.feed(team,24,team,free=True)
+            self.feed(team+.3,18,team,free=True)
+            self.feed(team+.5,15,team,free=True)
+            self.assertEqual(self.d.counts(2,1-team,"ball"),(1,1))
+        self.assertEqual(self.d.counts(31,1,"ball"),(None,1))
+        self.assertEqual(self.d.counts(31,0,"ball"),(1,1))
+        self.assertEqual(self.d.counts(62,0,"ball"),(None,None))
+        self.assertFalse(self.d.events or self.d.passes or self.d.shots)
+
+    def test_hold_reprojects_and_marks_uncertain_crossing(self):
+        self.feed(0,24,free=True)
+        self.t.visible = [[],[]]
+        self.t.body.pitch.view.column = lambda u,y:5*u+16
+        self.d.observe(self.t,NS(seen=True,absolute=18,owner=-1),.25)
+        self.assertEqual(self.d.lines,[(0,116,116)])
+        self.assertEqual(self.d.estimated,{0})
+        self.assertEqual(self.d.indications(.3,0,"ball"),(1,1))
+        self.feed(.4,16,free=True)
+        self.assertFalse(self.d.estimated or self.d.crossings)
+        self.assertIn("A 0 (+1?) / 0 (+1?)",defense_text(self.d,["A","B"],.5))
+
+    def test_pan_without_map_and_expiration(self):
+        self.feed(0,24,free=True)
+        self.t.body.pitch.view = None
+        self.t.body.shift = (7,3)
+        for t,x in ((.2,107),(.6,114)):
+            self.d.observe(self.t,NS(seen=False),t)
+            self.assertEqual(self.d.lines,[(0,x,x)])
+        self.d.observe(self.t,NS(seen=False),.81)
+        self.assertFalse(self.d.lines or self.d.crossings)
+
+    def test_ball_jitter_then_real_reentry(self):
+        for n,x in enumerate([23,19,20.8,19,23,18]):
+            self.feed(.2*n,x,free=True)
+        self.assertEqual(self.d.counts(1,0,"ball"),(2,2))
+
+    def test_no_cross_from_line_motion_or_replay(self):
+        self.feed(0,24,free=True)
+        self.d.crossing(0,1,25,NS(seen=True,absolute=24),.4,False)
+        self.feed(.5,24,free=True)
+        self.feed(.6,22,stop=True)
+        self.assertFalse(self.d.lines)
+        self.feed(.8,18,free=True)
+        self.assertFalse(self.d.crossings or self.d.possible)
+
+    def test_lost_ball_keeps_line_but_forgets_path(self):
+        self.feed(0,24,free=True)
+        self.t.visible = ()
+        self.t.body.ball.discontinuity = True
+        self.d.observe(self.t,NS(seen=True,absolute=18,owner=-1),.2)
+        self.assertTrue(self.d.lines)
+        self.assertFalse(self.d.crossings or self.d.possible)
+
     def test_pair_and_expiry(self):
         self.feed(0,24)
         self.feed(.3,18)
@@ -148,7 +203,7 @@ class DefenseTests(unittest.TestCase):
         self.assertFalse(self.d.events or self.d.passes)
         self.assertEqual(self.d.counts(31,1,"shot"),(None,1))
         self.assertEqual(self.d.counts(61,1,"shot"),(None,None))
-        self.assertEqual(len(defense_text(self.d,iter(("A","B")),6).splitlines()),3)
+        self.assertEqual(len(defense_text(self.d,iter(("A","B")),6).splitlines()),4)
 
     def test_shot_inside_line_and_cut_are_not_crossings(self):
         self.feed(0,17,free=True)

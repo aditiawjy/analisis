@@ -77,8 +77,9 @@ def draw_defense(frame,defense,now):
     for team,top,bottom in defense.lines:
         def point(y):
             return round((top+(bottom-top)*(y-35)/300)*w/640),round(y*h/360)
-        for y in range(35,330,16):
-            cv2.line(frame,point(y),point(y+9),PENS[team],2,cv2.LINE_AA)
+        held = team in defense.estimated
+        for y in range(35,330,20 if held else 16):
+            cv2.line(frame,point(y),point(y+9),PENS[team],1 if held else 2,cv2.LINE_AA)
     for x,y in defense.marks:
         center = round(x*w/640),round(y*h/360)
         cv2.ellipse(frame,center,(12,6),0,0,360,(40,10,10),4,cv2.LINE_AA)
@@ -88,7 +89,7 @@ def draw_defense(frame,defense,now):
 def defense_text(defense,names,now):
     names = tuple(names)
     rows = []
-    for kind,title in (("dribble","Bek dilewati (giring)"),("pass","Garis ditembus umpan"),
+    for kind,title in (("ball","Bola melewati garis bek"),("dribble","Bek dilewati (giring)"),("pass","Garis ditembus umpan"),
                        ("shot","Tembakan tembus pertahanan")):
         groups = []
         for i,name in enumerate(names):
@@ -332,7 +333,7 @@ class Dashboard:
         self.ball_entries.pack(side="bottom",fill="x",padx=16,pady=2)
         self.penalty = label(root,"",13,TEXT,anchor="w",justify="left",height=3)
         self.penalty.pack(side="bottom",fill="x",padx=16,pady=1)
-        self.defense = label(root,"",13,TEXT,True,anchor="w",justify="left",height=5)
+        self.defense = label(root,"",13,TEXT,True,anchor="w",justify="left",height=6)
         self.defense.pack(side="bottom",fill="x",padx=16,pady=1)
         table = tk.Frame(root, bg=CARD)
         table.pack(side="bottom", fill="x", padx=16)
@@ -594,6 +595,8 @@ class Dashboard:
             note = "Tanda ~ berarti angka dari hitungan terakhir"
         if self.mark.get() and p.defense.lines and not estimated and not self.blocked:
             note = "Garis putus-putus = pertahanan   ·   Lingkaran merah = bek dilewati"
+            if p.defense.estimated:
+                note = "Garis tipis = perkiraan   ·   Lingkaran merah = bek dilewati"
             if p.tracker.body.pitch.outline:
                 note += "   ·   TB = tanpa bola"
         self.note.config(text=note,fg=MUTED if m and not estimated else GOLD)
@@ -613,7 +616,7 @@ class Dashboard:
         active = (not p.paused and not self.blocked and bool(p.tracker.teams)
                   and (not mode.conflict or mode.manual) and all(teams))
         shown,estimated = self.count_display.resolve(movement,source,now,active)
-        state = source,estimated,shown is None,bool(p.defense.lines),bool(p.defense.marks)
+        state = source,estimated,shown is None,bool(p.defense.lines),bool(p.defense.marks),bool(p.defense.estimated)
         if state!=self.count_source or now-self.last_count>=.2:
             self.update_counts(shown,estimated)
             self.last_count,self.count_source = now,state

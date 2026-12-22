@@ -6,6 +6,8 @@ from statistics import median
 class DefenseTracker:
     def __init__(self):
         self.possible = deque()
+        self.crossings = deque()
+        self.cross_seen = [None,None]
         self.events = deque()
         self.passes = deque()
         self.shots = deque()
@@ -16,6 +18,10 @@ class DefenseTracker:
 
     def clear_tracks(self):
         self.lines = []
+        self.line_cache = {}
+        self.estimated = set()
+        self.approach = {}
+        self.crossed = {}
         self.marks = []
         self.before = {}
         self.release = {}
@@ -25,8 +31,10 @@ class DefenseTracker:
         self.last = None
 
     def counts(self,now,team,kind="dribble"):
-        events = {"dribble":self.events,"pass":self.passes,"shot":self.shots}[kind]
+        events = {"ball":self.crossings,"dribble":self.events,"pass":self.passes,"shot":self.shots}[kind]
         seen = (self.shot_seen if kind=="shot" else self.seen)[team]
+        if kind=="ball":
+            seen = self.cross_seen[team]
         return tuple(sum(now-span<t<=now and i==team for t,i,*_ in events)
                      if seen is not None and 0<=now-seen<span else None
                      for span in (30,60))
@@ -43,19 +51,76 @@ class DefenseTracker:
         self.possible = deque((t,team,k) for t,team,k in self.possible
                               if team!=i or k!=kind or t<start)
 
+    def crossing(self,i,sign,u,sample,now,estimated):
+        """One goalward crossing per approach, independent of possession."""
+        if not sample.seen or sample.absolute is None:
+            return
+        x = sample.absolute
+        gap = sign*(u-x)
+        if not estimated:
+            self.cross_seen[i] = now
+        if gap<=-.65:
+            # Rearm only after the ball itself retreats, not a moving line.
+            if i in self.crossed:
+                stamp,old_x = self.crossed[i]
+                if now-stamp<.5 or gap>-1.25 or sign*(x-old_x)<1.25:
+                    return
+                del self.crossed[i]
+            self.approach[i] = now,x,u,estimated
+            return
+        if estimated and i in self.approach:
+            self.approach[i] = (*self.approach[i][:3],True)
+        if gap<.65 or i not in self.approach:
+            return
+        stamp,start,front,held = self.approach.pop(i)
+        dt = now-stamp
+        gain = sign*(start-x)
+        if not (0<dt<=.65 and 1<=gain<=2+45*dt and abs(u-front)<=2+11*dt):
+            return
+        self.cross_seen[i] = now
+        self.crossed[i] = now,x
+        if held or estimated:
+            self.suggest(now,i,"ball")
+        else:
+            self.crossings.append((now,i))
+
+    def hold_line(self,i,sign,view,shift,sample,now):
+        if i not in self.line_cache:
+            return
+        stamp,u,top,bottom = self.line_cache[i]
+        if now-stamp>.8 or shift is None:
+            del self.line_cache[i]
+            self.approach.pop(i,None)
+            return
+        if view is not None:
+            top,bottom = view.column(u,35),view.column(u,335)
+            self.crossing(i,sign,u,sample,now,True)
+        else:
+            if i in self.approach:
+                self.approach[i] = (*self.approach[i][:3],True)
+            # Translate the sloping screen line without inventing field positions.
+            dx,dy = shift
+            delta = dx-dy*(bottom-top)/300
+            top,bottom = top+delta,bottom+delta
+        self.line_cache[i] = stamp,u,top,bottom
+        self.estimated.add(i)
+        self.lines.append((i,top,bottom))
+
     def observe(self,tracker,sample,now,stop=False):
-        for events in (self.events,self.passes,self.shots,self.possible):
+        for events in (self.events,self.passes,self.shots,self.possible,self.crossings):
             while events and now-events[0][0]>=60:
                 events.popleft()
         body = tracker.body
         mode = tracker.orientation
         view = getattr(getattr(body,"pitch",None),"view",None)
-        if (stop or not view or not tracker.teams or not tracker.visible
+        if (stop or not body or not tracker.teams
                 or not (mode.manual or (mode.confirmed and not mode.conflict))):
             self.clear_tracks()
             return
         source = (tuple(tracker.teams),tracker.direction,body.generation)
         if self.source and source[0]!=self.source[0]:
+            self.crossings.clear()
+            self.cross_seen = [None,None]
             self.possible.clear()
             self.events.clear()
             self.passes.clear()
@@ -63,8 +128,13 @@ class DefenseTracker:
             self.shot_seen = [None,None]
             self.seen = [None,None]
         if (source!=self.source or self.last is None or now-self.last>.65
-                or body.shift is None or body.ball.discontinuity):
+                or body.shift is None):
             self.clear_tracks()
+        elif body.ball.discontinuity:
+            self.approach.clear()
+            self.before.clear()
+            self.release.clear()
+            self.path = [deque(),deque()]
         # Bridge brief occlusion using measured endpoints only. A longer
         # absence invalidates the previous carrier and the shot trajectory.
         if self.last_ball is not None and now-self.last_ball>.65:
@@ -75,6 +145,14 @@ class DefenseTracker:
             self.last_ball = now
         self.source,self.last = source,now
         self.lines,self.marks = [],[]
+        self.estimated.clear()
+        if not view or not tracker.visible:
+            for i,sign in enumerate((tracker.direction,-tracker.direction)):
+                self.hold_line(i,sign,view,body.shift,sample,now)
+            self.before.clear()
+            self.release.clear()
+            self.path = [deque(),deque()]
+            return
         self.before = {k:v for k,v in self.before.items() if now-v[0]<=1.2}
         self.recent = {k:t for k,t in self.recent.items() if now-t<3}
         feet = {}
@@ -102,6 +180,7 @@ class DefenseTracker:
             backs = sorted((sign*(x-52.5),k) for k,(x,y) in players[i].items()
                            if sign*(x-52.5)<=0)
             if len(backs)<2:
+                self.hold_line(i,sign,view,body.shift,sample,now)
                 continue
             # Keep a covering defender even when the rest of the line steps up.
             # Exclude an isolated central keeper only near the goal mouth.
@@ -109,10 +188,14 @@ class DefenseTracker:
             if (backs[1][0]-backs[0][0]>10 and min(x0,105-x0)<7 and abs(y0-34)<10):
                 backs = backs[1:]
             if len(backs)<2:
+                self.hold_line(i,sign,view,body.shift,sample,now)
                 continue
             line = [k for depth,k in backs[:5] if depth-backs[1][0]<=10]
             u = players[i][line[0]][0]
-            self.lines.append((i,view.column(u,35),view.column(u,335)))
+            top,bottom = view.column(u,35),view.column(u,335)
+            self.lines.append((i,top,bottom))
+            self.line_cache[i] = now,u,top,bottom
+            self.crossing(i,sign,u,sample,now,False)
             if sample.seen and sample.absolute is not None:
                 self.shot_seen[i] = now
                 path = self.path[i]
