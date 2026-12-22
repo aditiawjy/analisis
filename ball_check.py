@@ -33,26 +33,31 @@ def crop(source,x,y,zoom=1.):
                           borderMode=cv2.BORDER_REPLICATE)
 
 
-def features(patch):
-    """Whiteness and grass around the centre, plus edges. RGB or BGR."""
-    pixels = patch.astype(np.float32)
-    white = pixels.min(axis=2)
-    middle = np.median(white)
-    contrast = max(30.,float(np.percentile(white,99)-middle))
-    white = (white-middle)/contrast
-    green = pixels[:,:,1]
-    grass = (green-np.maximum(pixels[:,:,0],pixels[:,:,2]))/np.maximum(pixels.max(axis=2),25)
-    both = np.stack((white.ravel(),grass.ravel()))
+def features(patches):
+    """Whiteness and grass around the centre, plus edges. RGB or BGR.
+
+    One row per patch; many patches together cost little more than one.
+    """
+    patches = np.asarray(patches)
+    n = len(patches)
+    red,green,blue = np.moveaxis(patches.reshape(n,-1,3).astype(np.float32),2,0)
+    sides = np.maximum(red,blue)
+    white = np.minimum(np.minimum(red,green),blue)
+    ranked = np.sort(white,axis=1)
+    middle = (ranked[:,287]+ranked[:,288])/2
+    # Position 569.25 of 0..575 is the 99th percentile.
+    contrast = np.maximum(30.,.75*ranked[:,569]+.25*ranked[:,570]-middle)
+    white = (white-middle[:,None])/contrast[:,None]
+    grass = (green-sides)/np.maximum(np.maximum(sides,green),25)
     values = []
     for ring in _rings:
-        part = both[:,ring]
-        mean = part.mean(axis=1)
-        spread = np.sqrt(((part-mean[:,None])**2).mean(axis=1))
-        values += [mean[0],part[0].max(),spread[0],mean[1],part[1].min(),spread[1]]
-    values += [contrast/100,green.mean()/255]
+        for part,extreme in ((white[:,ring],np.max),(grass[:,ring],np.min)):
+            values += [part.mean(axis=1),extreme(part,axis=1),part.std(axis=1)]
+    values += [contrast/100,green.mean(axis=1)/255]
     for sector in _sectors:
-        values += both[:,sector].mean(axis=1).tolist()
-    return np.concatenate([np.float32(values),_hog.compute(np.ascontiguousarray(patch[:,:,1])).ravel()])
+        values += [white[:,sector].mean(axis=1),grass[:,sector].mean(axis=1)]
+    edges = [_hog.compute(np.ascontiguousarray(patch[:,:,1])).ravel() for patch in patches]
+    return np.concatenate([np.stack(values,axis=1).astype(np.float32),np.stack(edges)],axis=1)
 
 
 class BallCheck:
@@ -63,25 +68,27 @@ class BallCheck:
             self.gamma,self.bias = float(data["gamma"]),float(data["bias"])
         self.squares = (self.vectors**2).sum(axis=1)
 
+    def scores(self,source,spots):
+        """One score per (x, y)."""
+        if not len(spots):
+            return []
+        values = (features([crop(source,x,y) for x,y in spots])-self.mean)/self.scale
+        distance = self.squares-2*(values@self.vectors.T)+(values**2).sum(axis=1)[:,None]
+        return (np.exp(-self.gamma*distance)@self.weights-self.bias).tolist()
+
     def __call__(self,source,x,y):
-        value = (features(crop(source,x,y))-self.mean)/self.scale
-        distance = self.squares-2*(self.vectors@value)+value@value
-        return float(np.exp(-self.gamma*distance)@self.weights-self.bias)
+        return self.scores(source,[(x,y)])[0]
 
     def filter(self,source,options,hints=()):
         """Drop spots that are not balls and strengthen those that clearly are."""
-        kept = []
-        for x,y,score in options:
-            value = self(source,x,y)
-            if value>=REJECT:
-                kept.append((x,y,max(score,.85) if value>=SURE else score))
-        for x,y in hints:
-            if any(abs(x-a)<5 and abs(y-b)<5 for a,b,_ in kept):
-                continue
-            if self(source,x,y)>=SURE:
+        options,hints = list(options),list(hints)
+        values = self.scores(source,[(x,y) for x,y,*_ in options]+hints)
+        kept = [(x,y,max(score,.85) if value>=SURE else score)
+                for (x,y,score),value in zip(options,values) if value>=REJECT]
+        for (x,y),value in zip(hints,values[len(options):]):
+            if value>=SURE and not any(abs(x-a)<5 and abs(y-b)<5 for a,b,_ in kept):
                 kept.append((x,y,.85))
         return kept
-
 
     def at_feet(self,source,rows,limit=36):
         """A dribbled ball touches the boot, so look for its shape around the feet."""
@@ -99,7 +106,8 @@ class BallCheck:
             peaks = (area==cv2.dilate(area,np.ones((5,5),np.uint8)))&(area>np.median(area)+38)&(area>105)
             found = sorted(((int(area[v,u]),u,v) for v,u in np.argwhere(peaks)),reverse=True)[:4]
             spots += [((left+u)/sx,(top+v)/sy) for _,u,v in found]
-        best = max(((self(source,x,y),x,y) for x,y in spots[:limit]),default=None)
+        spots = spots[:limit]
+        best = max(((value,x,y) for value,(x,y) in zip(self.scores(source,spots),spots)),default=None)
         return [(best[1],best[2],.85)] if best and best[0]>=AT_FEET else []
 
 

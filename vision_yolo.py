@@ -1,5 +1,6 @@
 """Local YOLO11 person detection. Images never leave the machine."""
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 import hashlib
@@ -11,7 +12,7 @@ import numpy as np
 
 import ball_check
 from ball_tracker import BallTracker, candidates, tile_candidates
-from pitch_mapper import PitchMapper, Projection
+from pitch_mapper import PitchMapper, Projection, line_segments
 
 MODEL = Path(__file__).with_name("models") / "yolo11n.onnx"
 DIGEST = "5ad2aa77f7f678c06880f024444cb02f5eb53f991b4a64c819805c6c701fc9b8"
@@ -31,9 +32,14 @@ def session():
     return ort.InferenceSession(str(MODEL), options, providers=providers)
 
 
+@lru_cache(maxsize=1)
+def worker():
+    return ThreadPoolExecutor(max_workers=1,thread_name_prefix="yolo")
+
+
 def end_lines(gray, grass):
     """Projected goal lines crossing the far touchline, in mirrored coordinates."""
-    segments = cv2.createLineSegmentDetector().detect(gray)[0]
+    segments = line_segments(gray)
     if segments is None:
         return {}
     edges = {}
@@ -73,13 +79,15 @@ def people(rgb, engine, balls=None, airborne=None):
     field = cv2.blur(grass,(37,37))
     padded = cv2.copyMakeBorder(rgb,140,140,0,0,cv2.BORDER_CONSTANT,value=(114,114,114))
     tensor = cv2.dnn.blobFromImage(padded,1/255)
-    output = engine.run(None,{"images":tensor})[0][0].T
+    # The graphics chip works on its own; look for lines in the meantime.
+    pending = worker().submit(engine.run,None,{"images":tensor})
+    edges = end_lines(cv2.cvtColor(rgb,cv2.COLOR_RGB2GRAY),grass)
+    output = pending.result()[0][0].T
     raw = output[:,:5]
     raw = raw[(raw[:,4]>.1) & (raw[:,3]>=15) & (raw[:,3]<=54)]
     boxes = raw[:,:4].copy()
     boxes[:,:2] -= boxes[:,2:]/2
     rows = []
-    edges = end_lines(cv2.cvtColor(rgb,cv2.COLOR_RGB2GRAY),grass)
     for idx in cv2.dnn.NMSBoxes(boxes.tolist(),raw[:,4].tolist(),.1,.38):
         x,y,w,h,score = map(float,raw[idx])
         y -= 140
@@ -144,7 +152,7 @@ def goal_keeper(rgb, rows, pitch=None, now=None):
     if not candidates:
         return None
     gray = cv2.cvtColor(rgb,cv2.COLOR_RGB2GRAY)
-    segments = cv2.createLineSegmentDetector().detect(gray)[0]
+    segments = line_segments(gray)
     if segments is None:
         return None
     lines = segments.reshape(-1,4)

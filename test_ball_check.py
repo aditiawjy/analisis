@@ -42,6 +42,12 @@ class BallCheckTests(unittest.TestCase):
         self.assertTrue(np.isfinite(self.check(self.image,0,0)))
         self.assertTrue(np.isfinite(self.check(self.image,639,359)))
 
+    def test_many_spots_score_the_same_as_one_by_one(self):
+        spots = [self.spot,(0,0),(320,180),(639,359)]
+        single = [self.check(self.image,*spot) for spot in spots]
+        np.testing.assert_allclose(self.check.scores(self.image,spots),single,atol=1e-4)
+        self.assertEqual(self.check.scores(self.image,[]),[])
+
     def test_missing_model_disables_checker(self):
         ball_check.load.cache_clear()
         with patch("ball_check.BallCheck",side_effect=FileNotFoundError("x")),patch("builtins.print"):
@@ -80,7 +86,7 @@ class CertainBallTests(unittest.TestCase):
         check = ball_check.BallCheck()
         self.turf[164:168,406:410] = 235
         for value,expected in ((.9,1),(ball_check.SURE,0)):
-            with unittest.mock.patch.object(ball_check.BallCheck,"__call__",return_value=value):
+            with unittest.mock.patch.object(ball_check.BallCheck,"scores",lambda _,source,spots:[value]*len(spots)):
                 found = check.at_feet(self.turf,self.rows)
             self.assertEqual(len(found),expected)
         self.assertEqual(check.at_feet(self.turf,[]),[])

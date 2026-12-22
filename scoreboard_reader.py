@@ -37,10 +37,72 @@ def normalized(layout):
     return {k:(x/950,y/534,u/950,v/534) for k,(x,y,u,v) in LAYOUTS[layout].items()}
 
 
+NEUTRAL = {"Gelap","Putih"}
+
+
+def tint(color):
+    """Hue of a washed-out strip: a kit colour, "" for grey, None if unclear."""
+    r,g,b = map(float,color)
+    spread = max(r,g,b)-min(r,g,b)
+    if spread<=9:
+        return ""
+    if spread<14:
+        return None
+    if r>=max(g,b) and abs(g-b)<=.4*spread:
+        return "Merah"
+    if b>=max(r,g):
+        return "Biru"
+    if g>=max(r,b) and min(r,g)-b<.6*spread:
+        return "Hijau"
+    if min(r,g)-b>=.75*spread:
+        return "Kuning"
+    return "Oranye" if r>g>b else None
+
+
+def faint_order(rgb,profile,teams):
+    """Order from the hue of strips one or two pixels wide.
+
+    A small video blends each strip with the white panel, so its colour is too
+    pale to name. Its hue still tells a red team from a grey strip.
+    """
+    h,w = rgb.shape[:2]
+    _,top,left,bottom = profile["nama_1"]
+    below = profile["nama_2"][1]
+    tall = bottom-top
+    if below-top<.7*tall:
+        return None
+    middle = (bottom+below)/2
+    first,last = round(w*left)-1,round(w*profile["skor_1"][0])+1
+    def strip(a,b):
+        area = rgb[round(h*(middle+a*tall)):round(h*(middle+b*tall))+1,first:last]
+        if not area.size:
+            return None
+        columns = area.mean(axis=0)
+        light = columns.mean(axis=1)
+        # The strip is a dark dip between the panel and the pale divider.
+        dips = [i for i in range(1,len(light)-1)
+                if light[:i].max()>light[i]+25 and light[i+1:].max()>light[i]+12]
+        return tint(columns[min(dips,key=lambda i:light[i])]) if dips else ""
+    # Video compression lets colour bleed across the border between the strips.
+    # A colour is strongest close to it, while grey is only pure further away.
+    hues = [strip(*near) or (None if strip(*far) else strip(*far))
+            for near,far in (((-.4,-.1),(-.5,-.2)),((.1,.4),(.2,.5)))]
+    if None in hues or hues[0]==hues[1]:
+        return None
+    # One team in a neutral kit may have any grey strip, black or white.
+    wanted = ["" if team in NEUTRAL else team for team in teams]
+    return 1 if hues==wanted else -1 if hues==wanted[::-1] else None
+
+
 def kit_order(rgb,profile,teams):
     """Read only the two colour strips between stacked names and scores."""
     if not profile or len(teams)!=2:
         return None
+    order = clear_order(rgb,profile,teams)
+    return faint_order(rgb,profile,teams) if order is None else order
+
+
+def clear_order(rgb,profile,teams):
     h,w = rgb.shape[:2]
     colors = []
     for i in (1,2):

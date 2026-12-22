@@ -262,5 +262,15 @@ class LocateTests(unittest.TestCase):
         self.assertIsNone(find_video([self.desktop.picture(2)]*6))
 
 
+class DelayTests(unittest.TestCase):
+    def test_next_picture_is_taken_when_it_is_due(self):
+        from monitor_video import next_delay
+        self.assertEqual(next_delay(10,False,150),40)       # quick: extra pictures are free
+        self.assertEqual(next_delay(140,False,25),35)       # slow: never read one too early
+        self.assertEqual(next_delay(60,True,105),115)
+        self.assertEqual(next_delay(230,True,-60),1)
+        self.assertEqual(next_delay(20,True,0),100)         # paused or just started
+
+
 if __name__ == "__main__":
     unittest.main()

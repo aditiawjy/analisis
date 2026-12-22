@@ -1,5 +1,6 @@
 """Approximate ground plane for the EA FC broadcast view, in metres."""
 from dataclasses import dataclass, replace
+import threading
 
 import cv2
 import numpy as np
@@ -68,6 +69,17 @@ class Projection:
         return self.x+self.slope*(y-self.y)+(u-self.field_x)*(self.scale+.038*(y-self.y))
 
 
+_lines = threading.local()
+
+
+def line_segments(gray):
+    """Straight edges of a picture. Slow, and several steps ask for the same frame."""
+    last = getattr(_lines,"last",None)
+    if last is None or not np.array_equal(last[0],gray):
+        last = _lines.last = gray.copy(),cv2.createLineSegmentDetector().detect(gray)[0]
+    return last[1]
+
+
 def grass(rgb):
     """Pitch surface at quarter size; lines and players are filtered out, boards are not."""
     small = cv2.resize(rgb,(160,90),interpolation=cv2.INTER_AREA)
@@ -77,7 +89,7 @@ def grass(rgb):
 
 def anchor(gray,segments=None,rgb=None):
     if segments is None:
-        segments = cv2.createLineSegmentDetector().detect(gray)[0]
+        segments = line_segments(gray)
     if segments is None:
         return None
     light = cv2.subtract(gray,cv2.blur(gray,(13,13)))
@@ -241,7 +253,7 @@ class PitchMapper:
             p = self.view
             self.view = replace(p,x=p.x+shift[0],y=p.y+shift[1])
         gray = cv2.cvtColor(rgb,cv2.COLOR_RGB2GRAY)
-        segments = cv2.createLineSegmentDetector().detect(gray)[0]
+        segments = line_segments(gray)
         if self.profile=="Auto" and track_visible(rgb):
             self.track_until = now+8
         self.wide = self.profile=="16" or (self.profile=="Auto" and now<self.track_until)

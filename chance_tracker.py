@@ -88,28 +88,40 @@ class ChanceTracker:
         result.update({f"nilai_peluang_{k}":"" if p is None else p for k,p in zip("ab",points)})
         return result
 
-    def goal_time(self,patterns,seen):
+    @staticmethod
+    def threats(patterns):
+        """Every time a team was seen at the goal, with that team."""
+        return ([(t,k) for t,k in patterns.entries.events]+[(t,k) for t,k,_ in patterns.shots.done]
+                +[(a.entered,k) for _,k,_,a in patterns.attacks.done if a.entered is not None])
+
+    def goal_time(self,patterns,seen,team=""):
         """The board changes late, usually after the celebration and replay.
 
         Go back to the attack that made the goal. Otherwise that attack itself
         would look like a sign that came before it.
         """
-        started = [a for a,b in self.breaks if seen-60<=a<=seen and (b or seen)-a>=3]
-        moment = started[0] if started else seen
-        near = ([t for t,_ in patterns.entries.events]+[t for t,_,_ in patterns.shots.done]
-                +[a.entered for _,_,_,a in patterns.attacks.done if a.entered is not None])
+        near = [t for t,k in self.threats(patterns) if not team or k==team]
+        moment = None
+        for a,b in reversed(self.breaks):
+            if a>seen or min(b or seen,seen)-a<3:
+                continue
+            # Celebration and replays follow each other closely. An earlier
+            # break, before open play or another attack, is not part of it.
+            if a<seen-60 or moment is not None and (moment-b>10 or any(b<=t<=moment for t in near)):
+                break
+            moment = a
+        if moment is None:
+            moment = seen
         return max((t for t in near if moment-30<=t<=moment),default=moment)
 
-    @staticmethod
-    def last_attacker(patterns,moment):
+    @classmethod
+    def last_attacker(cls,patterns,moment):
         """Who was at the goal just before, for when the board cannot tell."""
-        near = ([(t,k) for t,k in patterns.entries.events]+[(t,k) for t,k,_ in patterns.shots.done]
-                +[(a.entered,k) for _,k,_,a in patterns.attacks.done if a.entered is not None])
-        return max((row for row in near if moment-30<=row[0]<=moment+1),default=(None,""))[1]
+        return max((row for row in cls.threats(patterns) if moment-30<=row[0]<=moment+1),default=(None,""))[1]
 
-    def before_goal(self,patterns,seen):
+    def before_goal(self,patterns,seen,team=""):
         """Signs at the goal and 15, 30 and 60 seconds earlier."""
-        moment = self.goal_time(patterns,seen)
+        moment = self.goal_time(patterns,seen,team)
         result = {"detik_sebelum_papan":round(seen-moment)}
         for lead in LEADS:
             for key,points in zip("ab",self.shown(moment-lead)):
@@ -161,7 +173,7 @@ class GoalWatch:
                    nama_1=names[0],nama_2=names[1],
                    pencetak=names[side] or (teams["ab".index(team)] if team else ""),tim=team,
                    warna_a=teams[0] if teams else "",warna_b=teams[1] if teams else "",
-                   **patterns.chances.before_goal(patterns,now))
+                   **patterns.chances.before_goal(patterns,now,team))
         moment = now-row["detik_sebelum_papan"]
         shooter = team or patterns.chances.last_attacker(patterns,moment)
         if shooter:

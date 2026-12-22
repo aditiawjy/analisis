@@ -455,7 +455,8 @@ class PlayerTracker:
             self.mismatch = absent[0],rivals.most_common(1)[0][0]
 
     def observe(self, rgb, now):
-        source = rgb
+        # A mirrored view of a screenshot is copied whole by every OpenCV call.
+        source = rgb = np.ascontiguousarray(rgb)
         rgb = cv2.resize(rgb, (640, 360), interpolation=cv2.INTER_AREA)
         if self.body:
             try:

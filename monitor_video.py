@@ -108,6 +108,19 @@ class ShotCounts:
         return True
 
 
+def next_delay(elapsed_ms, covered, due_ms):
+    """Milliseconds to wait before the next picture; due_ms until one is analysed.
+
+    A picture taken just before it is due is read for nothing and delays the
+    one that counts. Only quick, uncovered reading has room for extra ones.
+    """
+    rest = (120 if covered else 50)-elapsed_ms
+    if covered or rest<=0:
+        # The Windows clock moves in steps of about 16 ms.
+        rest = max(rest, due_ms+10)
+    return max(1, round(rest))
+
+
 def blurred_gray(screenshot, is_rgb=False):
     pixels = np.asarray(screenshot)
     if is_rgb:
@@ -690,8 +703,10 @@ class ScoreTracker:
             self._clock_chain = [total]
 
     def observe_kits(self,teams,order):
-        if not order or not all(self.names):
+        if not all(self.names):
             self._kit_votes.clear()
+        if not order or not all(self.names):
+            # An unreadable strip is no evidence against the earlier ones.
             return
         pair = tuple(teams[::order])
         self._kit_votes.append(pair)
@@ -1967,6 +1982,8 @@ def main():
                     regions.pop("skor_2",None)
                 if "menit" in board_areas:
                     regions.pop("menit",None)
+                # Below, this function reuses the name order before the reading is done.
+                kits = kit_teams,order
                 def read_regions():
                     nonlocal reader
                     found = regions
@@ -1979,7 +1996,7 @@ def main():
                     values = reader.read(found,now,last_seconds)
                     if "menit" in crops:
                         values["legacy"] = read_clock(tesseract,crops["menit"])
-                    return values,kit_teams,order
+                    return values,*kits
                 if regions or "menit" in crops:
                     pending_board = executor.submit(read_regions)
             goal = goals.poll(players[0],now)
@@ -2088,9 +2105,9 @@ def main():
             previous_pitch = curr_pitch
             dashboard.draw(np.asarray(screenshot)[:, :, 2::-1], tempo, now=frame_time)
             elapsed_ms = int((time.perf_counter() - started) * 1000)
-            # Reading a covered window costs more; 8 per second still exceeds
-            # the six analysed samples.
-            root.after(max(1, (120 if source.covered else 50) - elapsed_ms), update)
+            last = players[0].last
+            due_ms = 0 if last is None else 1000 * (last + 1/6 - time.monotonic())
+            root.after(next_delay(elapsed_ms, source.covered, due_ms), update)
 
         root.after(0, update)
         if stat_areas and tesseract:

@@ -131,6 +131,46 @@ class GoalTests(unittest.TestCase):
         self.assertIn("GOL ARG!  Skor 1-0.  Tanda 15 detik sebelumnya: SEDANG.",goal_text(row))
         self.assertEqual(self.p.chances.shown(102)[0],0)
 
+    def earlier_break(self):
+        """GER-POL, 88th minute: an old attack by a and a replay, then b scores."""
+        play(self.p,0,39)
+        attack(self.p,40)
+        play(self.p,40,79)
+        self.p.paused = "Dugaan replay"
+        play(self.p,80,84,False)
+        self.p.paused = ""
+        play(self.p,85,114)
+        attack(self.p,115,"b")
+        play(self.p,115,117)
+        self.p.paused = "Di luar lapangan"
+        play(self.p,118,126,False)
+
+    def test_earlier_replay_is_not_the_celebration(self):
+        self.earlier_break()
+        row = self.score((1,0),126)
+        self.assertEqual((row["tim"],row["detik_sebelum_papan"]),("",13))
+        self.assertEqual([k for _,k,_ in self.p.shots.done],["b"])
+
+    def test_known_scorer_ignores_the_other_team(self):
+        self.earlier_break()
+        attack(self.p,117)
+        self.p.board_order = -1
+        row = self.score((1,0),126)
+        self.assertEqual((row["tim"],row["detik_sebelum_papan"]),("b",13))
+        self.assertEqual([k for _,k,_ in self.p.shots.done],["b"])
+
+    def test_celebration_followed_by_a_replay_is_one_break(self):
+        play(self.p,0,69)
+        attack(self.p,70)
+        play(self.p,70,72)
+        self.p.paused = "Di luar lapangan"
+        play(self.p,73,80,False)
+        self.p.paused = ""
+        play(self.p,81,85)
+        self.p.paused = "Dugaan replay"
+        play(self.p,86,95,False)
+        self.assertEqual(self.score((1,0),95)["detik_sebelum_papan"],27)
+
     def test_each_goal_once_and_order_of_the_board(self):
         play(self.p,0,40)
         self.p.board_order = -1

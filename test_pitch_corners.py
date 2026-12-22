@@ -3,13 +3,21 @@ import unittest
 import cv2
 import numpy as np
 
-from pitch_mapper import penalty_outline
+from pitch_mapper import line_segments, penalty_outline
 
 
 class BroadcastCorners(unittest.TestCase):
     def detect(self,image):
         segments = cv2.createLineSegmentDetector().detect(image)[0]
         return penalty_outline(image,segments,1.)
+
+    def test_lines_are_reused_only_for_the_same_picture(self):
+        image = np.full((360,640),100,np.uint8)
+        cv2.line(image,(100,60),(300,200),220,3)
+        first = line_segments(image)
+        self.assertIs(line_segments(image.copy()),first)
+        image[:] = 100
+        self.assertIsNone(line_segments(image))
 
     def test_full_box_both_directions(self):
         image = np.full((360,640),100,np.uint8)

@@ -11,7 +11,7 @@ import numpy as np
 from match_patterns import MatchPatterns
 from monitor_video import AnalysisLogger, ReportClock, ScoreTracker, TempoTracker
 from scoreboard_reader import BoardReader, FIELDS, LAYOUTS, LayoutFinder, board_crops, load_profile, match_digit, normalized, parse_clock
-from scoreboard_reader import alignment, read_clock, text_room
+from scoreboard_reader import alignment, kit_order, read_clock, text_room
 
 
 class BoardTests(unittest.TestCase):
@@ -71,6 +71,36 @@ class BoardTests(unittest.TestCase):
         p.board_order = None
         board.reset()
         self.assertIsNone(board.team_order(p))
+
+    def test_unreadable_strip_keeps_earlier_votes(self):
+        board = ScoreTracker()
+        board.names = ("GER","POL")
+        p = MatchPatterns()
+        p.tracker.teams = ("Merah","Putih")
+        for order in (-1,None,-1,None,-1):
+            board.observe_kits(p.tracker.teams,order)
+        self.assertEqual(board.team_order(p),-1)
+
+    def test_pale_strips_of_a_small_video(self):
+        # Colours measured on a 681x383 video of GER-POL.
+        profile = {"nama_1":(.1284,.0393,.1611,.073),"skor_1":(.1695,.0393,.1863,.073),
+                   "nama_2":(.1284,.0768,.1611,.1086),"skor_2":(.1695,.0768,.1863,.1086)}
+        def board(*strips):
+            image = np.full((383,681,3),(80,140,50),np.uint8)
+            image[15:42,87:113] = 245
+            image[15:42,113:128] = 22
+            image[15:42,112] = 146
+            for (top,bottom),color in zip(((21,29),(29,35)),strips):
+                image[top:bottom,111] = color
+            return image
+        grey,red,blue = (107,104,102),(123,101,102),(100,104,124)
+        teams = ("Merah","Putih")
+        self.assertEqual(kit_order(board(grey,red),profile,teams),-1)
+        self.assertEqual(kit_order(board(red,grey),profile,teams),1)
+        self.assertEqual(kit_order(board(red,blue),profile,("Biru","Merah")),-1)
+        for strips in ((grey,grey),(red,red),(grey,blue)):
+            self.assertIsNone(kit_order(board(*strips),profile,teams))
+        self.assertIsNone(kit_order(board(grey,red),profile,("Gelap","Putih")))
 
     @patch("scoreboard_reader.load_profile",return_value=None)
     def test_find_shifted_layouts_and_drop_missing_board(self,_):
