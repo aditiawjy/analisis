@@ -100,6 +100,12 @@ Baris kuning bertanda ⚠ muncul kalau pembacaan buruk, beserta cara mengatasiny
 - "Dari dekat" berarti jaraknya 16,5 meter atau kurang dari tengah gawang.
 - Angkanya jumlah minimal. Tembakan dari jarak sangat dekat sering tertutup badan kiper sehingga tidak tercatat.
 
+## Pemegang bola
+
+- Kalau bola tidak terlihat sebentar (paling lama 1,5 detik) dan tim yang sama menyentuhnya sebelum dan sesudahnya, waktu itu dihitung milik tim tersebut. Operan ke teman satu tim juga ikut.
+- Tidak disambung kalau ada perebutan bola, sentuhan lawan, jeda, atau arah serangan berubah.
+- Di catatan, `kontrol_pct` sudah termasuk waktu yang disambung. `kontrol_terlihat_pct` hanya yang benar-benar terlihat.
+
 ## Sundulan
 
 - Dicatat kalau bola yang melaju kencang berubah arah di dekat kepala pemain dan tidak ada kaki di dekatnya.

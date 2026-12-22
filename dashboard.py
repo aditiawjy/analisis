@@ -93,8 +93,13 @@ def defense_text(defense,names,now):
         groups = []
         for i,name in enumerate(names):
             values = defense.counts(now,i,kind)
-            groups.append(name+" "+" / ".join("—" if n is None else str(n) for n in values))
+            possible = defense.indications(now,i,kind)
+            numbers = [("—" if n is None else str(n))+(f" (+{m}?)" if m else "")
+                       for n,m in zip(values,possible)]
+            groups.append(name+" "+" / ".join(numbers))
         rows.append(title+" (30 d / 60 d)    "+"    |    ".join(groups))
+    if any("?" in row for row in rows):
+        rows[0] += "    +? indikasi"
     return "\n".join(rows)
 
 

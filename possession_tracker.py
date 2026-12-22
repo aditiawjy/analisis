@@ -1,4 +1,5 @@
 """Team-relative ball events. Unobserved time never implies possession."""
+from bisect import bisect_left
 from collections import Counter, deque
 from dataclasses import dataclass
 from math import hypot
@@ -78,6 +79,45 @@ def nearby_team(point,feet,sizes):
     i = int(distances[1]<distances[0])
     if distances[i]<=.72 and distances[i]+.35<distances[1-i]<float("inf"):
         return i
+
+
+class BallHolder:
+    """Which team keeps the ball while it is briefly hidden.
+
+    Only the time between two touches of the same team counts, passes between
+    teammates included. A duel, a pause, or a longer gap ends it.
+    """
+    GAP = 1.5
+
+    def __init__(self):
+        self.touches = deque()      # time, team or None for a break, position
+
+    def observe(self,now,team,x=None,stop=False):
+        while self.touches and now-self.touches[0][0]>185:
+            self.touches.popleft()
+        if stop:
+            if self.touches and self.touches[-1][1] is not None:
+                self.touches.append((now,None,None))
+        elif team is not None:
+            self.touches.append((now,team,x))
+
+    def during(self,times,end):
+        """Team and position for each time, or None. Later touches stay unused."""
+        rows = [r for r in self.touches if r[0]<=end]
+        stamps = [r[0] for r in rows]
+        found = []
+        for t in times:
+            i = bisect_left(stamps,t)
+            if not 0<i<len(rows) or rows[i][1] is None or rows[i][1]!=rows[i-1][1] or rows[i][0]-rows[i-1][0]>self.GAP:
+                found.append(None)
+                continue
+            (t0,team,x0),(t1,_,x1) = rows[i-1],rows[i]
+            if x0 is None or x1 is None:
+                x = x1 if x0 is None else x0
+            else:
+                x = x0+(x1-x0)*(t-t0)/(t1-t0)
+            found.append((team,x))
+        return found
 
 
 class PossessionTracker:

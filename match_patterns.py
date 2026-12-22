@@ -7,7 +7,7 @@ import numpy as np
 from ball_tracker import BallEntries
 from defense_tracker import AttackTracker, DefenseTracker
 from player_tracker import PlayerTracker, MarkerTracker, PenaltyTracker
-from possession_tracker import PossessionTracker, nearby_team
+from possession_tracker import BallHolder, PossessionTracker, nearby_team, relative
 from shot_tracker import ShotTracker
 from header_tracker import HeaderTracker, at_goal
 from chance_tracker import ChanceTracker
@@ -244,6 +244,7 @@ class MatchPatterns:
         self.boxes = PenaltyTracker()
         self.entries = BallEntries()
         self.possession = PossessionTracker()
+        self.holder = BallHolder()
         self.direction_changed = False
         self.last = None
         self.current = None
@@ -329,6 +330,9 @@ class MatchPatterns:
         header = self.find_header(now,bool(pause or changed))
         if touch is None and header:
             touch = header[1]
+        sample = self.possession.history[-1]
+        self.holder.observe(now,touch,sample.absolute,
+                            bool(pause or changed) or sample.reason=="Diperebutkan")
         self.entries.observe(self.tracker,now,pause,changed,touch)
         entry = self.entries.locked_side if self.entries.latest==now else None
         self.attacks.observe(self.tracker,self.possession.history[-1],None if pause else touch,
@@ -360,6 +364,7 @@ class MatchPatterns:
         self.attacks.interrupt(now)
         self.shots.observe(now,None,None,None,True)
         self.headers.clear()
+        self.holder.observe(now,None,stop=True)
         self.quality.append((now,False,False,False,"Video tidak terlihat"))
         while self.quality[0][0]<now-185:
             self.quality.popleft()
@@ -788,6 +793,7 @@ class MatchPatterns:
                       menyerang="",bertahan="",pola="BELUM TERKONFIRMASI",
                       keyakinan="RENDAH",gerak_pct=data.get("valid_persen",0),
                       kontrol_pct=data.get("penguasaan_valid_pct",0),
+                      kontrol_terlihat_pct=data.get("penguasaan_valid_pct",0),
                       wilayah_pct=data.get("cakupan_wilayah_pct",0),
                       kiri_pct=data.get("kiri_pct",""),tengah_pct=data.get("tengah_pct",""),
                       kanan_pct=data.get("kanan_pct",""),
@@ -829,6 +835,21 @@ class MatchPatterns:
                 pressing[1-s.owner] += dt
             pressure[s.owner] += dt*s.pressure
             counters[s.owner] += int(s.counter)
+        # The ball is often hidden for a moment while the same team keeps it.
+        hidden = [s for s in self.possession.history if start<s.time<=end
+                  and (s.owner<0 or s.confirmed_at and s.confirmed_at>end)]
+        bridged = 0.
+        for s,held in zip(hidden,self.holder.during([s.time for s in hidden],end)):
+            if not held:
+                continue
+            dt = min(s.dt,s.time-start)
+            bridged += dt
+            x = s.absolute if s.absolute is not None else held[1]
+            if x is not None:
+                x = relative(x,self.tracker.direction if held[0]==0 else -self.tracker.direction)
+                zones[held[0]][0 if x<35 else 1 if x<70 else 2] += dt
+        seen_control = result["kontrol_pct"]
+        result["kontrol_pct"] = min(100,round(seen_control+100*bridged/15,1))
         control = sum(map(sum,zones))>=7.5-1e-8
         # Partial control in the defensive third vetoes motion-only attacks.
         if not control and self.tracker.teams:
@@ -839,7 +860,7 @@ class MatchPatterns:
                 return result
         if control:
             result.update(dasar="Bola dan gerak pemain" if motion else "Kontrol bola",
-                          keyakinan="TINGGI" if motion and result["kontrol_pct"]>=70 else "SEDANG")
+                          keyakinan="TINGGI" if motion and seen_control>=70 else "SEDANG")
         if not self.tracker.teams or not (control or motion):
             if territory:
                 shares = (data["kiri_pct"],data["tengah_pct"],data["kanan_pct"])

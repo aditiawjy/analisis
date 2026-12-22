@@ -23,7 +23,7 @@ class DefenseTests(unittest.TestCase):
         body.sizes = {xy:(4,6) for xy in body.ids}
         self.t.visible = groups if team else groups[::-1]
         sample = NS(seen=True,owner=-1 if free else team,absolute=x if team else 105-x,
-                    identity=identity,passed=passed)
+                    identity=identity,passed=passed,lateral=lateral)
         self.d.observe(self.t,sample,t,stop)
 
     def test_confirmed_carrier_without_id(self):
@@ -41,6 +41,57 @@ class DefenseTests(unittest.TestCase):
         self.t.body.sizes[2,34] = (4,6)
         self.d.observe(self.t,NS(seen=False),.2)
         self.assertEqual(self.d.lines,[(0,100,100)])
+
+    def test_covering_defender(self):
+        self.feed(0,24)
+        self.t.visible[0].append((9,30))
+        self.t.body.ids[9,30] = 9
+        self.t.body.sizes[9,30] = (4,6)
+        self.d.observe(self.t,NS(seen=False),.2)
+        self.assertEqual(self.d.lines,[(0,45,45)])
+
+    def test_uncertain_pass_and_expiry(self):
+        self.feed(0,25)
+        self.d.observe(self.t,NS(seen=False),.2)
+        self.feed(.4,18,identity=4)
+        self.assertEqual(self.d.indications(.4,0,"pass"),(1,1))
+        self.assertEqual(self.d.counts(.4,0,"pass"),(0,0))
+        self.assertEqual(self.d.indications(31,0,"pass"),(0,1))
+        self.assertEqual(self.d.indications(61,0,"pass"),(0,0))
+        self.assertIn("(+1?)",defense_text(self.d,["A","B"],1))
+        self.assertFalse(self.d.events)
+
+    def test_long_gap(self):
+        self.feed(0,25)
+        self.d.observe(self.t,NS(seen=False),.4)
+        self.feed(.8,18,identity=4)
+        self.assertFalse(self.d.possible or self.d.passes)
+
+    def test_uncertain_carry(self):
+        self.feed(0,22,identity=None)
+        s = NS(seen=True,owner=1,identity=None,absolute=22,lateral=33,foot_offset=(0,.24))
+        self.d.observe(self.t,s,.1)
+        self.feed(.5,18)
+        self.assertEqual(self.d.indications(.5,0,"dribble"),(1,1))
+        self.assertFalse(self.d.events)
+
+    def test_two_point_shot_then_confirmed(self):
+        for team in (0,1):
+            t = team*5
+            self.feed(t,23,team,lateral=34,free=True)
+            self.feed(t+.3,13,team,lateral=34,free=True)
+            self.assertEqual(self.d.indications(t+.3,1-team,"shot"),(1,1))
+            self.d.follow_shots([(t,"ab"[team],23)],t+.4)
+            self.assertEqual(self.d.indications(t+.4,1-team,"shot"),(0,0))
+            self.assertEqual(self.d.counts(t+.4,1-team,"shot"),(1,1))
+
+    def test_wide_cross_and_cut(self):
+        self.feed(0,23,lateral=8,free=True)
+        self.feed(.3,13,lateral=9,free=True)
+        self.feed(1,23,lateral=34,free=True)
+        self.t.body.ball.discontinuity = True
+        self.feed(1.3,13,lateral=34,free=True)
+        self.assertFalse(self.d.possible)
 
     def test_pair_and_expiry(self):
         self.feed(0,24)
