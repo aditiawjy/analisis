@@ -30,7 +30,11 @@ THROUGH = 8.,40.    # metres from the goal line between which defenders can be l
 WIDE = 20.          # metres beside the middle; further out defenders inside still cover the goal
 LEFT = 1            # defenders still in front of the ball, without the keeper
 TIMES = 3           # so often in a match is a weakness
+TRIED = 4           # finished attacks before an attack can be called stuck
+STUCK,FREED = .17,.34   # share of them reaching the box, or ending in a shot; half is normal.
+                        # 1 of 4 was over with the next attack in most logged matches.
 SPACE,KEEPER,DEFENCE,BEHIND = "ruang kosong","kiper","bek","bek ketinggalan"
+BLOCKED = "serangan buntu"
 
 
 class WeakSpots:
@@ -42,6 +46,7 @@ class WeakSpots:
         self.told = None        # when an attacker had room, his team, metres
         self.through = None     # when an attacker got through, his team, defenders left
         self.known = set()      # team and sign that were announced
+        self.stuck = {}         # attacking team that hardly reaches the box: entered, tried
         self.news = None        # when a sign first became clear, team, sign, reason
         self.queue = []         # signals not yet written down: kind, defending team, value
         self.count = 0          # how many shots were taken in
@@ -169,6 +174,21 @@ class WeakSpots:
             found.append((signs if known else None,reasons))
         return found
 
+    def blocked(self,patterns,now):
+        """The attacking teams that hardly ever reach the box, with their figures.
+
+        That is none of four, or one of six. Later attacks of such teams came
+        through about as often as those of others, so this is no forecast.
+        """
+        totals = {**patterns.attacks.stats(now),**patterns.shots.stats(now)}
+        found = {}
+        for i,key in enumerate("ab"):
+            tried,entered = totals[f"serangan_dicoba_{key}"],totals[f"serangan_masuk_{key}"]
+            limit = (FREED if i in self.stuck else STUCK)*tried
+            if tried>=TRIED and entered<=limit and totals[f"tembakan_{key}_laga"]<=limit:
+                found[i] = entered,tried
+        return found
+
     def remember(self,patterns,now):
         """Once a second, so a goal can be compared with what was shown before it."""
         if self.history and 0<=now-self.history[-1][0]<1:
@@ -180,6 +200,13 @@ class WeakSpots:
                     self.known.add((i,sign))
                     self.news = now,i,sign,reason
                     self.queue.append((sign+"!",i,reason))
+        self.stuck = self.blocked(patterns,now)
+        for i,(entered,tried) in self.stuck.items():
+            if (i,BLOCKED) not in self.known and (self.news is None or now-self.news[0]>=SHOWN):
+                self.known.add((i,BLOCKED))
+                # Like the other signals it names the defending team.
+                self.news = now,1-i,BLOCKED,f"{entered} dari {tried} serangan masuk kotak"
+                self.queue.append((BLOCKED+"!",*self.news[1::2]))
         self.history.append((now,*(signs for signs,_ in found)))
         while now-self.history[0][0]>240:
             self.history.popleft()
@@ -208,6 +235,8 @@ def signal_text(kind,team,value,names):
         return f"BEK {weak} KETINGGALAN!  {strong} lolos, tinggal "+(f"{value} bek dan kiper" if value else "kiper")
     if kind==SPACE:
         return f"RUANG KOSONG!  {strong} bebas {value:.0f} meter di depan gawang {weak}"
+    if kind.rstrip("!")==BLOCKED:
+        return f"SERANGAN {strong} BUNTU:  {value}"
     title = {KEEPER:f"KIPER {weak} LEMAH",DEFENCE:f"BEK {weak} LEMAH",SPACE:f"{weak} BANYAK RUANG KOSONG",
              BEHIND:f"BEK {weak} SERING KETINGGALAN"}[kind.rstrip("!")]
     return f"{title}:  {value}"
@@ -237,6 +266,12 @@ def weak_text(names,found):
     text = "  ·  ".join(f"{name} "+(", ".join(signs) if signs else "belum terbaca" if signs is None else "belum ada")
                         for name,signs in rows)
     return "TITIK LEMAH:  "+text,("RENDAH","SEDANG","TINGGI")[min(2,len(rows[0][1] or ()))]
+
+
+def stuck_text(weak,names):
+    """Added to the line on the screen for as long as it is true."""
+    return "".join(f"  ·  serangan {names[i]} buntu ({entered} dari {tried})"
+                   for i,(entered,tried) in sorted(weak.stuck.items()))
 
 
 def weak_detail(name,found):

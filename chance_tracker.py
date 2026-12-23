@@ -6,7 +6,7 @@ with the sign as it was shown earlier, so cek_peluang.py can test the sign.
 from bisect import bisect_right
 from collections import deque
 
-from weak_spots import live_signal, weak_text, words
+from weak_spots import live_signal, stuck_text, weak_text, words
 
 
 SPAN = 90.        # an event loses its weight evenly over this time
@@ -178,7 +178,8 @@ def chance_text(patterns,names,now,reading=None):
         if close:
             return f"BAHAYA:  {names['ab'.index(close[0])]} pegang bola di depan gawang, {close[1]:.0f} meter","TINGGI"
     # The points of ChanceTracker are still logged, but 37 goals did not confirm them.
-    return weak_text(names,patterns.weak.shown(now))
+    text,strength = weak_text(names,patterns.weak.shown(now))
+    return text+stuck_text(patterns.weak,names),strength
 
 
 class GoalWatch:

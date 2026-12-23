@@ -5,6 +5,7 @@ from pathlib import Path
 
 from cek_peluang import by_weakness, weakness_report
 from chance_tracker import chance_text
+from defense_tracker import Attack
 from match_memory import restore, snapshot
 from match_patterns import MatchPatterns
 from weak_spots import WeakSpots, live_signal, signal_text, weak_detail, weak_text, words
@@ -165,6 +166,57 @@ class JudgeTests(unittest.TestCase):
         self.s.through = 109.,0,1
         self.assertIn("BEK ESP KETINGGALAN!  ARG lolos, tinggal 1 bek dan kiper",chance_text(self.p,("ARG","ESP"),110)[0])
         self.assertIn("TITIK LEMAH",chance_text(self.p,("ARG","ESP"),112)[0])
+
+    def attacks(self,results,key="a"):
+        """Finished attacks of one team: x reached the box, - was stopped, ? was lost from sight."""
+        for c in results:
+            t = 10.+5*len(self.p.attacks.done)
+            attack = Attack(1 if key=="a" else -1,t-3,t-5,[(t-3,"ab".index(key))])
+            attack.result,attack.ended = {"x":"masuk","-":"gagal","?":"putus"}[c],t
+            attack.entered = t if c=="x" else None
+            self.p.attacks.done.append((t,key,"serangan",attack))
+
+    def test_attack_that_hardly_reaches_the_box(self):
+        """USA-NOR: four attacks of Norway without one in the box, then it came through."""
+        self.p.tracker.orientation.confirmed = True
+        names = ("NOR","USA")
+        self.attacks("---??")
+        self.s.remember(self.p,100)
+        self.assertEqual((self.s.stuck,self.s.queue),({},[]))       # three, the others are unknown
+        self.attacks("-")
+        self.s.remember(self.p,101)
+        self.assertEqual([signal_text(*row,names) for row in self.s.queue],
+                         ["SERANGAN NOR BUNTU:  0 dari 4 serangan masuk kotak"])
+        self.assertEqual(chance_text(self.p,names,101.5),
+                         ("SINYAL   SERANGAN NOR BUNTU:  0 dari 4 serangan masuk kotak","SINYAL"))
+        self.s.remember(self.p,110)
+        self.assertTrue(chance_text(self.p,names,110)[0].endswith("  ·  serangan NOR buntu (0 dari 4)"))
+        self.assertEqual(len(self.s.queue),1)                       # said once
+        self.p.shots.done += [(111.,"a",9.),(112.,"a",9.)]
+        self.attacks("x")
+        self.s.remember(self.p,113)
+        self.assertNotIn("buntu",chance_text(self.p,names,120)[0])
+
+    def test_stuck_attack_does_not_come_and_go(self):
+        self.attacks("-x--","b")
+        self.s.remember(self.p,98)
+        self.assertEqual(self.s.stuck,{})                           # too early to say
+        self.attacks("--","b")
+        self.s.remember(self.p,100)
+        self.assertEqual(self.s.stuck,{1:(1,6)})
+        self.attacks("x","b")
+        self.s.remember(self.p,102)
+        self.assertEqual(self.s.stuck,{1:(2,7)})                    # still far below normal
+        self.attacks("x","b")
+        self.s.remember(self.p,104)
+        self.assertEqual(self.s.stuck,{})
+        self.assertEqual([signal_text(*row,("NOR","USA")) for row in self.s.queue],
+                         ["SERANGAN USA BUNTU:  1 dari 6 serangan masuk kotak"])
+        other = match()
+        self.p,self.s = other,other.weak
+        self.attacks("x-x-")
+        self.s.remember(other,100)
+        self.assertEqual(self.s.stuck,{})                           # half of them is normal
 
     def test_often_left_behind_is_a_weakness(self):
         self.s.beaten = [(10,1),(40,1),(50,0),(55,0)]
