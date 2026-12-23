@@ -29,7 +29,6 @@ from defense_grade import defence_grades
 from match_memory import MatchMemory
 from pace import Pace, pace_text
 from scoreboard_reader import TEAM_CODES, BoardReader, LayoutFinder, board_crops, kit_order, load_profile, misread
-from scoreboard_reader import read_clock as read_board_clock
 
 from window_capture import VideoSource
 from pilih_area_video import AREA_PATH, SCOREBOARD_PATHS, STAT_PATHS, enable_dpi_awareness
@@ -2074,7 +2073,7 @@ def main():
                 last_clock_ocr = now
                 kit_teams = players[0].tracker.teams
                 order = None
-                last_seconds = score_tracker._clock_seconds
+                last_seconds,last_score = score_tracker._clock_seconds,score_tracker.score
                 try:
                     frame = np.asarray(source.grab(area))[:,:,2::-1]
                     regions = board_crops(frame,profile) if profile else finder.find(frame)
@@ -2094,11 +2093,11 @@ def main():
                     found = regions
                     if regions and not profile and "menit" in regions:
                         layout = finder.name
-                        found = finder.probe(frame,regions,lambda crop:read_board_clock(tesseract,crop))
+                        found = finder.probe(frame,regions,reader.read_time)
                         if finder.name!=layout:
                             reader = BoardReader(tesseract)
                             found = {k:v for k,v in found.items() if k in regions}
-                    values = reader.read(found,now,last_seconds)
+                    values = reader.read(found,now,last_seconds,last_score)
                     if "menit" in crops:
                         values["legacy"] = read_clock(tesseract,crops["menit"])
                     return values,*kits

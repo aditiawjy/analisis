@@ -224,5 +224,8 @@ Perlu paling sedikit 30 gol, sebaiknya 100, sebelum hasilnya bisa disimpulkan.
 
 - Posisinya dicari otomatis, termasuk kalau area video sedikit bergeser. Posisi yang cocok diingat selama aplikasi berjalan.
 - Menit dibaca dengan beberapa cara, dan yang dipakai adalah yang saling cocok. Lompatan menit yang tidak masuk akal diabaikan.
+- Menit pertandingan dikenali dari bentuk angkanya memakai `model_jam.npz` (jangan dihapus), sekitar 0,03 detik per bacaan. Tesseract hanya dipakai untuk papan yang bentuk angkanya belum dikenal, dan untuk menit 100 ke atas.
 - Angka skor dikenali dari bentuknya memakai `model_angka.npz` (jangan dihapus). Angka yang terpotong atau meragukan tidak dibaca, dan skor terakhir tetap dipakai.
+- Angka yang meragukan dicocokkan dengan skor terakhir: skor hanya bisa tetap atau naik satu. Angka lain yang jelas tetap diterima.
+- Setelah replay, papan dengan dua nama tim yang sama langsung dipercaya walaupun menitnya salah terbaca.
 - Kalau nama negara tidak muncul di samping warna tim, klik **Atur tim** dan pilih posisi tim di papan skor.

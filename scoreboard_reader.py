@@ -8,6 +8,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from clock_reader import ClockReader
+
 
 PROFILE = Path(__file__).with_name("area_papan.json")
 DIGITS = Path(__file__).with_name("model_angka.npz")
@@ -253,6 +255,7 @@ class LayoutFinder:
         self.last_clock = None
         self.fitted = True
         self.blind = 0          # readings in a row with a clock but no full score
+        self.names = None       # both names on the last trusted board
 
     def accept(self,values):
         """Trust a layout only after its clock reads twice in a row.
@@ -261,6 +264,13 @@ class LayoutFinder:
         and digits in half and yields invented names and scores.
         """
         clock = values.get("menit")
+        names = values.get("nama_1"),values.get("nama_2")
+        if None in names or "" in names or names[0]==names[1]:
+            names = None
+        if names and names==self.names and self.name and self.clocks<2:
+            # The same two names after a replay: this is the board from before,
+            # even while its small clock is misread.
+            self.clocks,self.blank = 2,0
         if clock:
             minutes,seconds = map(int,clock.split(":"))
             total = 60*minutes+seconds
@@ -282,6 +292,8 @@ class LayoutFinder:
                 self.lock = self.name = None
                 self.clocks = self.blank = self.misses = self.blind = 0
                 self.last_clock = None
+        if self.clocks>=2 and names:
+            self.names = names
         return values if self.clocks>=2 else {k:v for k,v in values.items() if k in ("menit","legacy")}
 
     def probe(self,rgb,crops,read):
@@ -488,6 +500,26 @@ def digit_chances(patch,weights):
     return chances/chances.sum()
 
 
+CLEAR = .99         # one reading this sure is enough when it is the known score or one goal more
+UNLIKELY = .05      # weight of a score that is neither the known one nor one goal more
+
+
+def with_known(chances,known):
+    """The chances of a single digit, given the score of that team so far.
+
+    A 2 of a few pixels looks like an 8, but after a 1 only the 2 makes sense.
+    Another clear digit still wins, for the board may show another match.
+    """
+    if known is None or not 0<=known<=8:
+        return chances
+    weights = np.full(10,UNLIKELY)
+    weights[known:known+2] = 1
+    better = chances*weights
+    better /= better.sum()
+    # A shape that hardly looks like the digit is no evidence for it.
+    return better if chances[better.argmax()]>=.3 else chances
+
+
 def read_text(executable,rgb,kind,threshold=130,height=144,green=False):
     """OCR one cell. No threshold keeps the soft edges of small digits."""
     g = rgb[:,:,1] if green else cv2.cvtColor(rgb,cv2.COLOR_RGB2GRAY)
@@ -595,6 +627,8 @@ class BoardReader:
         self.confirmed = {}
         self.templates = {}
         self.weights = np.load(DIGITS)["w"] if DIGITS.exists() else None
+        self.clock = ClockReader()
+        self.clocks_by_shape = 0
         self.names = {k:deque(maxlen=5) for k in ("nama_1","nama_2")}
 
     def vote_name(self,key,text):
@@ -614,12 +648,17 @@ class BoardReader:
             return text
         return None
 
-    def read_score(self,crop):
-        """A score and how certain its shape is; agreeing OCR settles a doubt."""
+    def read_score(self,crop,known=None):
+        """A score and how certain its shape is; agreeing OCR settles a doubt.
+
+        known is the score of this team so far.
+        """
         patches = digit_patches(crop)
         if not patches:
             return None,0.
         chances = [digit_chances(patch,self.weights) for patch in patches]
+        if len(chances)==1:
+            chances = [with_known(chances[0],known)]
         text = "".join(str(int(c.argmax())) for c in chances)
         sure = min(float(c.max()) for c in chances)
         if sure<.5 or len(text)==2 and text[0]=="0":
@@ -628,7 +667,25 @@ class BoardReader:
             sure = .8
         return int(text),sure
 
-    def read(self,crops,now,last_seconds=None):
+    def read_time(self,crop,last_seconds=None):
+        """The match clock from its shape, with OCR for boards whose digits are not known yet."""
+        # The shapes were learned with four digits, so OCR reads 100:00 and later.
+        late = last_seconds is not None and last_seconds>=99*60
+        seconds,sure,table = (None,False,None) if late else self.clock.read(crop,last_seconds)
+        if sure:
+            self.clocks_by_shape += 1
+            return f"{seconds//60:02d}:{seconds%60:02d}"
+        if self.clocks_by_shape>=3 and not late:
+            # These digits are known: this is a replay or a blurred moment, where OCR is slow and guesses.
+            return None
+        clock = read_clock(self.executable,crop,last_seconds)
+        if clock and table is not None:
+            read = int(clock[:-3])*60+int(clock[-2:])
+            if read>=len(table) or table[read]<table.max()-4:
+                return None
+        return clock
+
+    def read(self,crops,now,last_seconds=None,score=None):
         values = {}
         for key,crop in crops.items():
             ref = self.last.get(key)
@@ -649,9 +706,12 @@ class BoardReader:
             match = (1 if narrow_one(crop) else match_digit(shape,self.templates)) if digit and not by_shape else None
             try:
                 if by_shape:
-                    value,sure = self.read_score(crop)
+                    known = score[int(key[-1])-1] if score else None
+                    value,sure = self.read_score(crop,known)
                     before,earlier = self.pending.get(key) or (None,0.)
-                    if value is not None and value==before and (sure+earlier)/2>=.8:
+                    # The score itself still changes only after a second reading agrees.
+                    clear = sure>=CLEAR and known is not None and value in (known,known+1)
+                    if value is not None and (clear or value==before and (sure+earlier)/2>=.8):
                         self.confirmed[key] = values[key] = value
                         self.last[key] = crop,now
                     else:
@@ -659,7 +719,7 @@ class BoardReader:
                     self.pending[key] = value,sure
                     continue
                 if key=="menit":
-                    values[key] = read_clock(self.executable,crop,last_seconds)
+                    values[key] = self.read_time(crop,last_seconds)
                     continue
                 text = str(match) if match is not None else read_text(self.executable,crop,key)
                 if key.startswith("nama"):
