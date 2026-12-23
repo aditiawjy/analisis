@@ -32,7 +32,7 @@ class ShotTracker:
         self.joined = float("-inf")
         self.touches = deque()
         self.air = deque(maxlen=5)   # time, isolated highlights in metres
-        self.threat = None   # last touch in front of a goal: time, team, side, distance, depth
+        self.threat = None   # last touch in front of a goal: time, team, side, distance, depth, y
         self.origin = None   # last touch within shooting range: time, team, side, distance, depth, y
         self.seen = float("-inf")
         self.cut = None
@@ -105,6 +105,16 @@ class ShotTracker:
         threat = self.threat
         if threat and (side!=threat[2] or depth>24 or now-threat[0]>LATEST):
             threat = self.threat = None
+        if touch is not None and direction and self.passing(touch,side,direction):
+            touch = None
+        if threat and touch is None:
+            gain,moved = threat[4]-depth,hypot(threat[4]-depth,point[1]-threat[5])
+            if moved>=10 and gain<.25*moved:
+                # Seen travelling sideways: a pass or a cross, not his shot.
+                threat = self.threat = None
+        if touch is None and self.struck(now,point,depth):
+            self.infer(now,direction)
+            return
         if (threat and touch is None and hidden>=.45 and depth<=4.5 and threat[4]-depth>=3
                 and GOAL-24<=point[1]<=GOAL+9):
             # Later than this the defender may have passed it back himself.
@@ -120,11 +130,29 @@ class ShotTracker:
         if depth>FRONT or across>WIDE:
             self.threat = None
             return
-        self.threat = now,touch,side,distance,depth
+        self.threat = now,touch,side,distance,depth,point[1]
         if direction and touch==(0 if side==direction else 1):
             key = "ab"[touch]
             if not any(k==key and now-t<=3 for t,k,_ in self.dangers[-2:]):
                 self.dangers.append((now,key,distance))
+
+    def passing(self,touch,side,direction):
+        """A ball that flies past a defender towards his goal is not his."""
+        if not self.threat or touch==(0 if side==direction else 1) or len(self.path)<2:
+            return False
+        (t,x,y),(now,u,v) = self.path[-2],self.path[-1]
+        return (t>=self.joined and 0<now-t<=.45 and self.depth(u,side)<self.depth(x,side)
+                and 16<=hypot(u-x,v-y)/(now-t)<=FASTEST)
+
+    def struck(self,now,point,depth):
+        """From the last touch in front of goal to the goal line, faster than anyone runs."""
+        if not self.threat or depth>4.5:
+            return False
+        t,_,_,_,far,y = self.threat
+        gain,dt = far-depth,now-t
+        if gain<5 or not 0<dt<=1 or not 16<=hypot(gain,point[1]-y)/dt<=FASTEST:
+            return False
+        return GOAL-16<=y+(point[1]-y)*far/gain<=GOAL+9
 
     def long(self,now,point,touch,side,depth):
         """Kicked from range and next seen close to the goal, too fast for a pass."""
@@ -162,7 +190,7 @@ class ShotTracker:
         """Team and distance while an attacker has the ball in front of goal."""
         if not self.threat or not direction or not 0<=now-self.threat[0]<=2:
             return None
-        _,team,side,distance,_ = self.threat
+        team,side,distance = self.threat[1:4]
         return ("ab"[team],distance) if team==(0 if side==direction else 1) else None
 
     def scored(self,t,key):

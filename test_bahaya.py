@@ -178,6 +178,34 @@ class DangerTests(unittest.TestCase):
         self.s.observe(end+.8,(103,33.),None,1)
         self.assertEqual(len(self.s.done),1)
 
+    def path(self,steps):
+        """Time, place and touch of every sighting; attackers are team 1, goal at x=0."""
+        self.setUp()
+        for t,x,y,touch in steps:
+            self.s.observe(t,(x,y),touch,1)
+        return self.shots()
+
+    def test_shot_that_flies_past_a_defender(self):
+        run = [(10.,17,30.,1),(10.3,15,30.,1),(10.8,11,37.,1),(11.,10,37.,1)]
+        self.assertEqual(self.path([*run,(11.33,7,30.,0),(11.5,3,26.,None)]),[("b",10)])
+        self.assertEqual(self.path([*run,(11.33,7,30.,0),(11.5,3,26.,0)]),[("b",10)])
+
+    def test_cross_is_not_the_shot_of_the_crosser(self):
+        run = [(10.,8,46.,1),(10.2,8,46.,1),(10.4,7,45.,1)]
+        ball = [(10.8,7,39.,None),(11.,7,35.,None),(11.2,7,32.,None)]
+        self.assertEqual(self.path([*run,*ball,(12.4,3,32.,None)]),[])
+        self.assertEqual(self.path([*run,(11.4,3,32.,None)]),[("b",13)])    # hidden all the way
+
+    def test_defender_who_stops_or_carries_the_ball(self):
+        run = [(10.,17,30.,1),(10.3,15,30.,1),(10.8,11,37.,1),(11.,10,37.,1)]
+        for name,rest in (("berhenti",[(11.33,7,30.,0),(11.5,7,30.,0),(11.7,6.5,30.,0),(12.4,3,30.,None)]),
+                          ("pelan",[(11.33,8,36.,0),(11.8,6,34.,0),(12.6,3,32.,None)]),
+                          ("ke luar",[(11.33,12,30.,0),(11.5,16,26.,None)]),
+                          ("melebar",[(11.33,7,30.,0),(11.5,4,14.,None)]),
+                          ("digiring",[(11.3,8,37.,None),(11.6,6,37.,None),(11.9,4,37.,None)])):
+            with self.subTest(name):
+                self.assertEqual(self.path([*run,*rest]),[])
+
     def test_seen_shot_is_not_counted_again(self):
         end = self.carry()
         for i,x in enumerate((96.2,100.,103.8),1):
