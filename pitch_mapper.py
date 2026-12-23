@@ -392,6 +392,9 @@ class PitchMapper:
                 and found.field_x!=52.5+36*box.side):
             # A whole box says more than one corner or half a circle.
             found = None
+        if found and box is not None and self.nested(box,found):
+            # That corner belongs to the six-yard box inside this area.
+            found = None
         if found is None and box is not None and box.stamp==now:
             found = from_outline(box,self.base)
         if box is not None and box.stamp==now and painted_corners(box):
@@ -452,6 +455,16 @@ class PitchMapper:
         front = a[0]+(b[0]-a[0])*(180-a[1])/(b[1]-a[1])
         ppm = max(6,middle.scale+GROW*(180-middle.y))
         return box.side*(middle.column(52.5,180)-front)/ppm
+
+    @staticmethod
+    def nested(box,found):
+        """Does the supposed box front lie well inside the fitted box?"""
+        if found.field_x!=52.5+36*box.side:
+            return False
+        a,b = box.corners[0],box.corners[3]
+        front = a[0]+(b[0]-a[0])*(180-a[1])/(b[1]-a[1])
+        ppm = max(6,found.scale+GROW*(180-found.y))
+        return 6<box.side*(found.column(found.field_x,180)-front)/ppm<18
 
     def lock(self,found,now):
         self.view,self.seen = found,now

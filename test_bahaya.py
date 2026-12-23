@@ -172,6 +172,14 @@ class DangerTests(unittest.TestCase):
                 self.setUp()
                 self.assertEqual(self.fly(path),[])
 
+    def test_ball_laid_for_a_goal_kick_is_no_flight(self):
+        # The penalty spot, the ball and a speck beside the post, on one line.
+        spots = [[(11.22,33.88)],[(11.22,33.88),(4.92,30.75)],[(11.22,33.88),(4.92,30.75)],
+                 [(11.22,33.88),(4.92,30.75),(.95,27.88)]]
+        for i,row in enumerate(spots*2):
+            self.s.flying(10+i/6,row,-1)
+        self.assertEqual(self.shots(),[])
+
     def test_flying_shot_is_counted_once(self):
         self.fly([(84,34.),(89,33.),(94,32.),(99,31.)])
         end = self.carry(t=11.)

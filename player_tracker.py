@@ -531,16 +531,22 @@ class PlayerTracker:
             return
         if sum(counts.values())+sum(others.values())<5:
             return
-        self.kits.append((now,{c for c in self.teams if counts[c]>=2},{c for c,n in others.items() if n>=3}))
+        self.kits.append((now,{c for c in self.teams if counts[c]>=2},{c for c,n in others.items() if n>=3},
+                          max(others,key=others.get) if sum(others.values())>=4 else None))
         while now-self.kits[0][0]>25:
             self.kits.popleft()
         total = len(self.kits)
         if total<60 or now-self.kits[0][0]<12:
             return
-        absent = [c for c in self.teams if sum(c in seen for _,seen,_ in self.kits)<.1*total]
-        rivals = Counter(c for _,_,odd in self.kits for c in odd)
+        absent = [c for c in self.teams if sum(c in seen for _,seen,*_ in self.kits)<.1*total]
+        rivals = Counter(c for _,_,odd,_ in self.kits for c in odd)
         if absent and rivals and rivals.most_common(1)[0][1]>=.6*total:
             self.mismatch = absent[0],rivals.most_common(1)[0][0]
+        elif absent and now-self.kits[0][0]>=20:
+            # In poor light one shirt is read as two or three colours in turn.
+            mixed = Counter(main for *_,main in self.kits if main)
+            if sum(mixed.values())>=.6*total:
+                self.mismatch = absent[0],mixed.most_common(1)[0][0]
 
     def observe(self, rgb, now):
         # A mirrored view of a screenshot is copied whole by every OpenCV call.

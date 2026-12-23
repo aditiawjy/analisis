@@ -51,21 +51,28 @@ def analyse(rows):
     # The counters restart when the teams are recognised again.
     banked = dict.fromkeys((f"{kind}_{k}" for kind in KINDS for k in "ab"),0)
     current,total,moments = dict(banked),0,[]
+    resumed = ""
     for row in rows:
         now = number(row["bola_masuk_total_laga"]) or 0
         fresh = {key:int(number(row[f"bola_masuk_{key}_laga"]) or 0) for key in banked}
         if now<total:
             banked = {key:banked[key]+current[key] for key in banked}
             current = dict.fromkeys(current,0)
-        for i,k in enumerate("ab"):
+        # Counts taken over after a restart did not all happen in this row.
+        taken,resumed = resumed!=(row.get("dilanjutkan_sejak") or ""),row.get("dilanjutkan_sejak") or ""
+        if taken and resumed:
+            banked = dict.fromkeys(banked,0)        # they hold the earlier counts already
+        for i,k in enumerate("ab" if not (taken and resumed) else ""):
             for _ in range(fresh["serangan_"+k]-current["serangan_"+k]):
                 moments.append((row["waktu"],row["menit"],i))
         current,total = fresh,now
     entries = {key:banked[key]+current[key] for key in banked}
-    attacks = [breakthrough(rows,k) for k in "ab"]
-    shots = [shots_seen(rows,k) for k in "ab"]
-    results = [results_seen(rows,k) for k in "ab"]
-    grades = [grade_seen(rows,k) for k in "ab"]
+    since = [row.get("dilanjutkan_sejak") or "" for row in rows]
+    whole = rows[max((i for i,s in enumerate(since) if s and (i==0 or s!=since[i-1])),default=0):]
+    attacks = [breakthrough(whole,k) for k in "ab"]
+    shots = [shots_seen(whole,k) for k in "ab"]
+    results = [results_seen(whole,k) for k in "ab"]
+    grades = [grade_seen(whole,k) for k in "ab"]
 
     players = {}
     for field in ("pemain_masuk","masuk_tanpa_bola"):
@@ -84,7 +91,7 @@ def analyse(rows):
         for part in filter(None,row["alasan_jeda"].split("; ")):
             name,_,seconds = part.rpartition(" ")
             pauses[name] = pauses.get(name,0)+(number(seconds.rstrip("d")) or 0)
-    result = dict(names=names,start=rows[0]["waktu"],end=rows[-1]["waktu"],seconds=15*len(rows),
+    result = dict(resumed=resumed,names=names,start=rows[0]["waktu"],end=rows[-1]["waktu"],seconds=15*len(rows),
                   runs=runs,entries=entries,attacks=attacks,shots=shots,results=results,grades=grades,moments=moments,players=players,minutes=minutes,scored=scored,
                   motion=sum(motion)/len(motion) if motion else 0,
                   control=sum(control)/len(control) if control else 0,
@@ -239,6 +246,8 @@ def section_html(d,index,many):
     show = lambda v:"tidak terbaca" if v is None else str(v)
     head = f"{a} lawan {b}"
     facts = [f"{d['start'][:5]} sampai {d['end'][:5]} ({length(d['seconds'])} dipantau)"]
+    if d["resumed"]:
+        facts.append(f"hitungan dilanjutkan sejak {escape(d['resumed'])}")
     if d["score"]:
         facts.append("Skor terakhir "+(f"{escape(d['board'][0])} {escape(d['score'])} {escape(d['board'][1])}"
                                        if d["board"] else escape(d["score"])))

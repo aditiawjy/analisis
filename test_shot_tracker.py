@@ -1,4 +1,5 @@
 import unittest
+from math import hypot
 
 from defense_tracker import AttackTracker, attack_text
 from match_patterns import MatchPatterns
@@ -45,6 +46,129 @@ class ShotTests(unittest.TestCase):
 
     def test_jump_after_losing_the_ball_has_no_speed(self):
         self.feed([(90,34),(94,34),(98,34)],broken=(1,2))
+        self.assertEqual(self.shots(),[])
+
+    def placed(self,start,end,speed=25.,seen=lambda q:True,touch=None,still=1.):
+        """A ball that lies still, is kicked, and stays at end for a moment."""
+        self.setUp()
+        t = 0.
+        while t<still:
+            self.s.observe(t,start,touch,1)
+            t += .1
+        last = hypot(end[0]-start[0],end[1]-start[1])/speed
+        for i in range(1,30):
+            q = min(1,i*.1/last)
+            point = tuple(a+(b-a)*q for a,b in zip(start,end)) if seen(q) and i*.1<last+.4 else None
+            self.s.observe(t+i*.1,point,None,1)
+        return self.shots()
+
+    def test_free_kick_high_over_the_wall(self):
+        # Seen on a match: the map drifts, and the ball is lost on its way.
+        def play(flight,lay=(79.3,45.9)):
+            self.setUp()
+            for i,drift in enumerate((.3,.3,.3,.1,0,0,0,-.2,-.3)):
+                self.s.observe(10+i/6,(lay[0]+drift,lay[1]+2*drift),None,-1)
+            for i,(p,broken) in enumerate(flight):
+                self.s.observe(12+i/6,p,None,-1,broken=broken)
+            return self.shots()
+        hidden = [(None,False),((82.8,38.5),False),(None,False),(None,True)]
+        self.assertEqual(play([*hidden,((100.7,21.4),False),((103.4,23.3),False)]),[("b",28)])
+        self.assertEqual(play([*hidden,((100.7,21.4),False)]),[])                  # once only
+        self.assertEqual(play([*hidden,((88.,20.),False),((90.,18.),False)]),[])   # laid off wide
+        self.assertEqual(play([*[(None,False)]*10,((100.7,31.4),False),((103.4,33.3),False)]),[])  # slow
+
+    def test_defender_meets_a_cross_and_plays_it_to_his_keeper(self):
+        def play(*start):
+            self.setUp()
+            for i,p in enumerate(start):
+                self.s.observe(10+i/6,p,1,-1)
+            t = 11.
+            self.s.observe(t,(95.2,37.5),0,-1)
+            self.s.observe(t+.17,(97.,36.6),None,-1)
+            self.s.observe(t+.33,(100.,33.8),None,-1)
+            self.s.observe(t+.84,(103.8,34.6),None,-1)
+            return self.shots()
+        self.assertEqual(play((86.6,64.7),(88.2,64.1),(88.7,64.1)),[])
+        # Beside him it was a duel, and the nearest player may be the wrong one.
+        self.assertEqual(play((96.,42.),(96.,41.),(96.,40.)),[("b",10)])
+
+    def test_shot_by_an_unseen_player_needs_a_replay(self):
+        def play(start,end,gap=.5,wait=3.,replay=True,touch=None,broken=False):
+            self.setUp()
+            self.s.observe(10.,start,None,-1)
+            self.s.observe(10+gap,end,touch,-1,broken=broken)
+            for i in range(12):
+                self.s.observe(10+gap+wait+i/6,None,None,-1,replay,cut=replay)
+            return self.shots()
+        # Attackers are team a at the goal x=0.
+        self.assertEqual(play((14.,26.9),(2.4,14.3)),[("a",16)])
+        self.assertEqual(play((14.,26.9),(2.4,14.3),replay=False),[])
+        self.assertEqual(play((14.,26.9),(2.4,14.3),wait=9.),[])        # something else is shown
+        self.assertEqual(play((14.,26.9),(2.4,14.3),gap=1.),[])         # rolled there
+        self.assertEqual(play((14.,26.9),(2.4,14.3),broken=True),[])    # found elsewhere
+        self.assertEqual(play((14.,26.9),(14.,14.)),[])                 # sideways
+        self.assertEqual(play((5.,31.),(1.,20.)),[])                    # keeper or goal kick
+
+    def test_defender_lunges_as_the_attacker_shoots(self):
+        run = [(10.4,41.),(9.6,41.)]
+        def play(blocked,end,wait=.2):
+            self.setUp()
+            t = 10.
+            for p,touch in ((run[0],1),(run[1],1),((7.3,40.7),0),*blocked):
+                self.s.observe(t,p,touch,1)
+                t += .17
+            self.s.observe(t-.17+wait,end,None,1)
+            return self.shots()
+        self.assertEqual(play((),(2.8,34.7)),[("b",12)])
+        self.assertEqual(play((),(2.8,34.7),1.2),[])                    # too slow
+        self.assertEqual(play((((7.,40.5),0),),(2.8,34.7)),[])          # he has the ball
+        self.assertEqual(play((),(3.,47.)),[])                          # away from the goal
+
+    def over_the_bar(self,cut,after=()):
+        self.setUp()
+        for t,p,touch in ((10.,(15.1,45.2),1),(10.15,(13.8,44.8),1),(10.5,(12.9,44.1),None),
+                          (10.8,(8.4,37.3),None),(11.,(6.6,34.1),None),*after):
+            self.s.observe(t,p,touch,1)
+        for i in range(1,60):
+            t = 11.3+i*.15
+            stop = cut is not None and t>=11.+cut
+            self.s.observe(t,None,None,1,stop,cut=stop)
+        return self.shots()
+
+    def test_shot_over_the_bar_is_told_by_the_close_up(self):
+        self.assertEqual(self.over_the_bar(3.5),[("b",18)])
+        self.assertEqual(self.over_the_bar(None),[])
+        self.assertEqual(self.over_the_bar(7),[])
+        # A pass across: somebody has it, and play goes on for a while.
+        self.assertEqual(self.over_the_bar(3.9,((11.2,(9.5,30.),0),(11.3,(12.,27.),0))),[])
+
+    def test_free_kick_from_close_to_the_goal_line(self):
+        for start in ((101,49),(99,20),(103,44),(96,57),(85,34)):
+            for name,seen in dict(all=lambda q:True,only_at_the_goal=lambda q:q>.8).items():
+                for touch in (None,0):
+                    with self.subTest((start,name,touch)):
+                        shots = self.placed(start,(103.6,35),seen=seen,touch=touch)
+                        self.assertEqual([k for k,_ in shots],["a"])
+                        self.assertAlmostEqual(shots[0][1],hypot(105-start[0],start[1]-34),delta=3)
+
+    def test_free_kick_that_is_no_shot(self):
+        cases = dict(cross=((98,54),(97,36)),cross_to_the_keeper=((96,55),(100.5,36)),
+                     corner=((104.7,67.5),(103.5,36)),corner_far=((104.7,.5),(103.5,34)),
+                     short_pass=((99,20),(97,27)),
+                     back_pass=((90,50),(70,40)))
+        for name,(start,end) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.placed(start,end),[])
+        self.assertEqual(self.placed((101,49),(103.6,35),speed=8),[])       # rolled along
+        # The penalty spot looks like a ball lying still.
+        self.assertEqual(self.placed((94,34),(103,36),seen=lambda q:q==1),[])
+
+    def test_open_play_from_a_narrow_angle(self):
+        run = [(92,54),(94.4,50.2),(96.8,46.4),(99.2,42.6),(101.6,38.8),(103.8,35.4)]
+        self.feed(run,2)
+        self.assertEqual([k for k,_ in self.shots()],["a"])
+        self.setUp()
+        self.feed([(101,56),(101,51),(101.1,46),(101.1,41),(101.2,36)],2)   # a cross along the line
         self.assertEqual(self.shots(),[])
 
     def test_back_pass_to_the_own_keeper(self):

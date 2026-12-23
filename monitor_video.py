@@ -25,6 +25,7 @@ from situasi import openness_text, plain
 import ringkasan
 from chance_tracker import GoalWatch, goal_text
 from defense_grade import defence_grades
+from match_memory import MatchMemory
 from scoreboard_reader import TEAM_CODES, BoardReader, LayoutFinder, board_crops, kit_order, load_profile, misread
 from scoreboard_reader import read_clock as read_board_clock
 
@@ -1162,7 +1163,12 @@ class ReportClock:
     def next_match(self,tempo,now):
         locked = self.patterns.tracker.locked_at
         left = getattr(self.board,"left_at",None)
-        if self.patterns.tracker.teams and locked is not None and left is not None and locked>left:
+        began = self.patterns.began
+        if self.patterns.tracker.teams and None not in (locked,left,began) and began>left and not self.patterns.resumed:
+            # Everything counted so far was seen after the previous match had
+            # gone. Only the names on the board were read later.
+            self.patterns.resumed = time.time()-(time.monotonic()-began),now
+        elif self.patterns.tracker.teams and locked is not None and left is not None and locked>left:
             # These teams were recognised after the previous match had gone.
             self.patterns.reset_stats()
             self.patterns.tracker.locked_at = locked
@@ -1226,6 +1232,8 @@ class ReportClock:
             entries.update(self.patterns.headers.stats(end))
             entries.update(self.patterns.chances.stats(end))
             row.update(entries)
+            old = self.patterns.resumed
+            row["dilanjutkan_sejak"] = time.strftime("%H:%M",time.localtime(old[0])) if old else ""
             # Too few analysed pictures make the ball and shots disappear.
             row["gambar_per_detik"] = round(sum(end-15<s[0]<=end for s in self.patterns.samples)/15,1)
             self.history.appendleft(row)
@@ -1439,6 +1447,8 @@ def add_player_panel(root, dashboard=None, board=None):
 
     def reset():
         print("Kenali ulang: kunci tim dilepas oleh pengguna.",flush=True)
+        if patterns.remember:
+            patterns.remember()
         patterns.reset(keep_tempo=True)
         if board and board.clock_seen is not None and time.monotonic()-board.clock_seen>12:
             board.release()
@@ -1904,6 +1914,7 @@ def main():
         score_tracker.reset()
         detector.reset()
         players[0].reset_stats()
+        memory.forget()
         score_label.config(text=score_tracker.status_text())
         shots.config(text="Tepat sasaran   Home —   Away —")
         shot_status_text = "Angka statistik direset. Menunggu pembacaan baru."
@@ -1964,6 +1975,8 @@ def main():
     with (mss.MSS() as capture, ThreadPoolExecutor(max_workers=1) as executor, AnalysisLogger(args.log) as logger,
           saving as recorder):
         source = VideoSource(capture,area)
+        memory = MatchMemory(logger.path.parent if logger.path else None)
+        players[0].remember = lambda:memory.recall(players[0],score_tracker,time.monotonic())
         clock = ReportClock(players[0],tempo,logger,time.monotonic(),score_tracker)
         clock.run(root,dashboard.show_report)
 
@@ -2101,6 +2114,9 @@ def main():
                     players[0].tracker.orientation.new_half()
                 first_half_seen = not second_half
             score_tracker.observe_sides(players[0],now)
+            text = memory.poll(players[0],score_tracker,now)
+            if text:
+                print(text,flush=True)
             if score_tracker.score or score_tracker.clock or any(score_tracker.display_names()):
                 text = score_tracker.board_text()
                 order = score_tracker.team_order(players[0])
@@ -2205,6 +2221,7 @@ def main():
         if board_areas or tesseract:
             root.after(0, poll_board)
         root.mainloop()
+        memory.save(players[0],score_tracker,time.monotonic())
 
 
 if __name__ == "__main__":

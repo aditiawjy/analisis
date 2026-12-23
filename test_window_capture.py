@@ -165,6 +165,21 @@ class KitTests(unittest.TestCase):
         self.assertFalse(self.tracker({"Putih":5},{"Gelap":1}).mismatch)
         self.assertFalse(self.tracker({"Putih":5},{"Kuning":6},5).mismatch)
 
+    def test_other_team_read_in_changing_colours(self):
+        def check(seconds,others,counts={"Putih":2}):
+            t = PlayerTracker()
+            t.teams = ("Biru","Putih")
+            t.body = NS()
+            for i in range(seconds*6):
+                t.body.other_kits = others[i//6%len(others)]
+                t.check_kits(Counter(counts),i/6)
+            return t.mismatch
+        mixed = {"Merah":4},{"Oranye":3,"Merah":1},{"Kuning":4}
+        self.assertEqual(check(30,mixed)[0],"Biru")
+        self.assertFalse(check(15,mixed))
+        self.assertFalse(check(30,mixed,{"Putih":4,"Biru":2}))
+        self.assertFalse(check(30,({"Merah":2,"Kuning":1},),{"Putih":4}))
+
     def test_no_lock_without_pitch_lines(self):
         t = PlayerTracker()
         t.voting = 0,9

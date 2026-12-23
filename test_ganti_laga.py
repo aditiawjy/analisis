@@ -89,6 +89,25 @@ class SwitchTests(unittest.TestCase):
             self.assertEqual(bool(p.tracker.teams),kept)
             self.assertEqual(p.tracker.locked_at,locked if kept else None)
 
+    def test_counts_stay_when_only_the_names_came_late(self):
+        """Kenali ulang, a new match, and its board readable a minute later."""
+        for began,kept in ((104,True),(95,False)):
+            p = MatchPatterns()
+            p.reset(("Gelap","Putih"))
+            p.tracker.locked_at,p.began = 110,began
+            p.shots.done.append((112,"a",9.))
+            self.b.left_at = 100
+            clock = ReportClock(p,TempoTracker(),Mock(),0,self.b)
+            clock.next_match(TempoTracker(),130)
+            self.assertEqual(len(p.shots.done),kept)
+            self.assertEqual(bool(p.resumed),kept)
+            self.assertEqual(p.tracker.teams,("Gelap","Putih"))
+            clock.logger.next_match.assert_called_once()
+            # The next switch is a real one.
+            p.tracker.locked_at,self.b.left_at = 110,200
+            clock.next_match(TempoTracker(),230)
+            self.assertEqual(p.shots.done,[])
+
 
 if __name__ == "__main__":
     unittest.main()

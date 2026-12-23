@@ -98,6 +98,7 @@ Baris kuning bertanda ⚠ muncul kalau pembacaan buruk, beserta cara mengatasiny
 ## Tembakan
 
 - Dicatat kalau bola melaju kencang (sekitar 20 meter per detik atau lebih) ke arah gawang, atau bola terlihat di gawang setelah berada di sekitar kotak.
+- **Tendangan bebas** dikenali dari bola yang diam di rumput lalu melaju ke gawang, juga dari sudut sempit dekat garis gawang. Umpan yang tidak mengarah ke gawang dan sepak pojok tidak dihitung.
 - "Dari dekat" berarti jaraknya 16,5 meter atau kurang dari tengah gawang.
 - Angkanya jumlah minimal. Tembakan dari jarak sangat dekat sering tertutup badan kiper sehingga tidak tercatat.
 
@@ -209,8 +210,15 @@ Perlu paling sedikit 30 gol, sebaiknya 100, sebelum hasilnya bisa disimpulkan.
 ## Ganti pertandingan
 
 - Pindah ke pertandingan lain dikenali otomatis dari nama tim dan jam di papan skor. Hitungan mulai dari nol dan terminal menulis "Laga 2 terdeteksi".
-- Biasanya perlu 8 sampai 16 detik setelah papan skor baru tampil. **Kenali ulang** tidak wajib ditekan. Kalau ditekan, laga baru tetap dikenali dan laga yang sama diteruskan.
+- Biasanya perlu 8 sampai 16 detik setelah papan skor baru tampil. **Kenali ulang** tidak wajib ditekan. Kalau ditekan, laga baru tetap dikenali. Pada laga yang sama, hitungannya kembali begitu warna kedua tim dan nama di papan terbaca lagi. Kalau warna timnya ternyata lain, hitungan mulai dari nol.
 - Kalau nama tim di papan tidak terbaca, laga baru tidak bisa dikenali.
+
+## Menutup lalu membuka lagi aplikasi
+
+- Hitungan laga disimpan tiap 5 detik di `rekaman/laga_terakhir.json`. Kalau aplikasi dibuka lagi pada laga yang sama, hitungannya diteruskan dan terminal menulis "Laga ... dilanjutkan". Hanya untuk mode layar dengan `--log`.
+- Laga dianggap sama kalau nama kedua tim sama, skornya tidak berkurang, dan menitnya cocok dengan lama aplikasi ditutup (paling lama 30 menit). Kalau tidak cocok, hitungan mulai dari nol.
+- Yang terjadi selama aplikasi tertutup tidak ikut terhitung.
+- Tombol **Reset (R)** di Detail dan **Atur tim** tetap memulai hitungan dari nol.
 
 ## Papan skor
 

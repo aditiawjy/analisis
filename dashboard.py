@@ -675,6 +675,8 @@ class Dashboard:
                     name = f"{self.team_title(i)} {arrow}"
             cells[0].config(text=name)
         note,color = f"Terakhir masuk kotak: {self.last_entry}",MUTED
+        if p.resumed and p.samples and 0<=p.samples[-1][0]-p.resumed[1]<15:
+            note = f"Laga dilanjutkan. Hitungan sejak {time.strftime('%H:%M',time.localtime(p.resumed[0]))} ikut dipakai."
         shot = p.results.latest(p.samples[-1][0]) if p.samples and p.tracker.teams else None
         if shot:
             note = f"Tembakan {self.named(p.tracker.teams[int(shot[0]=='b')])}: {shot[1]}"

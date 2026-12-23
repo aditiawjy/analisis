@@ -1,4 +1,5 @@
 from collections import deque
+from math import hypot
 import time
 
 import cv2
@@ -235,6 +236,7 @@ class MatchPatterns:
     windows = (30, 60, 120, 10, 180)
 
     def __init__(self):
+        self.remember = None    # called before the teams are recognised again
         self.reset()
 
     def enable_body_tracking(self):
@@ -270,6 +272,8 @@ class MatchPatterns:
         self.possession = PossessionTracker()
         self.holder = BallHolder()
         self.direction_changed = False
+        self.began = None       # first picture since these counters were empty
+        self.resumed = None     # counts taken over from before a restart: since when, and when
         self.last = None
         self.current = None
 
@@ -362,7 +366,8 @@ class MatchPatterns:
         entry = self.entries.locked_side if self.entries.latest==now else None
         self.attacks.observe(self.tracker,self.possession.history[-1],None if pause else touch,
                              entry,now,bool(pause or changed or offline))
-        self.follow_shots(touch,now,bool(pause or changed or offline),
+        # Ball and teams stay the same when only the direction is corrected.
+        self.follow_shots(touch,now,bool(pause or offline),
                           pause in ("Di luar lapangan","Dugaan replay","Transisi kamera"))
         self.head_shot(header)
         self.follow_results(now,bool(pause or changed or offline))
@@ -400,10 +405,13 @@ class MatchPatterns:
             self.quality.popleft()
 
     def follow_shots(self,touch,now,stop,cut=False):
+        self.began = now if self.began is None else self.began
         sample,mode,body = self.possession.history[-1],self.tracker.orientation,self.tracker.body
         # A shot is rare and kept for good, so wait for the settled direction.
         sure = self.tracker.teams and (mode.manual or (mode.settled and not mode.conflict))
         point = (sample.absolute,sample.lateral) if sample.seen and sample.absolute is not None else None
+        if touch is not None and point and not stop and self.keeper_has_it():
+            touch = None        # his shirt may look like the attackers'
         self.shots.observe(now,point,touch,self.tracker.direction if sure else None,stop,
                            bool(body) and getattr(body.ball,"discontinuity",False) is True,cut)
         view = getattr(body.pitch,"view",None) if body and not stop else None
@@ -411,6 +419,19 @@ class MatchPatterns:
             spots = [view.ground(x,y) for x,y,near in getattr(body.ball,"airborne",()) if not near]
             self.shots.flying(now,[(float(q[0]),float(q[1])) for q in spots if q],
                               self.tracker.direction if sure else None)
+
+    def keeper_has_it(self):
+        """The ball is in the keeper's arms or at his feet, and nobody is closer."""
+        body = self.tracker.body
+        view,ball = getattr(getattr(body,"pitch",None),"view",None),body.ball.point if body else None
+        if not view or not isinstance(ball,tuple):
+            return False
+        people = getattr(body,"people",())
+        keeper = find_keeper(view,people)
+        if keeper is None or not at_body(ball,keeper):
+            return False
+        gap = lambda row:hypot(ball[0]-row[0],ball[1]-row[1])/row[3]
+        return min(people,key=gap) is keeper
 
     def follow_results(self,now,stop):
         """Watch the ball after a shot, and whether it is at the keeper."""

@@ -213,6 +213,28 @@ class WiderMapTests(unittest.TestCase):
             mapper.update(frame,1.,None)
         self.assertEqual(mapper.view.field_x,88.5)
 
+    def test_goal_area_corner_does_not_place_the_box(self):
+        import numpy as np
+        from unittest.mock import patch
+        import pitch_mapper as pm
+        # A free kick: the wall hides the arc, and the six-yard corner is clear.
+        corners = np.float32([[270,69],[472,69],[619,251],[270,251]])
+        frame = np.zeros((360,640,3),np.uint8)
+        for mirrored in (False,True):
+            box,side = corners.copy(),1
+            corner = pm.Projection(402.6,91.4,.64,12.05,88.5,13.84)
+            if mirrored:
+                box[:,0] = 640-box[:,0]
+                side = -1
+                corner = pm.Projection(237.4,91.4,-.64,12.05,16.5,13.84)
+            mapper = pm.PitchMapper()
+            with patch.object(pm,"penalty_outline",return_value=pm.PenaltyOutline(side,box,1.)), \
+                    patch.object(pm,"anchor",return_value=corner):
+                mapper.update(frame,1.,None)
+            ball = mapper.view.ground(124 if side==1 else 516,198)
+            depth = 105-ball[0] if side==1 else ball[0]
+            self.assertTrue(23<=depth<=30,depth)          # it was 37 m away before
+
     def test_unconfirmed_map_gives_way_to_repeated_lines(self):
         import numpy as np
         from unittest.mock import patch

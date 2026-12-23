@@ -16,7 +16,12 @@ FRONT = 18.         # an attacker on the ball this close, not out wide, is dange
 WIDE = 15.
 LATEST = 3.5        # seconds from the last touch to the sign that he shot
 CLOSEST = 8.        # from here a dribble may go on out of sight for a second more
+DUEL = 12.          # metres between the touches of two players fighting for the ball
 CROSS = 5.          # seconds from a cross in front of goal to the replay of the attempt
+LAID = .6           # seconds a ball lies still before a free kick
+CORNER = 27.        # metres beside the goal; from further out it is a corner or a cross
+MOUTH = 5.          # half the goal, and room for a ball that is not quite placed right
+STILL = .6          # metres; a highlight seen twice this close together is no flying ball
 REPLAY = 12.        # after a cut, the same goal this soon is the same shot again
 
 
@@ -38,7 +43,10 @@ class ShotTracker:
         self.touches = deque()
         self.air = deque(maxlen=5)   # time, isolated highlights in metres
         self.threat = None   # last touch in front of a goal: time, team, side, distance, depth, y
+        self.before = None   # the attacker's touch just before a defender lunged at the ball
         self.origin = None   # last touch within shooting range: time, team, side, distance, depth, y
+        self.laid = None     # a ball lying still: first and last time, x, y
+        self.kicked = float("-inf")   # when that ball was seen flying at the goal, not yet sure
         self.cross = None    # a cross in the goal mouth or a miss, until a replay: time, side, distance
         self.seen = float("-inf")
         self.cut = None
@@ -67,15 +75,16 @@ class ShotTracker:
             last,threat,since,cross = self.last,self.threat,self.cut,self.cross
             self.clear()
             self.last = last
-            if cut and cross and not threat:
-                self.cut = now if since is None else since
+            start = now if since is None else since
+            if cut and cross and not (threat and start-threat[0]<=LATEST):
+                self.cut = start
                 if .5<=self.cut-cross[0]<=CROSS:
                     self.cross = cross
                     if now-self.cut>=1:
                         self.finished(now,direction)
                 return
             if cut and threat:
-                self.cut = now if since is None else since
+                self.cut = start
                 if self.cut-threat[0]>LATEST:
                     return
                 self.threat = threat
@@ -97,9 +106,10 @@ class ShotTracker:
             self.joined = now
         self.path.append((now,*point))
         side = 1 if point[0]>52.5 else -1
-        self.cross = self.crossed(side) or self.missed(touch,side,direction)
+        self.cross = (self.crossed(side) or self.missed(touch,side,direction)
+                      or self.over(touch,side,direction) or self.darted(touch,side))
         self.watch(now,point,touch,side,direction)
-        found = self.fast(side) or self.in_goal(side,now)
+        found = self.placed(now,point,side) or self.fast(side) or self.angled(side) or self.in_goal(side,now)
         if not found or self.repeated(side,now):
             return
         # A defender playing the ball back to his keeper is not a shot.
@@ -109,7 +119,7 @@ class ShotTracker:
             if attacker not in teams and len(teams)>=2:
                 return
         self.last[side] = self.shown[side] = now
-        self.threat = self.origin = None
+        self.threat = self.origin = self.laid = None
         self.waiting.append((found[0],side,found[1],None))
         if direction:
             self.observe(now,None,None,direction)
@@ -129,6 +139,9 @@ class ShotTracker:
             if moved>=10 and gain<.25*moved:
                 # Seen travelling sideways: a pass or a cross, not his shot.
                 threat = self.threat = None
+        if touch is None and self.before and direction and self.lunged(now,point,depth):
+            self.infer(now,direction,self.before)
+            return
         if touch is None and self.struck(now,point,depth):
             self.infer(now,direction)
             return
@@ -143,6 +156,10 @@ class ShotTracker:
             return
         if touch is None:
             return
+        old,self.before = self.threat,None
+        if (old and direction and now-old[0]<=.6 and old[1]==(0 if side==direction else 1)!=touch
+                and hypot(old[4]-depth,old[5]-point[1])<=4.5):
+            self.before = old
         self.origin = (now,touch,side,distance,depth,point[1]) if 14<=depth<=36 and across<=20 else None
         if depth>FRONT or across>WIDE:
             self.threat = None
@@ -161,11 +178,19 @@ class ShotTracker:
         return (t>=self.joined and 0<now-t<=.45 and self.depth(u,side)<self.depth(x,side)
                 and 16<=hypot(u-x,v-y)/(now-t)<=FASTEST)
 
-    def struck(self,now,point,depth):
+    def lunged(self,now,point,depth):
+        """A defender slid in as the attacker shot, and seemed to have the ball."""
+        t,_,_,_,far,y = self.threat or self.before
+        dt = now-t
+        return (0<dt<=.45 and far-depth>=2 and 16<=hypot(far-depth,point[1]-y)/dt<=FASTEST
+                and self.struck(now,point,depth,self.before))
+
+    def struck(self,now,point,depth,source=None):
         """From the last touch in front of goal to the goal line, faster than anyone runs."""
-        if not self.threat or depth>4.5:
+        source = source or self.threat
+        if not source or depth>4.5:
             return False
-        t,_,_,_,far,y = self.threat
+        t,_,_,_,far,y = source
         gain,dt = far-depth,now-t
         if gain<5 or not 0<dt<=1 or not 16<=hypot(gain,point[1]-y)/dt<=FASTEST:
             return False
@@ -215,6 +240,40 @@ class ShotTracker:
         speed = hypot(far-self.depth(x,side),y-v)/(now-t)
         return (now,side,distance) if 10<=speed<=FASTEST else None
 
+    def darted(self,touch,side):
+        """From in front of goal to the goal line at once, nobody seen on it, or None.
+
+        The kicker often cannot be told in a crowd. The replay tells an attempt
+        from a clearance.
+        """
+        if touch is not None or len(self.path)<2:
+            return None
+        (t,u,v),(now,x,y) = self.path[-2],self.path[-1]
+        far,depth = self.depth(u,side),self.depth(x,side)
+        length = hypot(x-u,y-v)
+        if (t<self.joined or not 0<now-t<=.7 or not 8<=far<=25 or abs(v-GOAL)>WIDE
+                or depth>3 or abs(y-GOAL)>20 or far-depth<.55*length
+                or not 20<=length/(now-t)<=FASTEST):
+            return None
+        return now,side,self.distance((t,u,v),side)
+
+    def over(self,touch,side,direction):
+        """Kicked hard at the goal from in front of it and still in the air, or None.
+
+        Over the bar the ball never comes down where it can be placed on the
+        pitch. A pass to a team-mate starts the same; the replay tells.
+        """
+        now,x,y = self.path[-1]
+        if not self.threat or touch is not None or self.depth(x,side)>9:
+            return None
+        t,team,start,distance,far,v = self.threat
+        gain = far-self.depth(x,side)
+        length = hypot(gain,y-v)
+        if (start!=side or direction and team!=(0 if side==direction else 1) or not 0<now-t<=1.2
+                or gain<5 or gain<.45*length or not 14<=length/(now-t)<=FASTEST):
+            return None
+        return (now,side,distance) if GOAL-16<=v+(y-v)*far/gain<=GOAL+9 else None
+
     def finished(self,now,direction):
         """Count the attempt that a replay confirmed, for the attacking team."""
         t,side,distance = self.cross
@@ -229,10 +288,15 @@ class ShotTracker:
     def scramble(self,team):
         """One touch by this team right after the other one had the ball.
 
-        In a duel the nearest player is easily the wrong one.
+        In a duel the nearest player is easily the wrong one. A defender who
+        meets a cross from the wing is not in a duel with the crosser.
         """
         teams = [q for _,q in self.touches]
-        return len(teams)>=3 and teams[-1]==team and teams.count(team)==1
+        if len(teams)<3 or teams[-1]!=team or teams.count(team)!=1:
+            return False
+        places = {t:(x,y) for t,x,y in self.path}
+        here,there = (places.get(self.touches[k][0]) for k in (-1,-2))
+        return not here or not there or hypot(here[0]-there[0],here[1]-there[1])<=DUEL
 
     def infer(self,now,direction,source=None,duel=False):
         t,team,side,distance = (source or self.threat)[:4]
@@ -269,7 +333,10 @@ class ShotTracker:
         if self.air and now-self.air[-1][0]>.35:
             self.air.clear()
         best = None
-        for x,y in spots:
+        still = [p for _,old in self.air for p in old]
+        spots = [(x,y) for x,y in spots]
+        moving = [p for p in spots if not any(hypot(p[0]-u,p[1]-v)<=STILL for u,v in still)]
+        for x,y in moving:
             side = 1 if x>52.5 else -1
             if self.depth(x,side)<=14:
                 path = self.flight([(now,x,y)],len(self.air)-1)
@@ -286,7 +353,10 @@ class ShotTracker:
             return path
         t,spots = self.air[k]
         end,best = path[-1],path
+        others = [p for j,(_,old) in enumerate(self.air) if j!=k for p in old]
         for x,y in spots:
+            if any(hypot(x-u,y-v)<=STILL for u,v in others):
+                continue
             dt = end[0]-t
             v = (end[1]-x)/dt,(end[2]-y)/dt
             if not 14<=hypot(*v)<=50:
@@ -351,6 +421,69 @@ class ShotTracker:
         aim = start[2]+(end[2]-start[2])*self.depth(start[1],side)/gain
         if (length/(end[0]-start[0])<20 or length<5 or self.depth(start[1],side)>35
                 or abs(start[2]-GOAL)>20 or not GOAL-24<=aim<=GOAL+9):
+            return None
+        return start[0],self.distance(start,side)
+
+    def placed(self,now,point,side):
+        """A free kick: the ball lay still, and is soon at the goal.
+
+        From close to the goal line a shot travels mostly sideways, as a cross
+        does. The place it was kicked from is known well here, so the line from
+        there tells them apart. The flight itself may be hidden.
+        """
+        x,y = point
+        if self.laid is None or now-self.laid[1]>2.5:
+            self.laid = now,now,x,y
+            return None
+        first,last,u,v = self.laid
+        # The map drifts a little while the ball lies there.
+        if hypot(x-u,y-v)<=(1.5 if last-first>=LAID else .8):
+            self.laid = first,now,u,v
+            return None
+        far,depth = self.depth(u,side),self.depth(x,side)
+        length,dt = hypot(x-u,y-v),now-last
+        if last-first<LAID or length<4 and dt<=.5:
+            # Rolled on, or only just kicked.
+            if last-first<LAID:
+                self.laid = now,now,x,y
+            return None
+        if (not 0<far<=36 or abs(v-GOAL)>CORNER or far<3 and abs(v-GOAL)>20
+                or hypot(far-11,v-GOAL)<=1.2        # the white penalty spot itself
+                or not 12<=length/dt<=FASTEST):
+            return None
+        near = depth<=3 and abs(y-GOAL)<=MOUTH
+        gain = far-depth
+        straight = depth<=9 and gain>=1 and abs(y-GOAL)<=WIDE and (
+            GOAL-MOUTH-2<=v+(y-v)*far/gain<=GOAL+MOUTH)
+        # From in front of goal nobody crosses this hard; in the air the ball
+        # seems further away. Two sightings, as for a ball lost on its way.
+        high = (far>=14 and abs(v-GOAL)<=WIDE and depth<=6 and length/dt>=20 and gain>=.55*length
+                and GOAL-20<=v+(y-v)*far/gain<=GOAL+9)
+        if not (near or straight or high):
+            return None
+        sure = self.joined<=last and (near or straight) or 0<now-self.kicked<=.45
+        self.kicked = now
+        return (last,hypot(far,v-GOAL)) if sure else None
+
+    def angled(self,side):
+        """Seen all the way from a narrow angle into the goal mouth."""
+        path = list(self.path)
+        t,x,y = path[-1]
+        if self.depth(x,side)>2.5 or abs(y-GOAL)>MOUTH:
+            return None
+        run = [path[-1]]
+        for a,b in zip(reversed(path[:-1]),reversed(path[1:])):
+            dt = b[0]-a[0]
+            speed = hypot(b[1]-a[1],b[2]-a[2])/dt if dt>0 else 0
+            if (a[0]<self.joined or dt>.45 or not 16<=speed<=FASTEST
+                    or self.depth(a[1],side)<=self.depth(b[1],side)):
+                break
+            run.append(a)
+        start = run[-1]
+        far,beside = self.depth(start[1],side),abs(start[2]-GOAL)
+        length,gain = hypot(x-start[1],y-start[2]),far-self.depth(x,side)
+        if (len(run)<4 or length<7 or length/(t-start[0])<20 or far>14 or beside>20 or gain<1.5
+                or not GOAL-MOUTH<=start[2]+(y-start[2])*far/gain<=GOAL+MOUTH):
             return None
         return start[0],self.distance(start,side)
 
