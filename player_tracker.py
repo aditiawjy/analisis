@@ -1,6 +1,10 @@
 """Short tracks on the visible part of a football pitch, normalized to 640x360."""
 from collections import Counter, deque
 from math import hypot
+import logging
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+import time
 from pitch_mapper import penalty_depth, PenaltyOutline
 from dataclasses import dataclass
 from statistics import median
@@ -373,9 +377,39 @@ def formation_shift(previous,current,dt):
     return tuple(median(group) for group in speeds)
 
 
+YOLO_LOG = Path(__file__).with_name("rekaman") / "yolo.log"
+
+
+def tracking_log(message,error=False):
+    # A read-only log directory must not interrupt live playback.
+    try:
+        logger = logging.getLogger("saba.yolo")
+        if not logger.handlers:
+            YOLO_LOG.parent.mkdir(exist_ok=True)
+            handler = RotatingFileHandler(YOLO_LOG,maxBytes=1_000_000,backupCount=3,encoding="utf8")
+            handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+            logger.addHandler(handler)
+            logger.setLevel(logging.INFO)
+            logger.propagate = False
+        logger.log(logging.ERROR if error else logging.INFO,message,exc_info=error)
+    except OSError:
+        logging.getLogger(__name__).warning(message,exc_info=error)
+
+
+class Recovery:
+    def __init__(self):
+        self.enabled = False
+        self.profile = "Auto"
+        self.failures = 0
+        self.recovered = 0
+        self.frames = deque(maxlen=18)
+        self.retry_at = 0.
+
+
 class PlayerTracker:
     def __init__(self):
         self.body = None
+        self.recovery = Recovery()
         self.referee = "Otomatis"
         self.assistants = True
         self.prev_ids = {}
@@ -399,6 +433,54 @@ class PlayerTracker:
         self.mismatch = ()
         self.detected = 0
         self.ground_tracks = {}
+
+    @property
+    def offline(self):
+        return self.recovery.enabled and self.body is None
+
+    def clear_motion(self):
+        self.previous = None
+        self.prev_ids = {}
+        self.velocity.clear()
+        self.ground_tracks.clear()
+        self.markers = MarkerTracker()
+        self.orientation.history.clear()
+        self.visible = self.tracks = ()
+        self.detected = 0
+        self.kits.clear()
+
+    def failed(self,now,stage):
+        state = self.recovery
+        state.enabled = True
+        state.frames.clear()
+        state.failures += 1
+        delay = min(30,2**min(5,state.failures))
+        state.retry_at = now+delay
+        self.body = None
+        self.clear_motion()
+        tracking_log(f"YOLO {stage} gagal ({state.failures}), coba lagi dalam {delay} detik",True)
+
+    def start_body(self,now=None):
+        state = self.recovery
+        state.enabled = True
+        try:
+            from vision_yolo import BodyTracker, session
+            if state.failures:
+                session.cache_clear()
+            detector = BodyTracker()
+            detector.pitch.profile = state.profile
+            detector.pitch.wide = state.profile=="16"
+            self.clear_motion()
+            self.body = detector
+        except Exception:
+            self.failed(time.monotonic() if now is None else now,"inisialisasi")
+
+    def reset_body(self,now=None):
+        if self.body:
+            try:
+                self.body.reset()
+            except Exception:
+                self.failed(time.monotonic() if now is None else now,"reset")
 
     def formation(self,players,identities,dt):
         current = {}
@@ -458,6 +540,8 @@ class PlayerTracker:
         # A mirrored view of a screenshot is copied whole by every OpenCV call.
         source = rgb = np.ascontiguousarray(rgb)
         rgb = cv2.resize(rgb, (640, 360), interpolation=cv2.INTER_AREA)
+        if self.offline and now>=self.recovery.retry_at:
+            self.start_body(now)
         if self.body:
             try:
                 generation = self.body.generation
@@ -467,11 +551,15 @@ class PlayerTracker:
                     self.velocity.clear()
                     self.previous = None
                     self.markers = MarkerTracker()
-            except Exception as error:
-                print(f"YOLO gagal, beralih ke warna: {error}",flush=True)
-                self.body = None
-                self.previous = None
-                self.markers = MarkerTracker()
+            except Exception:
+                self.failed(now,"deteksi")
+            else:
+                self.recovery.frames.append(now)
+                if self.recovery.failures:
+                    self.recovery.recovered += 1
+                    tracking_log(f"YOLO pulih setelah {self.recovery.failures} kegagalan")
+                    self.recovery.failures = 0
+                    self.recovery.retry_at = 0.
         if not self.body:
             points = shirts(rgb)
         else:

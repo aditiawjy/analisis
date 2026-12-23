@@ -12,7 +12,7 @@ import numpy as np
 
 import ball_check
 from ball_tracker import BallTracker, candidates, tile_candidates
-from pitch_mapper import PitchMapper, Projection, line_segments
+from pitch_mapper import ROW, PitchMapper, Projection, line_segments
 
 MODEL = Path(__file__).with_name("models") / "yolo11n.onnx"
 DIGEST = "5ad2aa77f7f678c06880f024444cb02f5eb53f991b4a64c819805c6c701fc9b8"
@@ -233,7 +233,7 @@ def goal_keeper(rgb, rows, pitch=None, now=None):
                 continue
             hits.append((side,kx,ky))
     if anchors and pitch is not None and now is not None and len({p.field_x for p in anchors})==1:
-        pitch.lock(min(anchors,key=lambda p:abs(p.scale-(10+.038*p.y))),now)
+        pitch.lock(min(anchors,key=lambda p:abs(p.scale-(pitch.base+ROW*p.y))),now)
     return hits[0] if len(set(hits))==1 else None
 
 
@@ -302,6 +302,19 @@ class OfficialFilter:
                 if identity is not None:
                     self.excluded.add(identity)
         return blocked
+
+
+def dark_kit_votes(patch):
+    """Navy and faded black in a detected torso, excluding turf and red shirts."""
+    if not patch.size:
+        return 0
+    r,g,b = cv2.split(patch.astype(np.int16))
+    peak = np.maximum(np.maximum(r,g),b)
+    navy = (b>=r+9)&(b>=g+4)&(b<=135)
+    charcoal = (peak<=85)&(peak-np.minimum(np.minimum(r,g),b)<=23)
+    dark = (navy|charcoal)&(g<=b+6)&(r<=b+9)
+    count = int(dark.sum())
+    return count if count>=max(4,.34*dark.size) else 0
 
 
 def is_goal_tint(foot,torso,shirt):
@@ -444,7 +457,8 @@ class BodyTracker:
                 balls.extend(check.at_feet(picture,rows) or check.sweep(picture))
         self.ball.update(balls,now,self.shift,search if rows else None,rgb,rows,self.pitch.view,self.pitch.outline,
                          verify=(lambda x,y:check(picture,x,y)>=ball_check.REJECT) if check else None,
-                         sure=(lambda x,y:check(picture,x,y)>=ball_check.SURE) if check else None)
+                         sure=(lambda x,y:check(picture,x,y)>=ball_check.SURE) if check else None,
+                         local_search=(lambda point:check.near_track(picture,point)) if check else None)
         self.ball.airborne = airborne
         if self.last_tile==now and self.tile_delay!=5.:
             self.tile_delay = 1. if time.perf_counter()-started>.15 else .5
@@ -485,27 +499,39 @@ class BodyTracker:
                 continue
             roi = np.s_[round(y-.29*h):round(y+.015*h),round(x-.27*w):round(x+.27*w)]
             votes = {name:cv2.countNonZero(mask[roi]) for name,mask in masks.items()}
+            # Combine evidence only for known dark kits. Keep blue opponents distinct.
+            if "Gelap" in masks and teams and "Gelap" in teams and "Biru" not in teams:
+                dark = dark_kit_votes(rgb[roi])
+                if dark and not any(votes.get(team,0)>=.55*dark for team in teams if team!="Gelap"):
+                    votes["Gelap"] = max(votes["Gelap"],dark+1)
             # Tiny shirts often lose saturation after downscaling. Consult the
             # original torso patch, never infer team solely from the shorts.
-            if h<29 and source is not None and teams:
+            if h<29 and source is not None and teams and votes:
                 sy,sx = source.shape[0]/360, source.shape[1]/640
                 patch = source[round((y-.31*h)*sy):round((y+.04*h)*sy),
                                round((x-.31*w)*sx):round((x+.31*w)*sx)]
                 if patch.size:
                     r,g,b = cv2.split(patch.astype(np.int16))
+                    if "Gelap" in teams and "Biru" not in teams and "Gelap" in votes:
+                        evidence = dark_kit_votes(patch)
+                        if evidence and not any(votes.get(team,0)>=.3*rgb[roi].shape[0]*rgb[roi].shape[1]
+                                                for team in teams if team!="Gelap"):
+                            votes["Gelap"] = max(votes["Gelap"],int(evidence/(sx*sy))+1)
                     for name,primary,other in (("Merah",r,np.maximum(g,b)),("Biru",b,np.maximum(g,r))):
-                        if name not in teams:
+                        if name not in teams or name not in votes:
                             continue
                         evidence = np.count_nonzero((primary-other>=14)&(primary>=40))
                         if evidence>=max(4,.14*r.size):
                             votes[name] = max(votes[name],int(evidence*1.25/(sx*sy)))
             # Pale stripes often win the white mask even on a blue jersey.
             # Only resolve that ambiguity once a white opponent has been ruled out.
-            if teams and "Biru" in teams and "Putih" not in teams and votes["Putih"]>=4:
+            if teams and "Biru" in teams and "Biru" in votes and "Putih" not in teams and votes.get("Putih",0)>=4:
                 r,g,b = cv2.split(rgb[roi].astype(np.int16))
                 blue = (b>r+8) & (b>=g-2) & (b>95)
                 if blue.size and blue.mean()>=.14:
                     votes["Biru"] = max(votes["Biru"],votes["Putih"]+1)
+            if not votes:
+                continue
             color = max(votes,key=votes.get)
             if votes[color]<max(3,.019*w*h):
                 color = None
@@ -552,6 +578,10 @@ class BodyTracker:
                                         round(x-.30*w):round(x+.30*w)]
                     if shorts.size and cv2.countNonZero(shorts)>=.12*shorts.size:
                         color = old
+                if (old=="Gelap" and old in teams and now-seen<=.60
+                        and color not in teams and votes.get(old,0)>=2
+                        and color in (None,"Biru") and "Biru" not in teams):
+                    color = old
                 if (color is None and now-seen<=.32) or (color and votes[old] >= .5*votes[color]):
                     color = old
             if color and teams and color not in teams:

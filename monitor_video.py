@@ -1499,7 +1499,9 @@ def update_analysis_labels(
             logger.record_interval(patterns, now, score_tracker)
         report, values = patterns.report()
         panel.config(text=report)
-    if players and patterns.summary(30)[0].startswith(("Tekanan","Terbuka","Sedang")):
+    if players and patterns.tracker.offline:
+        advice_res = (None,"Potensi gol dijeda selama pemulihan YOLO","#bb2222","")
+    elif players and patterns.summary(30)[0].startswith(("Tekanan","Terbuka","Sedang")):
         advice_res = goal_potential_advice(tempo_res, match_res, score_tracker=score_tracker)
     else:
         advice_res = (None,"Potensi Gol: menunggu ancaman terukur","#555555","")

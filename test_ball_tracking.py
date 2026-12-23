@@ -91,7 +91,7 @@ class VisionTests(unittest.TestCase):
 
     def test_airborne_candidate_cannot_supply_ground_position(self):
         rgb = np.full((360,640,3),(70,150,60),np.uint8)
-        view = Projection(120,280,-.35,21.46,52.5,34)
+        view = Projection(120,280,-.35,22.3,52.5,34)
         b = BallTracker()
         b.update([(379,58,.76)],1,None,rgb=rgb,view=view)
         b.update([(381,58,.76)],1.2,(0,0),rgb=rgb,view=view)
@@ -477,7 +477,7 @@ class OutlineSpotTests(unittest.TestCase):
 
         class Outline:
             def ground(self, x, y):
-                return 11.2, 37.4
+                return 11.2, 36.2
 
         rgb = np.full((360, 640, 3), (40, 120, 40), np.uint8)
         rgb[198:203, 298:303] = 230

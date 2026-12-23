@@ -218,7 +218,7 @@ class BallTracker:
         self.filter.measurementMatrix = np.eye(2,4,dtype="f")
         self.filter.measurementNoiseCov = np.eye(2,dtype="f")*6
 
-    def update(self, options, now, shift, search=None, rgb=None, rows=(),view=None,outline=None,verify=None,sure=None):
+    def update(self, options, now, shift, search=None, rgb=None, rows=(),view=None,outline=None,verify=None,sure=None,local_search=None):
         if self.last is not None and (shift is None or now-self.seen>.5):
             self.__init__()
         self.corroborated = False
@@ -262,7 +262,7 @@ class BallTracker:
             # A raised ball can project beyond the far touchline. Allow
             # visual tracking only; ground() stays None for possession.
             airborne = (view and pos is None and 45<y<115 and option[2]>=.75
-                        and view.ground(x,y+28) is not None and rgb is not None)
+                        and view.ground(x,y+36) is not None and rgb is not None)
             if view and pos is None and not airborne:
                 reason = "Luar lapangan"
             elif previous and pos and now-self.seen<=.3 and hypot(pos[0]-previous[0],pos[1]-previous[1])>2+42*(now-self.seen):
@@ -272,10 +272,10 @@ class BallTracker:
             else:
                 static = len(self.trail)>=3 and all(hypot(x-a,y-b)<2 for a,b in list(self.trail)[-3:])
                 spot = spot_name(*pos) if pos else ""
-                # The box outline is skewed by a few metres across the pitch,
-                # so allow more there. A real ball still passes via its shadow.
+                # The box is fitted anew in every picture and drifts less than
+                # the map. A real ball still passes via its shadow.
                 ground = outline.ground(x,y) if outline else None
-                if ground and abs(ground[1]-34)<=5 and min(abs(ground[0]-11),abs(ground[0]-94))<=2:
+                if ground and abs(ground[1]-34)<=2.5 and min(abs(ground[0]-11),abs(ground[0]-94))<=2:
                     spot = "Titik penalti"
                 reason = surface_rejection(rgb,x,y,spot,static and not certain)
                 if certain and reason=="Garis lapangan":
@@ -310,7 +310,11 @@ class BallTracker:
                     flow = None
             if flow and accepted(flow) and (verify is None or verify(*flow[:2])):
                 options.append(flow)
-            elif search:
+            elif (local_search and prediction is not None and self.trail
+                  and now-self.seen<=.5 and self.confidence>=.3):
+                # This is a visual measurement, not a second independent YOLO vote.
+                options.extend(o for o in local_search(prediction) if accepted(o))
+            if search and not any(sc>=threshold and distance(x,y)<36 for x,y,sc in options):
                 center = prediction[0] if prediction is not None and now-self.seen<=.35 else None
                 # Aim the existing zoom pass at the strongest candidate just
                 # beyond a boot. Keep the predicted centre on a recent track.

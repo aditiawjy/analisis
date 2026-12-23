@@ -59,30 +59,31 @@ def read(patterns,now,names=None):
     def upper(i):
         return names[i].upper()
 
+    # A recent touch or an interpolated pass does not establish the current owner.
+    latest = p.possession.history[-1] if p.possession.history else None
+    fresh = latest is not None and 0<=now-latest.time<=.55 and latest.seen
+    control = fresh and latest.owner>=0
+    if fresh and getattr(latest,"reason","")=="Diperebutkan":
+        return result("tenang",None,"BOLA DIPEREBUTKAN","Kedua tim dekat dengan bola.")
     # A seen entry into the box is the strongest sign of an attack.
     if p.entries.events:
         stamp,key = p.entries.events[-1]
-        if 0<=now-stamp<=4:
-            i = int(key=="b")
+        i = int(key=="b")
+        if 0<=now-stamp<=4 and fresh:
             kind = p.entries.origin(stamp,key,now)
-            if kind=="sendiri":
+            expected = 1-i if kind=="sendiri" else i
+            if control and latest.owner!=expected:
+                kind = None
+            if kind=="sendiri" and control:
                 return result("bangun",1-i,f"{upper(1-i)} PEGANG BOLA DI BELAKANG",
                               "Bola dimainkan di kotaknya sendiri, bukan serangan.")
-            return result("serang",i,f"{upper(i)} MENYERANG",
-                          f"Bola baru masuk kotak penalti {names[1-i]}.",kind=="serangan")
+            if kind in ("serangan","tak_pasti") and (control or now-stamp<=1):
+                return result("serang",i,f"{upper(i)} MENYERANG",
+                              f"Bola baru masuk kotak penalti {names[1-i]}.",kind=="serangan")
 
-    owner = place = sample = None
-    for s in reversed(p.possession.history):
-        if now-s.time>RECENT:
-            break
-        if place is None and s.seen and s.absolute is not None:
-            place = s.absolute
-        if owner is None and s.owner>=0:
-            owner,sample = s.owner,s
-    if owner is None and p.entries.touches:
-        stamp,team = list(p.entries.touches)[-1][:2]
-        if now-stamp<=RECENT:
-            owner = team
+    sample = latest if control else None
+    owner = sample.owner if sample else None
+    place = latest.absolute if fresh else None
 
     def depth(i):
         return relative(place,p.tracker.direction*(-1)**i)
@@ -142,7 +143,10 @@ class Situation:
         self.since = self.stamp = 0.
 
     def update(self,reading,now):
-        if self.shown is None or reading.title==self.shown.title or reading.level=="jeda" or self.shown.level=="jeda":
+        lost = self.shown and (self.shown.team!=reading.team or reading.level in ("tenang","mungkin","tunggu")) and (
+            "PEGANG BOLA" in self.shown.title or "pegang bola" in self.shown.detail)
+        if (self.shown is None or lost or reading.title=="BOLA DIPEREBUTKAN"
+                or reading.title==self.shown.title or reading.level=="jeda" or self.shown.level=="jeda"):
             if self.shown is None or reading.title!=self.shown.title:
                 self.stamp = now
             self.shown,self.candidate = reading,None

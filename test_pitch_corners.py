@@ -95,15 +95,14 @@ class WiderMapTests(unittest.TestCase):
         import cv2
         import numpy as np
         import pitch_mapper as pm
-        view = pm.Projection(500,170,.62,10+.038*170,52.5,34)
+        view = pm.Projection(500,170,.62,pm.BASE+pm.ROW*170,52.5,34)
         image = np.full((360,640,3),(70,130,45),np.uint8)
         if boards:
             image[:,430:] = (60,60,75)
         cv2.line(image,(round(view.column(52.5,45)),45),(round(view.column(52.5,330)),330),(225,235,225),2)
         a = np.linspace(0,2*np.pi,200)
-        radius = view.scale*9.15
-        dy = .45*radius*np.sin(a)/(1-.156*np.sin(a))
-        x = view.x+view.slope*dy+(radius+.348*dy)*np.cos(a)
+        dy = np.array([view.row(34+9.15*q) for q in np.sin(a)])-view.y
+        x = view.x+view.slope*dy+9.15*(view.scale+pm.GROW*dy)*np.cos(a)
         cv2.polylines(image,[np.int32(np.c_[x,view.y+dy])],True,(225,235,225),2)
         return pm,image,cv2.cvtColor(image,cv2.COLOR_RGB2GRAY)
 
@@ -130,6 +129,106 @@ class WiderMapTests(unittest.TestCase):
             self.assertAlmostEqual(v,13.84,places=3)
             outside = view.ground(x-side*60,80)[0]
             self.assertLess(abs(outside-52.5),36)
+
+    # Corners read off two pictures of AUS-KOR; the touchline and the corner
+    # flag were not used for the map, so they test it.
+    PICTURE = [[244,50],[393,50],[509,178],[227,184]]
+
+    def test_near_touchline_of_a_real_picture(self):
+        import numpy as np
+        import pitch_mapper as pm
+        view = pm.from_outline(pm.PenaltyOutline(1,np.float32(self.PICTURE),0))
+        self.assertAlmostEqual(view.ground(230,184)[1],54.16,delta=1)
+        self.assertAlmostEqual(view.row(68),298,delta=8)
+        # A winger near the corner flag is not in front of the goal.
+        x,y = view.ground(469,237)
+        self.assertAlmostEqual(x,101,delta=2.5)
+        self.assertAlmostEqual(y,61,delta=2)
+
+    def test_row_and_column_undo_ground(self):
+        import pitch_mapper as pm
+        view = pm.Projection(300,60,.2,9.6,88.5,13.84)
+        for u,v in ((88.5,54.16),(100,34),(70,60),(80,5)):
+            y = view.row(v)
+            a,b = view.ground(view.column(u,y),y)
+            self.assertAlmostEqual(a,u,places=6)
+            self.assertAlmostEqual(b,v,places=6)
+
+    def test_unseen_corner_follows_the_camera(self):
+        import numpy as np
+        import pitch_mapper as pm
+        for corners in ([[244,-86],[372,-86],[509,178],[227,184]],[[244,50],[393,50],[900,380],[150,380]]):
+            box = pm.complete(pm.PenaltyOutline(1,np.float32(corners),3.),6.5)
+            self.assertEqual(box.stamp,3.)
+            self.assertAlmostEqual(box.corners[0,1],50,delta=8)
+            self.assertAlmostEqual(box.corners[3,1],184,delta=12)
+        whole = pm.PenaltyOutline(1,np.float32(self.PICTURE),0)
+        self.assertIs(pm.complete(whole),whole)
+
+    def test_zoom_is_learned_from_whole_boxes(self):
+        import numpy as np
+        from unittest.mock import patch
+        import pitch_mapper as pm
+        mapper = pm.PitchMapper()
+        frame = np.zeros((360,640,3),np.uint8)
+        self.assertEqual(mapper.base,pm.BASE)
+        for i in range(6):
+            with patch.object(pm,"penalty_outline",return_value=pm.PenaltyOutline(1,np.float32(self.PICTURE),i*.2)):
+                mapper.update(frame,i*.2,(0,0))
+        self.assertAlmostEqual(mapper.base,6.4,delta=.4)
+
+    def test_arc_of_the_box_is_no_centre_circle(self):
+        import numpy as np
+        import pitch_mapper as pm
+        turf = np.zeros((90,160),np.uint8)
+        turf[14:] = 1                                   # boards above row 56
+        self.assertTrue(pm.reaches_touchline(pm.Projection(330,180,.05,16,52.5,34),turf))
+        self.assertFalse(pm.reaches_touchline(pm.Projection(330,66,.05,10.5,52.5,34),turf))
+
+    def test_line_ends_stay_inside_the_picture(self):
+        import cv2
+        import numpy as np
+        from unittest.mock import patch
+        import pitch_mapper as pm
+        gray = np.full((360,640),105,np.uint8)
+        cv2.line(gray,(300,200),(320,359),220,2)
+        found = np.float32([[[300,200,320,360.4]],[[-.6,-.3,640.2,90]]])
+        with patch.object(cv2,"createLineSegmentDetector") as detector:
+            detector.return_value.detect.return_value = (found,)
+            lines = pm.line_segments(gray)
+        self.assertGreaterEqual(lines.min(),0)
+        self.assertLessEqual(lines[...,[0,2]].max(),639)
+        self.assertLessEqual(lines[...,[1,3]].max(),359)
+        pm.anchor(gray,lines)                           # used to raise IndexError
+
+    def test_whole_box_beats_a_single_corner(self):
+        import numpy as np
+        from unittest.mock import patch
+        import pitch_mapper as pm
+        frame = np.zeros((360,640,3),np.uint8)
+        wrong = pm.Projection(320,74,.4,10.3,16.5,13.84)
+        mapper = pm.PitchMapper()
+        with patch.object(pm,"penalty_outline",return_value=pm.PenaltyOutline(1,np.float32(self.PICTURE),1.)), \
+                patch.object(pm,"anchor",return_value=wrong):
+            mapper.update(frame,1.,None)
+        self.assertEqual(mapper.view.field_x,88.5)
+
+    def test_unconfirmed_map_gives_way_to_repeated_lines(self):
+        import numpy as np
+        from unittest.mock import patch
+        import pitch_mapper as pm
+        frame = np.zeros((360,640,3),np.uint8)
+        mapper = pm.PitchMapper()
+        mapper.lock(pm.Projection(205,55,-.4,9.8,52.5,34),0.)
+        seen = []
+        for i in range(1,6):
+            now = i*.2
+            with patch.object(pm,"penalty_outline",return_value=pm.PenaltyOutline(1,np.float32(self.PICTURE),now)), \
+                    patch.object(pm,"anchor",return_value=None):
+                mapper.update(frame,now,(0,0))
+            seen.append(mapper.view.field_x)
+        self.assertEqual(seen[0],52.5)
+        self.assertEqual(seen[-1],88.5)
 
     def test_box_without_a_visible_corner_gives_no_map(self):
         import numpy as np

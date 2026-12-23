@@ -90,6 +90,22 @@ class ReportTests(unittest.TestCase):
         self.lines(980)
         self.assertEqual([str(w) for w in self.root.pack_slaves()],order)
 
+    def test_yolo_recovery_warning(self):
+        from match_patterns import MatchPatterns
+        from unittest.mock import patch
+        p = self.board.patterns = MatchPatterns()
+        p.tracker.recovery.enabled = True
+        p.tracker.recovery.retry_at = 14
+        self.board.blocked = True
+        self.board.refresh(None,10)
+        self.assertEqual(self.board.warning.cget("fg"),"#ff7777")
+        self.assertIn("4 detik",self.board.warning.cget("text"))
+        self.assertIn("dijeda",self.board.chance.cget("text"))
+        p.tracker.recovery.enabled = False
+        with patch.object(self.board.advice,"update",return_value=""):
+            self.board.warn(15)
+        self.assertFalse(self.board.warning.winfo_manager())
+
     def test_empty_history(self):
         self.board.show_report(deque(),15)
         self.assertEqual(self.board.stats.cget("text"),"")

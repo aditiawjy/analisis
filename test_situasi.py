@@ -52,10 +52,23 @@ class SituationTests(unittest.TestCase):
         self.p.tracker.body.pitch.outline.side = 1
         self.assertEqual(read(self.p,10.).level,"mungkin")
 
+    def test_control_ends_when_ball_is_lost_or_contested(self):
+        from situasi import Situation
+        ui = Situation()
+        sample = self.samples[0]
+        sample.owner = 0
+        self.assertIn("PEGANG BOLA",ui.update(read(self.p,10.),10.).title)
+        sample.seen = False
+        self.assertNotIn("PEGANG BOLA",ui.update(read(self.p,10.1),10.1).title)
+        sample.seen,sample.owner,sample.reason = True,-1,"Diperebutkan"
+        self.assertEqual(ui.update(read(self.p,10.2),10.2).title,"BOLA DIPEREBUTKAN")
+
     def test_box_entry_depends_on_origin(self):
         self.events.append((9.,"a"))
         self.assertEqual(read(self.p,10.).title,"MERAH MENYERANG")
         self.kind = "sendiri"
+        self.assertNotIn("PEGANG BOLA",read(self.p,10.).title)
+        self.samples[0].owner = 1
         self.assertEqual(read(self.p,10.).title,"BIRU PEGANG BOLA DI BELAKANG")
 
     def test_unconfirmed_direction_is_never_certain(self):

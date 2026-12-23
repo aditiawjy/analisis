@@ -55,6 +55,16 @@ def show_frame(widget,frame):
         widget.image.configure(data=data,format="PPM")
 
 
+def yolo_status(tracker,now):
+    state = tracker.recovery
+    device = tracker.body.device if tracker.body else ("terputus" if tracker.offline else "nonaktif")
+    frames = [t for t in state.frames if 0<=now-t<=3]
+    fps = "—"
+    if len(frames)>1 and frames[-1]>frames[0] and now-frames[-1]<1:
+        fps = f"{(len(frames)-1)/(frames[-1]-frames[0]):.1f}"
+    return f"YOLO {device}  ·  {fps} FPS  ·  Pulih {state.recovered}×"
+
+
 class BallOverlay:
     def __init__(self):
         self.point = self.sample = None
@@ -135,8 +145,7 @@ def draw_penalty(frame,patterns,now):
         if seen is not None and now-seen>.6:
             return
         def project(u,v):
-            depth = v-view.field_y
-            y = view.y+.45*view.scale*depth/(1-.45*.038*depth)
+            y = view.row(v)
             return view.column(u,y),y
         front = view.field_x
         goal = 0 if front==16.5 else 105
@@ -287,8 +296,12 @@ class Dashboard:
         self.engine.pack(side="left",padx=8)
         self.tempo = label(top, "Tempo —", 13, MUTED, True)
         self.tempo.pack(side="right")
-        self.board = label(root,"Papan skor: menunggu pembacaan",15,MINT,True,anchor="w")
-        self.board.pack(fill="x",padx=16)
+        score_row = tk.Frame(root,bg=BG)
+        score_row.pack(fill="x",padx=16)
+        self.yolo_status = label(score_row,"YOLO …",13,MUTED,anchor="e")
+        self.yolo_status.pack(side="right")
+        self.board = label(score_row,"Papan skor: menunggu pembacaan",15,MINT,True,anchor="w")
+        self.board.pack(side="left",fill="x",expand=True)
         card = tk.Frame(root,bg=CARD)
         card.pack(fill="x",padx=16,pady=(6,6))
         self.now_title = label(card,"MEMBACA PERMAINAN",24,TEXT,True,anchor="w")
@@ -384,6 +397,7 @@ class Dashboard:
                     CAMERA_FILE.write_text(value,encoding="utf8")
                 except OSError as error:
                     print(f"Gagal menyimpan kamera: {error}",flush=True)
+            self.patterns.tracker.recovery.profile = value
             body = self.patterns.tracker.body
             if body:
                 body.pitch.profile = value
@@ -438,6 +452,8 @@ class Dashboard:
             method = body.ball.method if body else "Tanpa YOLO"
             self.performance.config(text=f"{body.device if body else 'Warna'} | Pelacakan {ms:.0f} ms | {(len(samples)-1)/span:.1f} FPS"
                                          f" | YOLO tambahan {extra:.1f}/d | Bola: {method}")
+        self.yolo_status.config(text=yolo_status(p.tracker,now),
+                                fg="#ff7777" if p.tracker.offline else MUTED)
         engine = self.ball_line()
         span = p.samples[-1][0]-p.samples[0][0] if p.samples else 0
         compact = self.root.winfo_height() < 860
@@ -480,7 +496,10 @@ class Dashboard:
         if p.tracker.body:
             camera = p.tracker.body.pitch
             engine = "Kamera "+("16" if camera.wide else "15/20")+" · "+engine
-        self.engine.config(text=engine)
+        if p.tracker.offline:
+            engine = "YOLO terputus"
+            self.chance.config(text="PELUANG GOL dijeda selama pemulihan YOLO",fg="#ff7777")
+        self.engine.config(text=engine,fg="#ff7777" if p.tracker.offline else MUTED)
         self.warn(now)
         if not self.details.winfo_viewable():
             return
@@ -501,11 +520,23 @@ class Dashboard:
         p = self.patterns
         if p.paused or not p.tracker.body:
             return "Jeda" if p.paused else "Bola tidak dibaca"
-        return "Bola terlihat" if p.tracker.body.ball.measured else "Bola tidak terlihat"
+        ball = p.tracker.body.ball
+        if ball.measured:
+            return "Bola terlihat"
+        if ball.point is not None:
+            return "Bola perkiraan" if ball.method=="Prediksi" else "Kandidat bola"
+        return "Bola tidak terlihat"
 
     def warn(self,now):
         """The advice line only takes space while there is something to say."""
-        text = self.advice.update(diagnose(self.patterns,now,self.covered,self.area["width"]),now)
+        tracker = self.patterns.tracker
+        if tracker.offline:
+            remaining = max(0,int(tracker.recovery.retry_at-now+.999))
+            status = f"Coba lagi dalam {remaining} detik" if remaining else "Coba lagi saat video aktif"
+            text = f"Pelacakan bola terhenti. {status}. Statistik sebelumnya tersimpan."
+        else:
+            text = self.advice.update(diagnose(self.patterns,now,self.covered,self.area["width"]),now)
+        self.warning.config(fg="#ff7777" if tracker.offline else GOLD)
         if ("⚠  "+text if text else "")!=self.warning.cget("text"):
             self.warning.config(text="⚠  "+text if text else "",wraplength=max(490,self.root.winfo_width()-38))
             if text:

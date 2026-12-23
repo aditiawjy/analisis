@@ -213,19 +213,16 @@ class MatchPatterns:
         self.reset()
 
     def enable_body_tracking(self):
-        try:
-            from vision_yolo import BodyTracker
-            self.tracker.body = BodyTracker()
-        except Exception as error:
-            print(f"Mode warna aktif. YOLO tidak tersedia: {error}",flush=True)
+        self.tracker.start_body()
 
     def reset(self, teams=(), keep_tempo=False):
         self.board_order = None
-        body = getattr(getattr(self,"tracker",None),"body",None)
+        previous = getattr(self,"tracker",None)
         self.tracker = PlayerTracker()
-        if body:
-            body.reset()
-            self.tracker.body = body
+        if previous:
+            self.tracker.recovery = previous.recovery
+            self.tracker.body = previous.body
+            self.tracker.reset_body()
         self.tracker.teams = teams
         self.tracker.orientation.manual = bool(teams)
         self.samples = deque()
@@ -283,8 +280,7 @@ class MatchPatterns:
         self.current = None
         self.tracker.previous = None
         self.tracker.velocity.clear()
-        if self.tracker.body:
-            self.tracker.body.reset()
+        self.tracker.reset_body()
         self.tracker.markers = MarkerTracker()
         self.tracker.visible = self.tracker.tracks = ()
 
@@ -304,8 +300,7 @@ class MatchPatterns:
             self.tracker.detected = 0
             self.tracker.markers = MarkerTracker()
             self.tracker.orientation.history.clear()
-            if self.tracker.body:
-                self.tracker.body.reset()
+            self.tracker.reset_body(now)
         self.paused = pause
         m = None if pause else self.tracker.observe(rgb, now)
         if self.tracker.mismatch:
@@ -315,6 +310,7 @@ class MatchPatterns:
             self.last,self.paused = now,pause
             return
         changed = self.direction_changed or self.tracker.direction != direction
+        offline = self.tracker.offline
         self.direction_changed = False
         if changed:
             # Keep past measurements, but never join runs across a side change.
@@ -327,21 +323,23 @@ class MatchPatterns:
         self.possession.observe(self.tracker,now,dt,changed)
         self.defense.observe(self.tracker,self.possession.history[-1],now,pause or changed)
         touch = self.ball_touch()
-        header = self.find_header(now,bool(pause or changed))
+        header = self.find_header(now,bool(pause or changed or offline))
         if touch is None and header:
             touch = header[1]
         sample = self.possession.history[-1]
-        self.holder.observe(now,touch,sample.absolute,
-                            bool(pause or changed) or sample.reason=="Diperebutkan")
-        self.entries.observe(self.tracker,now,pause,changed,touch)
+        # Only confirmed control can bridge an occlusion in possession statistics.
+        self.holder.observe(now,sample.owner if sample.owner>=0 else None,sample.absolute,
+                            bool(pause or changed or offline) or sample.reason in
+                            ("Diperebutkan","Lintasan terputus","Bola bebas"))
+        self.entries.observe(self.tracker,now,pause or offline,changed,touch)
         entry = self.entries.locked_side if self.entries.latest==now else None
         self.attacks.observe(self.tracker,self.possession.history[-1],None if pause else touch,
-                             entry,now,bool(pause or changed))
-        self.follow_shots(touch,now,bool(pause or changed),
+                             entry,now,bool(pause or changed or offline))
+        self.follow_shots(touch,now,bool(pause or changed or offline),
                           pause in ("Di luar lapangan","Dugaan replay","Transisi kamera"))
         self.head_shot(header)
         self.defense.follow_shots(self.shots.done,now)
-        self.boxes.observe(self.tracker,self.possession.history[-1],now,pause)
+        self.boxes.observe(self.tracker,self.possession.history[-1],now,pause or offline)
         self.chances.observe(self,now,both and not pause)
         self.quality.append((now,self.tracker.detected >= 4,both,changed,pause))
         while self.quality[0][0] < now-185:
@@ -412,6 +410,8 @@ class MatchPatterns:
         sample = self.possession.history[-1]
         if sample.owner>=0:
             return sample.owner
+        if sample.reason in ("Diperebutkan","Bola bebas","Lintasan terputus"):
+            return None
         if not body or not self.tracker.teams or not self.tracker.visible or not all(self.tracker.visible):
             return None
         ball = body.ball

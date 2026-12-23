@@ -1,4 +1,5 @@
 """Approximate ground plane for the EA FC broadcast view, in metres."""
+from collections import deque
 from dataclasses import dataclass, replace
 import threading
 
@@ -45,6 +46,27 @@ def territory(x, y, direction):
                 jarak_gawang_lawan_m=round(float(np.hypot(105-depth,lateral)),1))
 
 
+# Broadcast camera, measured on centre circles and penalty boxes of five
+# matches in two games: pixels per metre grow by GROW per image row, and a
+# metre across the pitch shrinks with the camera angle (HEIGHT). BASE is the
+# zoom of an unknown match; PitchMapper learns the real one.
+GROW,HEIGHT,ROW,BASE = .057,45.,.052,7.3
+BOX = 40.32
+LEAN = -.55         # a box front leans this much when the camera follows a corner kick
+
+
+def box_height(scale,far=True):
+    """Image rows covered by the penalty box, from the scale at one corner."""
+    left = HEIGHT-BOX*GROW*scale if far else HEIGHT+BOX*GROW*scale
+    return BOX*scale**2/left if left>4 else 600.
+
+
+def corner_scale(height):
+    """Scale at the far corner of a box whose two corners are painted."""
+    b = GROW*height
+    return float((np.sqrt(b*b+4*HEIGHT*height/BOX)-b)/2)
+
+
 @dataclass
 class Projection:
     x: float
@@ -58,15 +80,20 @@ class Projection:
         # Horizontal scale grows towards the near touchline. This is a
         # constrained homography, not a division of the image into thirds.
         dy = y-self.y
-        ppm = self.scale+.038*dy
-        if ppm < 6:
+        ppm = self.scale+GROW*dy
+        if ppm < 5:
             return None
         u = self.field_x+(x-self.x-self.slope*dy)/ppm
-        v = self.field_y+dy/(.45*ppm)
+        v = self.field_y+HEIGHT*dy/(self.scale*ppm)
         return (u,v) if 0<=u<=105 and 0<=v<=68 else None
 
     def column(self, u, y):
-        return self.x+self.slope*(y-self.y)+(u-self.field_x)*(self.scale+.038*(y-self.y))
+        return self.x+self.slope*(y-self.y)+(u-self.field_x)*(self.scale+GROW*(y-self.y))
+
+    def row(self, v):
+        """Image row of a line parallel to the touchline."""
+        dv = v-self.field_y
+        return self.y+dv*self.scale**2/max(1.,HEIGHT-dv*self.scale*GROW)
 
 
 _lines = threading.local()
@@ -76,7 +103,12 @@ def line_segments(gray):
     """Straight edges of a picture. Slow, and several steps ask for the same frame."""
     last = getattr(_lines,"last",None)
     if last is None or not np.array_equal(last[0],gray):
-        last = _lines.last = gray.copy(),cv2.createLineSegmentDetector().detect(gray)[0]
+        found = cv2.createLineSegmentDetector().detect(gray)[0]
+        if found is not None:
+            # An end may lie just past the last row or column of the picture.
+            h,w = gray.shape[:2]
+            found = np.clip(found,0,np.float32([w-1,h-1,w-1,h-1]))
+        last = _lines.last = gray.copy(),found
     return last[1]
 
 
@@ -87,7 +119,7 @@ def grass(rgb):
     return cv2.medianBlur(((h>30)&(h<70)&(s>60)&(v>50)&(v<210)).astype("uint8"),3)
 
 
-def anchor(gray,segments=None,rgb=None):
+def anchor(gray,segments=None,rgb=None,base=BASE):
     if segments is None:
         segments = line_segments(gray)
     if segments is None:
@@ -128,16 +160,17 @@ def anchor(gray,segments=None,rgb=None):
             # A six-yard box is narrower and starts closer to the near sideline.
             if abs(slope)>.9 or (side*slope>.38 and y>132):
                 continue
-            return Projection(x,y,slope,10+.038*y,52.5+36*side,13.84)
+            return Projection(x,y,slope,base+ROW*y,52.5+36*side,13.84)
         # A halfway line near the image edge leans as much as a goal line.
         # Its circle lies on grass; behind a goal line there are boards.
         if abs(slope)>(.52 if rgb is None else .8):
             continue
         # Match both halves of a centre circle around a candidate halfway line.
         cy = np.repeat(np.arange(55,291,5),5)[:,None]
-        radius = (10+.038*cy)*9.15*np.resize([.92,.96,1.,1.04,1.08],cy.shape)
-        yy = cy+.45*radius*np.sin(angles)/(1-.156*np.sin(angles))
-        xx = x+slope*(yy-y)+(radius+.348*(yy-cy))*np.cos(angles)
+        scale = (base+ROW*cy)*np.resize([.92,.96,1.,1.04,1.08],cy.shape)
+        across = 9.15*np.sin(angles)
+        yy = cy+across*scale**2/(HEIGHT-across*scale*GROW)
+        xx = x+slope*(yy-y)+9.15*(scale+GROW*(yy-cy))*np.cos(angles)
         valid = (xx>3)&(xx<637)&(yy>40)&(yy<320)
         hits = marks[np.clip(yy.round().astype(int),0,359),np.clip(xx.round().astype(int),0,639)]*valid
         counts = valid.sum(axis=1)
@@ -150,12 +183,60 @@ def anchor(gray,segments=None,rgb=None):
                 if turf[(yy[i][on]//4).astype(int),(xx[i][on]//4).astype(int)].mean()<.88:
                     continue
             center = float(cy[i,0])
-            best = scores[i]
-            mapping = Projection(x+slope*(center-y),center,slope,float(radius[i,0])/9.15,52.5,34.)
+            view = Projection(x+slope*(center-y),center,slope,float(scale[i,0]),52.5,34.)
+            if rgb is not None and not reaches_touchline(view,turf):
+                continue
+            best,mapping = scores[i],view
     return mapping
 
 
-def from_outline(box):
+def reaches_touchline(view,turf):
+    """Grass all along the halfway line up to the far touchline.
+
+    The arc of a penalty box passes for the centre circle, but then the
+    supposed halfway line runs on over the advertising boards.
+    """
+    ys = np.linspace(view.row(4),view.y,24)
+    xs = np.array([view.column(52.5,y) for y in ys])
+    # Leave out what is off the picture or under the scoreboard.
+    keep = (ys>4)&(xs>2)&(xs<637)&~((ys<52)&(xs<200))
+    if keep.sum()<6:
+        return True
+    return turf[(ys[keep]//4).astype(int),(xs[keep]//4).astype(int)].mean()>=.85
+
+
+def painted_corners(box):
+    """Both ends of the front line were found, neither was extrapolated."""
+    far,near = float(box.corners[0,1]),float(box.corners[3,1])
+    return far>=20 and near<=350 and abs(near-far-330)>1.5
+
+
+def complete(box,base=BASE):
+    """Place an unseen corner where this camera would show it."""
+    if box is None or painted_corners(box):
+        return box
+    a,far,near,b = box.corners.astype(float)
+    slope = (b[0]-a[0])/(b[1]-a[1])
+    if a[1]<20:
+        low = b[1]
+        top = low-box_height(base+ROW*low,False)
+    else:
+        top = a[1]
+        low = top+box_height(base+ROW*top)
+    scale = corner_scale(low-top)
+    goal = (near[0]-far[0])/(near[1]-far[1])
+    corners = []
+    for y,ppm in ((top,scale),(low,scale+GROW*(low-top))):
+        front = a[0]+slope*(y-a[1])
+        width = box.side*16.5*ppm
+        # Keep a fitted goal line, unless it is only a default guess.
+        fitted = far[0]+goal*(y-far[1])-front
+        corners.append((front,y,front+(fitted if .8<fitted/width<1.25 else width)))
+    (ax,ay,fx),(bx,by,nx) = corners
+    return PenaltyOutline(box.side,np.float32([[ax,ay],[fx,ay],[nx,by],[bx,by]]),box.stamp)
+
+
+def from_outline(box,base=BASE):
     """Ground plane from the fitted front line and its best visible corner.
 
     Same camera model as anchor(), so both agree on distances.
@@ -170,7 +251,10 @@ def from_outline(box):
         return None
     if not -20<x<660 or abs(slope)>1:
         return None
-    return Projection(x,y,slope,10+.038*y,52.5+36*box.side,lateral)
+    scale = base+ROW*y
+    if painted_corners(box):
+        scale = corner_scale(by-ay)+GROW*(y-ay)
+    return Projection(x,y,slope,scale,52.5+36*box.side,lateral)
 
 
 def track_visible(rgb):
@@ -241,6 +325,18 @@ class PitchMapper:
         self.profile = "Auto"
         self.track_until = -1.
         self.wide = False
+        self.zooms = deque(maxlen=25)
+        self.rivals = 0
+
+    @property
+    def base(self):
+        """Zoom of this match, once a few boxes or circles agree."""
+        return float(np.median(self.zooms)) if len(self.zooms)>=5 else BASE
+
+    def learn(self,scale,y):
+        zoom = scale-ROW*y
+        if 5<zoom<10.5:
+            self.zooms.append(zoom)
 
     def update(self, rgb, now, shift):
         # Propagate a recent anchor only through continuous, bounded pans.
@@ -257,7 +353,7 @@ class PitchMapper:
         if self.profile=="Auto" and track_visible(rgb):
             self.track_until = now+8
         self.wide = self.profile=="16" or (self.profile=="Auto" and now<self.track_until)
-        box = penalty_outline(gray,segments,now)
+        box = penalty_outline(gray,segments,now,self.base)
         if box is None and self.outline and shift is not None and now-self.outline.stamp<=(
                 1.2 if self.painted(gray,shift) else .55):
             old = self.outline
@@ -278,7 +374,7 @@ class PitchMapper:
                 box = None
                 if self.view and self.view.field_x in (16.5,88.5):
                     self.view = None
-        found = anchor(gray,segments,rgb)
+        found = anchor(gray,segments,rgb,self.base)
         gap = self.halfway(box,found,now) if box else None
         if gap is not None:
             if abs(gap)<3:
@@ -292,11 +388,23 @@ class PitchMapper:
                 if self.view and self.view.field_x==52.5:
                     self.view = None
         self.outline = box
+        if (found and box is not None and box.stamp==now and painted_corners(box)
+                and found.field_x!=52.5+36*box.side):
+            # A whole box says more than one corner or half a circle.
+            found = None
         if found is None and box is not None and box.stamp==now:
-            found = from_outline(box)
+            found = from_outline(box,self.base)
+        if box is not None and box.stamp==now and painted_corners(box):
+            self.learn(corner_scale(box.corners[3,1]-box.corners[0,1]),box.corners[0,1])
+        if found and found.field_x==52.5:
+            self.learn(found.scale,found.y)
         if found:
             if self.view and abs(self.view.column(52.5,180)-found.column(52.5,180))>130:
-                return
+                # One odd picture is a misfit. A map that nothing confirmed
+                # for a while gives way to lines seen again and again.
+                self.rivals += 1
+                if self.rivals<3 or now-self.seen<=.4:
+                    return
             self.lock(found,now)
 
     def align_projection(self,rgb):
@@ -308,8 +416,7 @@ class PitchMapper:
         side = 1 if p.field_x==88.5 else -1
         corners = []
         for v in (13.84,54.16):
-            dy = v-p.field_y
-            y = p.y+.45*p.scale*dy/(1-.45*.038*dy)
+            y = p.row(v)
             x = p.column(p.field_x,y)
             corners.extend([(x,y),(p.column(105 if side==1 else 0,y),y)])
         box = PenaltyOutline(side,np.float32(corners)[[0,1,3,2]],self.seen)
@@ -343,11 +450,12 @@ class PitchMapper:
             return None
         a,b = box.corners[0],box.corners[3]
         front = a[0]+(b[0]-a[0])*(180-a[1])/(b[1]-a[1])
-        ppm = max(6,middle.scale+.038*(180-middle.y))
+        ppm = max(6,middle.scale+GROW*(180-middle.y))
         return box.side*(middle.column(52.5,180)-front)/ppm
 
     def lock(self,found,now):
         self.view,self.seen = found,now
+        self.rivals = 0
         self.travel = 0.
 
 def penalty_depth(point,direction):
@@ -398,7 +506,7 @@ def painted_box(gray,horizontal,segments,now):
             continue
         slope = (u-x)/(v-y)
         for side in (-1,1):
-            if not -.32<side*slope<.53 or side*(x-320)<-220:
+            if not LEAN<side*slope<.53 or side*(x-320)<-220:
                 continue
             def branch(cx,cy):
                 dx = np.arange(-68,345,4)
@@ -520,7 +628,7 @@ def refine_box(box,segments,horizontal):
     return PenaltyOutline(side,np.float32([a,far,near,b]),box.stamp)
 
 
-def penalty_outline(gray,segments,now):
+def penalty_outline(gray,segments,now,zoom=BASE):
     """Fit a box from either end of its front edge, including cropped views."""
     if segments is None:
         return None
@@ -529,7 +637,7 @@ def penalty_outline(gray,segments,now):
     horizontal = g-np.maximum(np.roll(g,4,0),np.roll(g,-4,0))
     connected = painted_box(gray,horizontal,segments,now)
     if connected is not None:
-        return refine_box(connected,segments,horizontal)
+        return complete(refine_box(connected,segments,horizontal),zoom)
     vertical = g-np.maximum(np.roll(g,5,1),np.roll(g,-5,1))
     vertical = cv2.dilate(vertical,np.ones((1,9),np.uint8))
     best,outline = .0,None
@@ -559,7 +667,7 @@ def penalty_outline(gray,segments,now):
             if top and not 48<=edge<=145 or not top and not 138<=edge<=300:
                 continue
             for side in (-1,1):
-                if side*(base+edge*slope-320)<-170 or side*slope<-.32:
+                if side*(base+edge*slope-320)<-170 or side*slope<LEAN:
                     continue
                 # Search along the horizontal branch for the strongest corner.
                 dx = np.arange(12,173,5)
@@ -604,4 +712,4 @@ def penalty_outline(gray,segments,now):
                                       [near_x+side*w2,near+tilt*w2],[near_x,near]])
                 outline = PenaltyOutline(side,corners,now)
                 best = score
-    return refine_box(outline,segments,horizontal)
+    return complete(refine_box(outline,segments,horizontal),zoom)

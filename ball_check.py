@@ -110,6 +110,26 @@ class BallCheck:
         best = max(((value,x,y) for value,(x,y) in zip(self.scores(source,spots),spots)),default=None)
         return [(best[1],best[2],.85)] if best and best[0]>=AT_FEET else []
 
+    def near_track(self,source,center):
+        """Recheck small, low-contrast highlights around the moving ball."""
+        h,w = source.shape[:2]
+        sx,sy = w/640,h/360
+        x,y = center
+        left,right = max(0,round((x-26)*sx)),min(w,round((x+26)*sx))
+        top,bottom = max(0,round((y-21)*sy)),min(h,round((y+21)*sy))
+        if right-left<11 or bottom-top<11:
+            return []
+        low = source[top:bottom,left:right].min(axis=2)
+        white = cv2.GaussianBlur(low,(3,3),0)
+        lift = cv2.subtract(white,cv2.medianBlur(white,11))
+        mask = (lift>=18)&(white>=90)&(lift==cv2.dilate(lift,np.ones((5,5),np.uint8)))
+        peaks = sorted(((int(lift[v,u]),(left+u)/sx,(top+v)/sy)
+                        for v,u in np.argwhere(mask)),reverse=True)[:12]
+        spots = [(a,b) for _,a,b in peaks if 9<a<631 and 45<b<340
+                 and not (b>316 and (a<180 or a>460))]
+        return [(a,b,.82) for (a,b),score in zip(spots,self.scores(source,spots))
+                if score>=AT_FEET]
+
     def sweep(self,source,limit=90):
         """Look over the whole pitch for a ball far from any player."""
         spots = small_spots(source)[:limit]

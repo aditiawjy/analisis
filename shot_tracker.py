@@ -15,6 +15,9 @@ FASTEST = 45.
 FRONT = 18.         # an attacker on the ball this close, not out wide, is danger
 WIDE = 15.
 LATEST = 3.5        # seconds from the last touch to the sign that he shot
+CLOSEST = 8.        # from here a dribble may go on out of sight for a second more
+CROSS = 5.          # seconds from a cross in front of goal to the replay of the attempt
+REPLAY = 12.        # after a cut, the same goal this soon is the same shot again
 
 
 class ShotTracker:
@@ -24,6 +27,8 @@ class ShotTracker:
         self.inferred = []   # time, team; those of done that were not seen flying
         self.dangers = []    # time, team, distance; an attacker on the ball in front of goal
         self.told = None     # when the last shot was noticed, team, distance
+        self.shown = {1:float("-inf"),-1:float("-inf")}   # last shot at each goal, kept across cuts
+        self.broke = float("-inf")                        # last moment of a close-up or replay
         self.clear()
 
     def clear(self):
@@ -34,6 +39,7 @@ class ShotTracker:
         self.air = deque(maxlen=5)   # time, isolated highlights in metres
         self.threat = None   # last touch in front of a goal: time, team, side, distance, depth, y
         self.origin = None   # last touch within shooting range: time, team, side, distance, depth, y
+        self.cross = None    # a cross in the goal mouth or a miss, until a replay: time, side, distance
         self.seen = float("-inf")
         self.cut = None
         self.goal = {1:[],-1:[]}
@@ -55,10 +61,19 @@ class ShotTracker:
                     if now-t<=6:
                         self.told = now,key,distance
             self.waiting.clear()
+        if stop and cut:
+            self.broke = now
         if stop:
-            last,threat,since = self.last,self.threat,self.cut
+            last,threat,since,cross = self.last,self.threat,self.cut,self.cross
             self.clear()
             self.last = last
+            if cut and cross and not threat:
+                self.cut = now if since is None else since
+                if .5<=self.cut-cross[0]<=CROSS:
+                    self.cross = cross
+                    if now-self.cut>=1:
+                        self.finished(now,direction)
+                return
             if cut and threat:
                 self.cut = now if since is None else since
                 if self.cut-threat[0]>LATEST:
@@ -82,9 +97,10 @@ class ShotTracker:
             self.joined = now
         self.path.append((now,*point))
         side = 1 if point[0]>52.5 else -1
+        self.cross = self.crossed(side) or self.missed(touch,side,direction)
         self.watch(now,point,touch,side,direction)
         found = self.fast(side) or self.in_goal(side,now)
-        if not found or now-self.last[side]<4:
+        if not found or self.repeated(side,now):
             return
         # A defender playing the ball back to his keeper is not a shot.
         if direction and self.touches:
@@ -92,7 +108,7 @@ class ShotTracker:
             teams = [team for _,team in self.touches]
             if attacker not in teams and len(teams)>=2:
                 return
-        self.last[side] = now
+        self.last[side] = self.shown[side] = now
         self.threat = self.origin = None
         self.waiting.append((found[0],side,found[1],None))
         if direction:
@@ -103,7 +119,8 @@ class ShotTracker:
         depth,across = self.depth(point[0],side),abs(point[1]-GOAL)
         hidden,self.seen = now-self.seen,now
         threat = self.threat
-        if threat and (side!=threat[2] or depth>24 or now-threat[0]>LATEST):
+        if threat and (side!=threat[2] or depth>24
+                       or now-threat[0]>LATEST+(threat[4]<=CLOSEST)):
             threat = self.threat = None
         if touch is not None and direction and self.passing(touch,side,direction):
             touch = None
@@ -165,6 +182,50 @@ class ShotTracker:
         # Straight on to the goal line, with more room at the far side as in fast().
         return GOAL-16<=y+(point[1]-y)*far/gain<=GOAL+9
 
+    def crossed(self,side):
+        """The ball flew from the wing into the goal mouth, or None.
+
+        Headers and volleys are too quick to see: the ball vanishes among the
+        players. Only a replay right after it tells an attempt from a clearance.
+        """
+        now,x,y = self.path[-1]
+        if self.depth(x,side)>9 or abs(y-GOAL)>7:
+            return None
+        for t,u,v in reversed(self.path):
+            if t<self.joined or now-t>1.6:
+                return None
+            if self.depth(u,side)>25:
+                return None
+            if abs(v-GOAL)>=11:
+                fast = 14<=hypot(x-u,y-v)/(now-t)<=FASTEST
+                return (now,side,self.distance((now,x,y),side)) if fast and abs(y-v)>=10 else None
+        return None
+
+    def missed(self,touch,side,direction):
+        """Kicked from in front of goal and over the line beside it, or None.
+
+        A pass too long ends there as well; again the replay tells.
+        """
+        now,x,y = self.path[-1]
+        if not self.origin or touch is not None or self.depth(x,side)>2.5 or abs(y-GOAL)>20:
+            return None
+        t,team,start,distance,far,v = self.origin
+        if start!=side or not 0<now-t<=3.2 or direction and team!=(0 if side==direction else 1):
+            return None
+        speed = hypot(far-self.depth(x,side),y-v)/(now-t)
+        return (now,side,distance) if 10<=speed<=FASTEST else None
+
+    def finished(self,now,direction):
+        """Count the attempt that a replay confirmed, for the attacking team."""
+        t,side,distance = self.cross
+        self.cross = None
+        if self.repeated(side,t):
+            return
+        self.last[side] = self.shown[side] = t
+        self.waiting.append((t,side,distance,None if not direction else 0 if side==direction else 1))
+        if direction:
+            self.observe(now,None,None,direction)
+
     def scramble(self,team):
         """One touch by this team right after the other one had the ball.
 
@@ -179,9 +240,9 @@ class ShotTracker:
         attacker = 0 if side==direction else 1
         if duel and self.scramble(team):
             team = attacker if direction else None
-        if now-self.last[side]<4 or (direction and team!=attacker):
+        if self.repeated(side,now) or (direction and team!=attacker):
             return
-        self.last[side] = now
+        self.last[side] = self.shown[side] = now
         self.waiting.append((t,side,distance,team))
         if direction:
             self.observe(now,None,None,direction)
@@ -250,11 +311,16 @@ class ShotTracker:
             return False
         return GOAL-24<=start[2]+(end[2]-start[2])*far/gain<=GOAL+9
 
+    def repeated(self,side,t):
+        """The shot just counted, seen a bit longer or once more in a replay."""
+        last = self.shown[side]
+        return abs(t-self.last[side])<4 or (last<self.broke and t-last<REPLAY)
+
     def add(self,t,side,distance,direction):
         """A shot recognised elsewhere, such as a header at the goal."""
-        if abs(t-self.last[side])<4:
+        if self.repeated(side,t):
             return
-        self.last[side] = t
+        self.last[side] = self.shown[side] = t
         self.waiting.append((t,side,distance,None))
         if direction:
             self.observe(t,None,None,direction)

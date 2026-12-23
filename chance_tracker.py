@@ -33,6 +33,14 @@ class ChanceTracker:
 
     def observe(self,patterns,now,playing):
         """Once a second is enough; playing means both teams can be seen."""
+        if getattr(patterns.tracker,"offline",False):
+            # Mark the gap immediately, including CSV/goal history. Do not
+            # treat fallback colour tracks as seconds of observed ball play.
+            if not self.history or self.history[-1][1] is not None or now-self.history[-1][0]>=1:
+                self.history.append((now,None,None))
+            while self.history and now-self.history[0][0]>240:
+                self.history.popleft()
+            return
         if playing:
             if self.breaks and self.breaks[-1][1] is None:
                 self.breaks[-1][1] = now
@@ -134,6 +142,8 @@ class ChanceTracker:
 
 def chance_text(patterns,names,now):
     """One short line for the screen, and whether it deserves attention."""
+    if getattr(patterns.tracker,"offline",False):
+        return "PELUANG GOL dijeda selama pemulihan YOLO",""
     if not patterns.paused:
         shots = patterns.shots
         if shots.told and 0<=now-shots.told[0]<=4:

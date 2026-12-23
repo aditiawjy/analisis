@@ -214,6 +214,63 @@ class DangerTests(unittest.TestCase):
             self.s.observe(end+i/6,None,None,None,True,cut=True)
         self.assertEqual(len(self.s.done),1)
 
+    def test_replay_of_a_shot_is_not_another_shot(self):
+        for cut,later,expected in ((True,10,1),(False,10,2),(True,16,2)):
+            shots = ShotTracker()
+            for start in (0,later):
+                for i in range(5):
+                    shots.observe(start+i*.2,(84+4*i,34),None,1)
+                shots.observe(start+2,None,None,None,True,False,cut)
+            self.assertEqual(len(shots.done),expected,(cut,later))
+
+    def cross(self,replay,step=8.,end=34):
+        shots = ShotTracker()
+        for i in range(12):
+            shots.observe(i/6,(100,62),0 if i==11 else None,1)
+        y,t = 62.,11/6
+        while y-step*.75>=end:
+            y,t = y-step*.75,t+1/6
+            shots.observe(t,(101,y),None,1)
+        for i in range(1,48):
+            stop = replay and i/6>=replay
+            shots.observe(t+i/6,None,None,1 if not stop else None,bool(stop),cut=bool(stop))
+        shots.observe(t+9,None,None,1)
+        return [k for _,k,_ in shots.done]
+
+    def test_attempt_after_a_cross_is_told_by_the_replay(self):
+        self.assertEqual(self.cross(4),["a"])
+        self.assertEqual(self.cross(None),[])           # cleared, play goes on
+        self.assertEqual(self.cross(7),[])              # that replay shows something else
+        self.assertEqual(self.cross(4,step=2.),[])      # rolled, not crossed
+        self.assertEqual(self.cross(4,end=48),[])       # never came in front of goal
+
+    def free_kick(self,replay,team=0,end=17):
+        shots = ShotTracker()
+        for i in range(6):
+            shots.observe(i/6,(75,30),team,1)
+        for i in range(1,17):
+            shots.observe(5/6+i/6,(75+30*i/16,30+(end-30)*i/16),None,1)
+        t = 5/6+16/6
+        for i in range(1,48):
+            stop = bool(replay) and i/6>=replay
+            shots.observe(t+i/6,None,None,None if stop else 1,stop,cut=stop)
+        shots.observe(t+9,None,None,1)
+        return [k for _,k,_ in shots.done]
+
+    def test_free_kick_wide_of_the_goal(self):
+        self.assertEqual(self.free_kick(3.3),["a"])
+        self.assertEqual(self.free_kick(None),[])       # out for a goal kick, no replay
+        self.assertEqual(self.free_kick(3.3,team=1),[]) # the defenders' own ball
+        self.assertEqual(self.free_kick(3.3,end=4),[])  # a pass to the corner flag
+
+    def test_dribble_up_to_the_goal_line(self):
+        for depth,later,expected in ((6.6,3.9,1),(12,3.9,0),(6.6,5,0)):
+            shots = ShotTracker()
+            for i in range(8):
+                shots.observe(i/6,(105-depth-(7-i)*.6,42),0,1)
+            shots.observe(7/6+later,(103.7,28),None,1)
+            self.assertEqual(len(shots.done),expected,(depth,later))
+
     def test_goal_adds_the_unseen_shot_once(self):
         self.s.scored(100,"b")
         self.s.scored(101,"b")
