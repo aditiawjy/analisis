@@ -99,8 +99,15 @@ class ChanceTests(unittest.TestCase):
         attack(self.p,40)
         self.p.shots.done.append((40,"a",10.))
         play(self.p,41,41)
-        self.assertEqual(chance_text(self.p,("Merah","Putih"),41),
-                         ("PELUANG GOL (uji coba):  Merah SEDANG  ·  Putih RENDAH","SEDANG"))
+        # The points stay in the log only; the screen names weak spots instead.
+        self.assertEqual((self.level(41),self.level(41,"b")),("SEDANG","RENDAH"))
+        self.p.weak.conceded(10,"b")
+        self.p.weak.conceded(20,"b")
+        self.p.weak.remember(self.p,42)
+        self.assertEqual(chance_text(self.p,("Merah","Putih"),42)[1],"SINYAL")
+        self.p.weak.remember(self.p,51)
+        self.assertEqual(chance_text(self.p,("Merah","Putih"),51),
+                         ("TITIK LEMAH:  Putih kiper  ·  Merah belum terbaca","SEDANG"))
 
 
 class GoalTests(unittest.TestCase):
@@ -128,7 +135,7 @@ class GoalTests(unittest.TestCase):
         row = self.score((1,0),100)
         self.assertEqual((row["pencetak"],row["tim"],row["detik_sebelum_papan"]),("ARG","a",32))
         self.assertEqual((row["peluang_a_15d"],row["peluang_a_30d"]),("SEDANG","RENDAH"))
-        self.assertIn("GOL ARG!  Skor 1-0.  Tanda 15 detik sebelumnya: SEDANG.",goal_text(row))
+        self.assertIn("GOL ARG!  Skor 1-0.  Titik lemah ENG sebelum gol: belum terbaca.",goal_text(row))
         self.assertEqual(self.p.chances.shown(102)[0],0)
 
     def earlier_break(self):

@@ -159,6 +159,18 @@ class ReportTests(unittest.TestCase):
             self.board.warn(15)
         self.assertFalse(self.board.warning.winfo_manager())
 
+    def test_a_signal_stands_out_and_ends(self):
+        from match_patterns import MatchPatterns
+        p = self.board.patterns = MatchPatterns()
+        p.tracker.teams = "Merah","Putih"
+        p.weak.news = 10.,1,"kiper","2 gol dari 3 tembakan ke kiper"
+        self.board.refresh(None,11)
+        self.assertIn("KIPER Putih LEMAH",self.board.chance.cget("text"))
+        marked = self.board.chance.cget("bg")
+        self.board.refresh(None,30)
+        self.assertIn("TITIK LEMAH",self.board.chance.cget("text"))
+        self.assertNotEqual(self.board.chance.cget("bg"),marked)
+
     def test_empty_history(self):
         self.board.show_report(deque(),15)
         self.assertEqual(self.board.stats.cget("text"),"")

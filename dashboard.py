@@ -12,6 +12,7 @@ from chance_tracker import chance_text
 from situasi import Situation, openness_text, plain, read as read_situation
 from shot_result import result_text
 from defense_grade import defence_grades, grade_text
+from weak_spots import weak_detail
 
 CAMERA_FILE = Path(__file__).with_name("kamera_saba.txt")
 
@@ -316,7 +317,7 @@ class Dashboard:
         self.now_title.pack(fill="x",padx=12,pady=(5,0))
         self.now_text = label(card,"Menunggu pemain terlihat di lapangan.",14,MUTED,anchor="w")
         self.now_text.pack(fill="x",padx=12)
-        self.chance = label(card,"PELUANG GOL (uji coba):  belum cukup terbaca",14,MUTED,True,anchor="w")
+        self.chance = label(card,"TITIK LEMAH:  belum cukup terbaca",14,MUTED,True,anchor="w",justify="left")
         self.chance.pack(fill="x",padx=12,pady=(0,6))
         self.advice = Advice()
         self.covered = False
@@ -478,7 +479,9 @@ class Dashboard:
             self.head.config(text=openness_text(main,span),fg=color,
                              wraplength=max(490,self.root.winfo_width()-38))
             text,strength = chance_text(p,[self.named(t) for t in p.tracker.teams or ("Tim A","Tim B")],now)
-            self.chance.config(text=text,fg={"TINGGI":MINT,"SEDANG":GOLD,"RENDAH":TEXT}.get(strength,MUTED))
+            self.chance.config(text=text,fg={"SINYAL":BG,"TINGGI":MINT,"SEDANG":GOLD,"RENDAH":TEXT}.get(strength,MUTED),
+                               bg=GOLD if strength=="SINYAL" else CARD,       # a signal has to stand out
+                               wraplength=max(470,self.root.winfo_width()-60))
         self.sync_play(now)
         self.warn(now)
         if not self.details.winfo_viewable():
@@ -517,7 +520,7 @@ class Dashboard:
             engine = "Kamera "+("16" if camera.wide else "15/20")+" · "+engine
         if p.tracker.offline:
             engine = "YOLO terputus"
-            self.chance.config(text="PELUANG GOL dijeda selama pemulihan YOLO",fg="#ff7777")
+            self.chance.config(text="TITIK LEMAH dijeda selama pemulihan YOLO",fg="#ff7777",bg=CARD)
         self.engine.config(text=engine,fg="#ff7777" if p.tracker.offline else MUTED)
 
     def ball_line(self):
@@ -649,7 +652,8 @@ class Dashboard:
         runs = "Lari maju / mundur / mengejar:  "+"   |   ".join(
             name+" "+(("~" if estimated else "")+" / ".join(str(getattr(m,k)[i]) for k in ("forward","back","chase"))
                       if m else "—") for i,name in enumerate(names.values()))
-        grades = "\n".join(map(grade_text,names.values(),defence_grades(totals)))
+        grades = "\n".join((*map(weak_detail,names.values(),p.weak.judge(p,now)),
+                            *map(grade_text,names.values(),defence_grades(totals))))
         self.full.config(text="\n\n".join((grades,attacks+"\n"+defense_text(p.defense,names.values(),now),
                                            players+"\n"+runs,balls)))
 

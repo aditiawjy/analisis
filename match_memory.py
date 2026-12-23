@@ -36,7 +36,8 @@ def snapshot(patterns):
         results=[[t,k,kind] for (t,k),kind in p.results.results.items()],
         attacks=[[t,k,kind,a.side,a.began,a.start,a.entered,a.ended,a.result,a.best,a.ahead]
                  for t,k,kind,a in p.attacks.done],
-        losses=p.mistakes.losses,free=p.mistakes.free,headers=p.headers.done)
+        losses=p.mistakes.losses,free=p.mistakes.free,headers=p.headers.done,
+        spaces=p.weak.attacks,conceded=p.weak.goals,beaten=p.weak.beaten)
 
 
 def restore(patterns,data,shift,swapped=False):
@@ -59,6 +60,7 @@ def restore(patterns,data,shift,swapped=False):
     p.shots.done[:0] = done
     # Those have a result already; the next new shot is still to be watched.
     p.results.count += len(done)
+    p.weak.count += len(done)
     p.shots.inferred[:0] = [(at(t),key(k)) for t,k in data["inferred"]]
     p.shots.dangers[:0] = [(at(t),key(k),d) for t,k,d in data["dangers"]]
     p.results.results.update({(at(t),key(k)):kind for t,k,kind in data["results"]})
@@ -72,6 +74,10 @@ def restore(patterns,data,shift,swapped=False):
     p.mistakes.losses[:0] = [(at(t),team(i)) for t,i in data["losses"]]
     p.mistakes.free[:0] = [(at(t),team(i)) for t,i in data["free"]]
     p.headers.done[:0] = [(at(t),team(i)) for t,i in data["headers"]]
+    # A file from an older version does not have these.
+    p.weak.attacks[:0] = [(at(t),team(i),room) for t,i,room in data.get("spaces",())]
+    p.weak.goals[:0] = [(at(t),team(i)) for t,i in data.get("conceded",())]
+    p.weak.beaten[:0] = [(at(t),team(i)) for t,i in data.get("beaten",())]
 
 
 def same_match(old,names,score,seconds,seen):

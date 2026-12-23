@@ -2,6 +2,7 @@ import unittest
 from types import SimpleNamespace as NS
 
 from chance_tracker import ChanceTracker, GoalWatch, chance_text
+from weak_spots import WeakSpots
 from shot_result import ShotResults
 from shot_tracker import ShotTracker
 
@@ -291,7 +292,7 @@ class DangerTests(unittest.TestCase):
 class LineTests(unittest.TestCase):
     def setUp(self):
         self.shots = ShotTracker()
-        self.p = NS(paused="",shots=self.shots,results=ShotResults(),chances=ChanceTracker(),
+        self.p = NS(paused="",shots=self.shots,results=ShotResults(),chances=ChanceTracker(),weak=WeakSpots(),
                     entries=NS(events=[]),attacks=NS(done=[]),
                     tracker=NS(direction=1,teams=("Merah","Putih"),
                                orientation=NS(manual=False,confirmed=True,conflict=False)))
@@ -320,6 +321,7 @@ class LineTests(unittest.TestCase):
         row = watch.poll(self.p,100.)
         self.assertEqual(row["tim"],"")
         self.assertEqual([k for _,k,_ in self.shots.done],["b"])
+        self.assertEqual(self.p.weak.goals,[(80.,0)])
 
     def test_goal_without_any_attack_seen(self):
         board = NS(score=(0,0),last_goal_at=None,team_order=lambda p:None,

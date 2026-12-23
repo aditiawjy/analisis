@@ -24,6 +24,7 @@ from match_patterns import ANALYSIS_INTERVAL, MatchPatterns, minute_summary
 from situasi import openness_text, plain
 import ringkasan
 from chance_tracker import GoalWatch, goal_text
+from weak_spots import signal_text
 from defense_grade import defence_grades
 from match_memory import MatchMemory
 from scoreboard_reader import TEAM_CODES, BoardReader, LayoutFinder, board_crops, kit_order, load_profile, misread
@@ -1231,6 +1232,7 @@ class ReportClock:
             entries.update({f"pertahanan_{key}_laga":word for key,(word,_) in zip("ab",defence_grades(entries))})
             entries.update(self.patterns.headers.stats(end))
             entries.update(self.patterns.chances.stats(end))
+            entries.update(self.patterns.weak.stats(end))
             row.update(entries)
             old = self.patterns.resumed
             row["dilanjutkan_sejak"] = time.strftime("%H:%M",time.localtime(old[0])) if old else ""
@@ -2106,6 +2108,10 @@ def main():
                     logger.write_goal(goal)
                 except OSError as error:
                     print(f"Gagal menyimpan catatan gol: {error}",flush=True)
+            queue = players[0].weak.queue
+            while queue and players[0].tracker.teams:
+                signal = signal_text(*queue.pop(0),[dashboard.named(team) for team in players[0].tracker.teams])
+                print(f"{time.strftime('%H:%M:%S')}  SINYAL  {signal}",flush=True)
             score_tracker.expire_clock(now,players[0].paused or dashboard.blocked)
             seconds = score_tracker._clock_seconds if score_tracker.clock else None
             if seconds is not None:

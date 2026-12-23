@@ -1,0 +1,234 @@
+"""Where a team is easy to score against: open space, its keeper, its defence.
+
+Signals name such a moment while it happens, or a weakness once it is clear.
+
+Team "a" and "b" always name the defending team here. These are plain counts of
+what was seen, not a forecast. In 47 stored minutes 27% of the attacks with room
+around the ball ended in a shot, against 8% of the closely marked ones; that was
+18 shots in all. An attacker with at most one defender left in front of him was
+seen 9 times, and 5 times a shot followed at once. Whether these signs also lead
+to goals is tested by cek_peluang.py.
+"""
+from bisect import bisect_right
+from collections import deque
+from math import hypot
+from statistics import median
+
+from defense_grade import defence_grades
+from possession_tracker import relative
+
+
+NEAR,FAR = 6.,32.   # metres from the goal line between which room is measured
+ROOM = 3.           # metres to the nearest opponent; more is loose marking
+ALONE = 4.          # the same, for the message while it happens
+ATTACKS = 4         # measured attacks before judging the space
+LOOSE = .85         # share of them with room; 61% is normal
+SHOWN = 8.          # seconds that a newly found weakness stays on the screen
+GOALS = 2           # goals before the keeper is judged
+THROUGH = 8.,40.    # metres from the goal line between which defenders can be left behind
+LEFT = 1            # defenders still in front of the ball, without the keeper
+TIMES = 2           # so often in a match is a weakness
+SPACE,KEEPER,DEFENCE,BEHIND = "ruang kosong","kiper","bek","bek ketinggalan"
+
+
+class WeakSpots:
+    def __init__(self):
+        self.attacks = []       # time, defending team, median room in metres
+        self.goals = []         # time, team that conceded
+        self.history = deque()  # time, signs of a, signs of b; as shown then
+        self.beaten = []        # time, team whose defenders were left behind
+        self.told = None        # when an attacker had room, his team, metres
+        self.through = None     # when an attacker got through, his team, defenders left
+        self.known = set()      # team and sign that were announced
+        self.news = None        # when a sign first became clear, team, sign, reason
+        self.queue = []         # signals not yet written down: kind, defending team, value
+        self.count = 0          # how many shots were taken in
+        self.after = float("-inf")
+        self.clear()
+
+    def clear(self):
+        self.team = None        # the defending team of the attack going on
+        self.rows = []          # time, metres from the goal line, room
+        self.open = deque(maxlen=3)     # time, defending team, defenders in front of the ball
+
+    def close(self,until=float("inf")):
+        rooms = [room for t,_,room in self.rows if t<=until]
+        if len(rooms)>=4:
+            self.attacks.append((self.rows[0][0],self.team,float(median(rooms))))
+        self.clear()
+
+    def observe(self,now,ball,players,people,direction,shots=(),stop=False):
+        """ball, players (team, x, y) and people (x, y) are in metres.
+
+        people are all persons seen, also those of an unknown team: a marker
+        easily gets no colour. shots is ShotTracker.done.
+        """
+        new,self.count = shots[self.count:],len(shots)
+        if new and self.rows:
+            self.close(new[-1][0]+.1)       # the flight of the ball says nothing about marking
+        if new:
+            self.after = max(self.after,new[-1][0]+4)
+        if not direction:
+            self.clear()
+            return
+        if stop or self.rows and now-self.rows[-1][0]>2.5:
+            self.close()
+        if stop or ball is None or now<self.after or len(people)<8:
+            return
+        team = 0 if relative(ball[0],direction)<52.5 else 1
+        way = direction if team==0 else -direction
+        depth = relative(ball[0],way)
+        self.left_behind(now,team,depth,ball,players,people,way)
+        if not NEAR<=depth<=FAR or abs(ball[1]-34)>26:
+            return
+        if self.team!=team:
+            open_goal = self.open
+            self.close()
+            self.team,self.open = team,open_goal
+        mates = [(x,y) for i,x,y in players if i!=team]
+        room = min((hypot(x-ball[0],y-ball[1]) for x,y in people
+                    if all(hypot(x-u,y-v)>.8 for u,v in mates)),default=9.)
+        self.rows.append((now,depth,room))
+        last = [row for row in self.rows if now-row[0]<=.8]
+        if (mates and len(last)>=4 and now-last[0][0]>=.5 and all(d<=25 and r>=ALONE for _,d,r in last)
+                and min(hypot(x-ball[0],y-ball[1]) for x,y in mates)<=2):
+            if not self.told or now-self.told[0]>6:
+                self.queue.append((SPACE,team,min(r for *_,r in last)))
+            self.told = now,1-team,min(r for *_,r in last)
+
+    def left_behind(self,now,team,depth,ball,players,people,way):
+        """The attacker on the ball has the keeper and at most one defender in front of him.
+
+        The keeper has to be in the picture, or the defenders may be outside it.
+        """
+        mates = [(x,y) for i,x,y in players if i!=team]
+        behind = sum(i==team and relative(x,way)>=depth-1 for i,x,y in players)
+        front = sorted((relative(x,way),abs(y-34)) for x,y in people
+                       if relative(x,way)<depth-1 and all(hypot(x-u,y-v)>.8 for u,v in mates))
+        if (not THROUGH[0]<=depth<=THROUGH[1] or behind<2 or not mates
+                or not front or front[0][0]>=9 or front[0][1]>=10 or len(front)-1>LEFT):
+            self.open.clear()
+            return
+        near = min(hypot(x-ball[0],y-ball[1]) for x,y in mates)
+        self.open.append((now,team,len(front)-1,near))
+        if (len(self.open)<3 or now-self.open[0][0]>1.2 or any(row[1]!=team for row in self.open)
+                or min(row[3] for row in self.open)>2):
+            return
+        count = max(row[2] for row in self.open)
+        if not any(i==team and now-t<6 for t,i in self.beaten[-3:]):
+            self.beaten.append((now,team))
+            self.queue.append((BEHIND,team,count))
+        self.through = now,1-team,count
+
+    def conceded(self,now,key):
+        """The board shows a goal against this team."""
+        self.goals.append((now,"ab".index(key)))
+
+    def judge(self,patterns,now):
+        """Per team the signs, or None while nothing can be judged, and the reasons."""
+        totals = {**patterns.attacks.stats(now),**patterns.shots.stats(now),**patterns.mistakes.stats(now)}
+        results = patterns.results.stats(now,patterns.shots.done)
+        found = []
+        for i,(word,why) in enumerate(defence_grades(totals)):
+            signs,reasons,known = [],[],bool(word)
+            rooms = [room for t,team,room in self.attacks if team==i and t<=now]
+            loose = sum(room>=ROOM for room in rooms)
+            if len(rooms)>=ATTACKS:
+                known = True
+                if loose>=LOOSE*len(rooms):
+                    signs.append(SPACE)
+                    reasons.append(f"{loose} dari {len(rooms)} serangan lawan diberi ruang {ROOM:.0f} meter atau lebih")
+            goals = sum(team==i and t<=now for t,team in self.goals)
+            rival = "ba"[i]
+            # An unclear shot was no goal, so it speaks for the keeper.
+            kept = sum(results[f"tembakan_{kind}_{rival}_laga"] for kind in ("ditangkap","ditepis","tak_jelas"))
+            if goals+kept>=3 or goals>=GOALS:
+                known = True
+                if goals>=GOALS and goals>=kept:
+                    signs.append(KEEPER)
+                    reasons.append(f"{goals} gol dari {goals+kept} tembakan ke kiper")
+            if word=="RAPUH":
+                signs.append(DEFENCE)
+                reasons.append(", ".join(why))
+            passed = sum(team==i and t<=now for t,team in self.beaten)
+            if passed>=TIMES:
+                known = True
+                signs.append(BEHIND)
+                reasons.append(f"{passed} kali lawan lolos dari bek")
+            found.append((signs if known else None,reasons))
+        return found
+
+    def remember(self,patterns,now):
+        """Once a second, so a goal can be compared with what was shown before it."""
+        if self.history and 0<=now-self.history[-1][0]<1:
+            return
+        found = self.judge(patterns,now)
+        for i,(signs,reasons) in enumerate(found):
+            for sign,reason in zip(signs or (),reasons):
+                if (i,sign) not in self.known and (self.news is None or now-self.news[0]>=SHOWN):
+                    self.known.add((i,sign))
+                    self.news = now,i,sign,reason
+                    self.queue.append((sign+"!",i,reason))
+        self.history.append((now,*(signs for signs,_ in found)))
+        while now-self.history[0][0]>240:
+            self.history.popleft()
+
+    def shown(self,now):
+        """The signs of a and b as they were known at that time."""
+        i = bisect_right(self.history,now,key=lambda row:row[0])-1
+        return self.history[i][1:] if i>=0 and now-self.history[i][0]<=20 else (None,None)
+
+    def stats(self,end):
+        result = {}
+        for i,(key,signs) in enumerate(zip("ab",self.shown(end))):
+            rooms = [room for t,team,room in self.attacks if team==i and t<=end]
+            result.update({f"titik_lemah_{key}":words(signs),
+                           f"serangan_diukur_ruang_{key}":len(rooms),
+                           f"serangan_diberi_ruang_{key}":sum(room>=ROOM for room in rooms),
+                           f"bek_ketinggalan_{key}":sum(team==i and t<=end for t,team in self.beaten),
+                           f"kebobolan_{key}":sum(team==i and t<=end for t,team in self.goals)})
+        return result
+
+
+def signal_text(kind,team,value,names):
+    """A signal in words. team is the defending one."""
+    weak,strong = names[team],names[1-team]
+    if kind==BEHIND:
+        return f"BEK {weak} KETINGGALAN!  {strong} lolos, tinggal "+(f"{value} bek dan kiper" if value else "kiper")
+    if kind==SPACE:
+        return f"RUANG KOSONG!  {strong} bebas {value:.0f} meter di depan gawang {weak}"
+    title = {KEEPER:f"KIPER {weak} LEMAH",DEFENCE:f"BEK {weak} LEMAH",SPACE:f"{weak} BANYAK RUANG KOSONG",
+             BEHIND:f"BEK {weak} SERING KETINGGALAN"}[kind.rstrip("!")]
+    return f"{title}:  {value}"
+
+
+def live_signal(weak,names,now,playing):
+    """The signal to show now, or nothing. The most urgent one comes first."""
+    if playing:
+        for kind,row in ((BEHIND,weak.through),(SPACE,weak.told)):
+            if row and 0<=now-row[0]<=2.5:
+                return signal_text(kind,1-row[1],row[2],names)
+    if weak.news and 0<=now-weak.news[0]<=SHOWN:
+        _,team,sign,reason = weak.news
+        return signal_text(sign+"!",team,reason,names)
+    return ""
+
+
+def words(signs):
+    return "" if signs is None else " + ".join(signs) or "tidak ada"
+
+
+def weak_text(names,found):
+    """One short line, the weakest team first, and how much attention it deserves."""
+    if all(signs is None for signs in found):
+        return "TITIK LEMAH:  belum cukup terbaca",""
+    rows = sorted(zip(names,found),key=lambda row:-len(row[1] or ()))
+    text = "  ·  ".join(f"{name} "+(", ".join(signs) if signs else "belum terbaca" if signs is None else "belum ada")
+                        for name,signs in rows)
+    return "TITIK LEMAH:  "+text,("RENDAH","SEDANG","TINGGI")[min(2,len(rows[0][1] or ()))]
+
+
+def weak_detail(name,found):
+    signs,reasons = found
+    return (f"Titik lemah {name}: "+("belum cukup data" if signs is None else ", ".join(signs) or "belum ada")
+            +("  ·  "+"; ".join(reasons) if signs else ""))

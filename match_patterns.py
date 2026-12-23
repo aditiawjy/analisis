@@ -8,6 +8,7 @@ import numpy as np
 from ball_tracker import BallEntries
 from defense_tracker import AttackTracker, DefenseTracker
 from defense_grade import DefenceRecord
+from weak_spots import WeakSpots
 from player_tracker import PlayerTracker, MarkerTracker, PenaltyTracker
 from possession_tracker import BallHolder, PossessionTracker, nearby_team, relative
 from shot_tracker import ShotTracker
@@ -265,6 +266,7 @@ class MatchPatterns:
         self.shots = ShotTracker()
         self.results = ShotResults()
         self.mistakes = DefenceRecord()
+        self.weak = WeakSpots()
         self.headers = HeaderTracker()
         self.chances = ChanceTracker()
         self.boxes = PenaltyTracker()
@@ -375,6 +377,7 @@ class MatchPatterns:
         self.defense.follow_shots(self.shots.done,now)
         self.boxes.observe(self.tracker,self.possession.history[-1],now,pause or offline)
         self.chances.observe(self,now,both and not pause)
+        self.weak.remember(self,now)
         self.quality.append((now,self.tracker.detected >= 4,both,changed,pause))
         while self.quality[0][0] < now-185:
             self.quality.popleft()
@@ -398,6 +401,7 @@ class MatchPatterns:
         self.shots.observe(now,None,None,None,True)
         self.results.observe(now,None,False,self.shots.done,None,True)
         self.mistakes.clear()
+        self.weak.close()
         self.headers.clear()
         self.holder.observe(now,None,stop=True)
         self.quality.append((now,False,False,False,"Video tidak terlihat"))
@@ -457,7 +461,9 @@ class MatchPatterns:
         if view and ball and not stop:
             players = [(i,*p) for i,x,y in self.tracker.feet() if (p:=view.ground(x,y))]
             people = [p for x,y,_,h,*_ in getattr(body,"people",()) if (p:=view.ground(x,y+.46*h))]
-        self.mistakes.observe(now,touch,ball,players,people,self.tracker.direction if sure else None,stop)
+        way = self.tracker.direction if sure else None
+        self.mistakes.observe(now,touch,ball,players,people,way,stop)
+        self.weak.observe(now,ball,players,people,way,self.shots.done,stop)
 
     def find_header(self,now,stop):
         body = self.tracker.body

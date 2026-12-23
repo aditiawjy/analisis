@@ -6,6 +6,8 @@ with the sign as it was shown earlier, so cek_peluang.py can test the sign.
 from bisect import bisect_right
 from collections import deque
 
+from weak_spots import live_signal, weak_text, words
+
 
 SPAN = 90.        # an event loses its weight evenly over this time
 MEDIUM,HIGH = 1.2,2.5
@@ -149,22 +151,23 @@ class ChanceTracker:
 def chance_text(patterns,names,now):
     """One short line for the screen, and whether it deserves attention."""
     if getattr(patterns.tracker,"offline",False):
-        return "PELUANG GOL dijeda selama pemulihan YOLO",""
+        return "TITIK LEMAH dijeda selama pemulihan YOLO",""
+    mode,close = patterns.tracker.orientation,None
+    sure = mode.manual or (mode.confirmed and not mode.conflict)
     if not patterns.paused:
         shots = patterns.shots
         if shots.told and 0<=now-shots.told[0]<=4:
             _,key,distance = shots.told
             return f"TEMBAKAN {names['ab'.index(key)]}!  dari sekitar {distance:.0f} meter","TINGGI"
-        mode = patterns.tracker.orientation
-        sure = mode.manual or (mode.confirmed and not mode.conflict)
         close = shots.danger(now,patterns.tracker.direction if sure else None)
+    signal = live_signal(patterns.weak,names,now,sure and not patterns.paused)
+    if signal and not (close and "!" not in signal):
+        return "SINYAL   "+signal,"SINYAL"
+    if not patterns.paused:
         if close:
             return f"BAHAYA:  {names['ab'.index(close[0])]} pegang bola di depan gawang, {close[1]:.0f} meter","TINGGI"
-    points = patterns.chances.shown(now)
-    if points[0] is None:
-        return "PELUANG GOL (uji coba):  belum cukup terbaca",""
-    return ("PELUANG GOL (uji coba):  "+"  ·  ".join(f"{name} {level(value)}" for name,value in zip(names,points)),
-            level(max(points)))
+    # The points of ChanceTracker are still logged, but 37 goals did not confirm them.
+    return weak_text(names,patterns.weak.shown(now))
 
 
 class GoalWatch:
@@ -193,11 +196,13 @@ class GoalWatch:
                    warna_a=teams[0] if teams else "",warna_b=teams[1] if teams else "",
                    **patterns.chances.before_goal(patterns,now,team))
         moment = now-row["detik_sebelum_papan"]
+        row.update({f"titik_lemah_{key}_15d":words(signs) for key,signs in zip("ab",patterns.weak.shown(moment-15))})
         alone = patterns.chances.only_attacker(patterns,moment)
         if alone and teams:
             board.observe_scorer(teams,side,alone)
         shooter = team or patterns.chances.last_attacker(patterns,moment)
         if shooter:
+            patterns.weak.conceded(moment,"ba"["ab".index(shooter)])
             patterns.shots.scored(moment,shooter)
             patterns.results.scored(moment,shooter,patterns.shots.done,now)
         patterns.chances.restart(now)
@@ -205,11 +210,11 @@ class GoalWatch:
 
 
 def goal_text(row):
-    """What the sign said 15 seconds before the goal."""
+    """What was known about the team that conceded, 15 seconds before the goal."""
     who = f" {row['pencetak']}" if row["pencetak"] else ""
+    text = f"GOL{who}!  Skor {row['skor']}."
     if row["tim"]:
-        said = row[f"peluang_{row['tim']}_15d"]
-    else:
-        values = [row[f"nilai_{key}_15d"] for key in "ab"]
-        said = "" if "" in values else level(max(values))
-    return f"GOL{who}!  Skor {row['skor']}.  Tanda 15 detik sebelumnya: {said or 'belum terbaca'}."
+        rival = "ba"["ab".index(row["tim"])]
+        name = row["nama_2" if row["pencetak"]==row["nama_1"] else "nama_1"] or row["warna_"+rival]
+        text += f"  Titik lemah {name} sebelum gol: {row[f'titik_lemah_{rival}_15d'] or 'belum terbaca'}."
+    return text

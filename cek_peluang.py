@@ -69,6 +69,37 @@ def by_team(folder):
     return signs
 
 
+def by_weakness(folder):
+    """The weak spots a team showed in each report, and whether it soon conceded."""
+    signs = []
+    for path in sorted(Path(folder).glob("*_15s.csv")):
+        rows = read(path)
+        if not rows or "titik_lemah_a" not in rows[0]:
+            continue
+        other = path.with_name(path.name.replace("_15s.csv","_gol.csv"))
+        found = read(other) if other.is_file() else []
+        for row in rows:
+            if row["pola"]=="JEDA" or not row.get("pemetaan_tim"):
+                continue
+            near = [g for g in found if g["laga"]==row["laga"]
+                    and SOON[0]<=after(row["waktu"],g["waktu"])-float(g["detik_sebelum_papan"])<=SOON[1]]
+            if any(not g["tim"] for g in near):
+                continue
+            losers = {g["warna_"+"ba"["ab".index(g["tim"])]] for g in near}
+            signs += [(row["titik_lemah_"+k],row["warna_"+k] in losers) for k in "ab" if row["titik_lemah_"+k]]
+    return signs
+
+
+def weakness_report(signs):
+    lines = ["","Titik lemah: seberapa sering tim itu kebobolan dalam 1 menit"]
+    if not signs:
+        return "\n".join(lines+["Belum ada data. Terisi setelah aplikasi mencatat titik lemah."])
+    for name in ("tidak ada","ruang kosong","kiper","bek","bek ketinggalan"):
+        hits = [hit for text,hit in signs if name in text.split(" + ")]
+        lines.append(f"{name:<16}"+(f"{100*sum(hits)/len(hits):.0f}% ({sum(hits)} dari {len(hits)} laporan)" if hits else "-"))
+    return "\n".join(lines)
+
+
 def team_report(signs):
     lines = ["","Khusus gol oleh tim yang ditandai (hanya laga yang timnya dikenali)"]
     if not signs:
@@ -115,6 +146,7 @@ def main():
     folder = parser.parse_args().folder
     print(report(*collect(folder)))
     print(team_report(by_team(folder)))
+    print(weakness_report(by_weakness(folder)))
 
 
 if __name__ == "__main__":
