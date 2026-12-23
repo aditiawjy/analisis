@@ -243,6 +243,20 @@ def goal_keeper(rgb, rows, pitch=None, now=None):
     return hits[0] if len(set(hits))==1 else None
 
 
+def is_pink(torso,masks,roi,votes):
+    """Red and white stripes melt into pale pink on a small shirt.
+
+    Grass makes a truly white shirt lean to green, never to red.
+    """
+    if not votes.get("Putih",0)>votes.get("Merah",0) or "Merah" not in votes:
+        return False
+    pale = torso[masks["Putih"][roi]>0].astype(np.int16)
+    return len(pale)>=4 and (pale[:,0]-pale[:,1]).mean()>=PINK
+
+
+PINK = 10
+
+
 class OfficialFilter:
     """Exclude officials before jersey smoothing can assign them to a team."""
     def __init__(self):
@@ -514,6 +528,8 @@ class BodyTracker:
                 continue
             roi = np.s_[round(y-.29*h):round(y+.015*h),round(x-.27*w):round(x+.27*w)]
             votes = {name:cv2.countNonZero(mask[roi]) for name,mask in masks.items()}
+            if set(teams or ())!={"Merah","Putih"} and is_pink(rgb[roi],masks,roi,votes):
+                votes["Merah"] = max(votes["Merah"],votes["Putih"]+1)
             # Combine evidence only for known dark kits. Keep blue opponents distinct.
             if "Gelap" in masks and teams and "Gelap" in teams and "Biru" not in teams:
                 dark = dark_kit_votes(rgb[roi])

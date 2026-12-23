@@ -17,6 +17,7 @@ WIDE = 15.
 LATEST = 3.5        # seconds from the last touch to the sign that he shot
 CLOSEST = 8.        # from here a dribble may go on out of sight for a second more
 DUEL = 12.          # metres between the touches of two players fighting for the ball
+HELD = .5           # seconds on the ball that settle who had it
 CROSS = 5.          # seconds from a cross in front of goal to the replay of the attempt
 LAID = .6           # seconds a ball lies still before a free kick
 CORNER = 27.        # metres beside the goal; from further out it is a corner or a cross
@@ -29,6 +30,7 @@ class ShotTracker:
     def __init__(self):
         self.done = []       # time, team, distance
         self.waiting = []    # time, side, distance, team or None, until the direction is known
+        self.owners = {}     # time and side of a waiting shot: the team that had the ball
         self.inferred = []   # time, team; those of done that were not seen flying
         self.dangers = []    # time, team, distance; an attacker on the ball in front of goal
         self.told = None     # when the last shot was noticed, team, distance
@@ -61,7 +63,8 @@ class ShotTracker:
         """
         if direction:
             for t,side,distance,team in self.waiting:
-                if now-t<=300 and team in (None,0 if side==direction else 1):
+                attacker = 0 if side==direction else 1
+                if now-t<=300 and team in (None,attacker) and self.owners.get((t,side),attacker)==attacker:
                     key = "a" if side==direction else "b"
                     self.done.append((t,key,distance))
                     if team is not None:
@@ -69,6 +72,7 @@ class ShotTracker:
                     if now-t<=6:
                         self.told = now,key,distance
             self.waiting.clear()
+            self.owners.clear()
         if stop and cut:
             self.broke = now
         if stop:
@@ -113,16 +117,31 @@ class ShotTracker:
         if not found or self.repeated(side,now):
             return
         # A defender playing the ball back to his keeper is not a shot.
-        if direction and self.touches:
-            attacker = 0 if side==direction else 1
-            teams = [team for _,team in self.touches]
-            if attacker not in teams and len(teams)>=2:
-                return
+        owner = self.played(now)
+        if direction and owner not in (None,0 if side==direction else 1):
+            return
         self.last[side] = self.shown[side] = now
         self.threat = self.origin = self.laid = None
         self.waiting.append((found[0],side,found[1],None))
+        if owner is not None:
+            self.owners[found[0],side] = owner
         if direction:
             self.observe(now,None,None,direction)
+
+    def played(self,now):
+        """The team that clearly had the ball before it flew off, or None."""
+        teams = [team for _,team in self.touches]
+        if len(teams)<2:
+            return None
+        if len(set(teams))==1:
+            return teams[0]
+        # The opponent lost it to a player who then kept it for a moment.
+        run = []
+        for t,team in reversed(self.touches):
+            if team!=teams[-1]:
+                break
+            run.append(t)
+        return teams[-1] if len(run)>=3 and run[0]-run[-1]>=HELD and now-run[0]<=1.5 else None
 
     def watch(self,now,point,touch,side,direction):
         """Remember who had the ball in front of goal, and notice where it went."""

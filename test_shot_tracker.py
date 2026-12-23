@@ -20,6 +20,24 @@ class ShotTests(unittest.TestCase):
     def shots(self):
         return [(k,round(d)) for _,k,d in self.s.done]
 
+    def test_back_pass_before_the_direction_is_known(self):
+        # ATM-OSA: a defender wins the ball, keeps it and plays it to his keeper.
+        def play(direction,touches,later):
+            shots,t = ShotTracker(),10.
+            for x,team in zip((26.8,25.5,24.9,24.2,23.6,23.,22.5,21.8),touches):
+                shots.observe(t,(x,49.),team,direction)
+                t += .17
+            for x,y in ((19.,46.),(16.2,43.8),(13.4,41.6),(10.6,39.4),(7.8,37.2)):
+                shots.observe(t,(x,y),None,direction)
+                t += .17
+            shots.observe(t+1,None,None,later)
+            return [key for _,key,_ in shots.done]
+        steal,attack = (1,1,None,0,0,0,0,0),(0,0,None,1,1,1,1,1)
+        for direction in (None,1):
+            self.assertEqual(play(direction,steal,1),[])
+            self.assertEqual(play(direction,attack,1),["b"])
+        self.assertEqual(play(None,steal,-1),["a"])
+
     def test_fast_ball_at_either_goal(self):
         self.feed([(92.6,38.8),(96.2,35.),(100.,31.)])
         self.assertEqual(self.shots(),[("a",13)])

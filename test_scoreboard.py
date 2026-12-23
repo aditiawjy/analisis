@@ -138,6 +138,24 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(kit_order(board((132,119,123),(105,110,104),rows=ends),profile,teams),1)
         self.assertIsNone(kit_order(board((121,119,120),(108,110,106),rows=ends),profile,teams))
 
+    def test_strips_below_the_names_of_a_club_match(self):
+        # Colours measured on an 810x456 video of ATM-OSA.
+        profile = normalized("eropa")
+        def board(first,second,down=0):
+            image = np.full((456,810,3),(90,130,30),np.uint8)
+            image[35+down:55+down,40:235] = (12,25,43)
+            image[52+down:54+down,95:131] = first
+            image[52+down:54+down,184:235] = second
+            return image
+        red,blue,panel = (118,74,80),(12,29,71),(12,25,43)
+        for down in (0,2):
+            self.assertEqual(kit_order(board(red,blue,down),profile,("Biru","Merah"),"eropa"),-1)
+            self.assertEqual(kit_order(board(blue,red,down),profile,("Biru","Merah"),"eropa"),1)
+        # A shirt colour that is not on the board proves nothing.
+        self.assertIsNone(kit_order(board(red,blue),profile,("Hijau","Merah"),"eropa"))
+        self.assertIsNone(kit_order(board(red,blue),profile,("Merah","Putih"),"eropa"))
+        self.assertIsNone(kit_order(board(panel,panel),profile,("Biru","Merah"),"eropa"))
+
     @patch("scoreboard_reader.load_profile",return_value=None)
     def test_find_shifted_layouts_and_drop_missing_board(self,_):
         for name,layout in LAYOUTS.items():

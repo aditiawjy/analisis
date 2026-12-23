@@ -22,13 +22,15 @@ LAYOUTS = {
                                (228,28,270,46),(203,28,222,46)))),
     "efootball": dict(zip(FIELDS,((150,28,190,45),(74,49,120,68),(137,49,154,68),
                                   (219,49,266,68),(186,49,203,68)))),
+    "eropa": dict(zip(FIELDS,((51,42,92,60),(111,42,154,60),(160,42,181,60),
+                              (216,42,256,60),(188,42,208,60)))),
 }
 TEAM_CODES = set("ALB ALG ARG AUS AUT BEL BIH BOL BRA BUL CAN CHI CHN CIV CMR COL CRC CRO CZE DEN "
                  "ECU EGY ENG ESP FIN FRA GEO GER GHA GRE HUN IRL IRN IRQ ISL ISR ITA JPN KOR KSA "
                  "MAR MEX NED NGA NIR NOR NZL PAN PAR PER POL POR QAT ROU RSA RUS SCO SEN SRB SUI "
                  "SVK SVN SWE THA TUN TUR UAE UKR URU USA VEN WAL "
                  # Clubs seen on a real board. Add a code only once it was seen.
-                 "PSG VAL".split())
+                 "ATM OSA PSG VAL".split())
 
 
 def misread(text,code):
@@ -107,10 +109,35 @@ def faint_order(rgb,profile,teams):
     return order
 
 
-def kit_order(rgb,profile,teams):
+def under_order(rgb,profile,teams):
+    """Order from the colour strip below each name on the European board.
+
+    It shows the colours of the club, so both must match the shirts on the pitch.
+    """
+    h,w = rgb.shape[:2]
+    if any(not any(LEAN.get(team,(0,))) for team in teams):
+        return None
+    axes = [np.array(LEAN[team]) for team in teams]
+    found = []
+    # The layout may sit a few pixels off, so look for the strip.
+    for y in range(round(h*profile["nama_1"][3])-2,min(h,round(h*profile["nama_1"][3])+6)):
+        leans = []
+        for key in ("nama_1","nama_2"):
+            left,_,right,_ = profile[key]
+            color = rgb[y,round(w*left):round(w*right)].astype(float).mean(axis=0)
+            leans.append([float(color@axis) for axis in axes])
+        order = 1 if leans[0][0]+leans[1][1]>leans[0][1]+leans[1][0] else -1
+        if all(row[i]>=20 and row[i]>row[1-i]+20 for row,i in zip(leans,(0,1)[::order])):
+            found.append(order)
+    return found[0] if len(found)>=2 and len(set(found))==1 else None
+
+
+def kit_order(rgb,profile,teams,layout=None):
     """Read only the two colour strips between stacked names and scores."""
     if not profile or len(teams)!=2:
         return None
+    if layout=="eropa":
+        return under_order(rgb,profile,teams)
     order = clear_order(rgb,profile,teams)
     return faint_order(rgb,profile,teams) if order is None else order
 

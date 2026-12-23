@@ -8,7 +8,7 @@ import numpy as np
 from ball_check import BallCheck
 from ball_tracker import BallTracker
 from dashboard import yolo_status
-from vision_yolo import dark_kit_votes
+from vision_yolo import dark_kit_votes, is_pink
 
 
 class LiveTrackingTests(unittest.TestCase):
@@ -17,6 +17,14 @@ class LiveTrackingTests(unittest.TestCase):
             self.assertGreater(dark_kit_votes(np.full((8,6,3),color,np.uint8)),0)
         for color in [(54,115,43),(155,33,42),(215,218,224)]:
             self.assertEqual(dark_kit_votes(np.full((8,6,3),color,np.uint8)),0)
+
+    def test_melted_red_and_white_stripes_are_no_white_shirt(self):
+        for color,pink in (((220,185,190),True),((205,216,206),False),((220,221,223),False)):
+            shirt = np.full((8,6,3),color,np.uint8)
+            masks = {"Putih":np.full((8,6),255,np.uint8),"Merah":np.zeros((8,6),np.uint8)}
+            votes = {"Putih":48,"Merah":0}
+            self.assertEqual(is_pink(shirt,masks,np.s_[0:8,0:6],votes),pink)
+        self.assertFalse(is_pink(shirt,masks,np.s_[0:8,0:6],{"Putih":3,"Merah":20}))
 
     def test_highlight_needs_classifier_and_proximity(self):
         image = np.full((360,640,3),(54,115,43),np.uint8)

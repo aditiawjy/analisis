@@ -2074,7 +2074,7 @@ def main():
                     frame = np.asarray(source.grab(area))[:,:,2::-1]
                     regions = board_crops(frame,profile) if profile else finder.find(frame)
                     if regions:
-                        order = kit_order(frame,profile or finder.lock,kit_teams)
+                        order = kit_order(frame,profile or finder.lock,kit_teams,None if profile else finder.name)
                 except mss.ScreenShotError:
                     regions = {}
                 if "skor" in board_areas:
