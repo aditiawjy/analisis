@@ -264,12 +264,12 @@ class LocateTests(unittest.TestCase):
 
 class DelayTests(unittest.TestCase):
     def test_next_picture_is_taken_when_it_is_due(self):
-        from monitor_video import next_delay
-        self.assertEqual(next_delay(10,False,150),40)       # quick: extra pictures are free
-        self.assertEqual(next_delay(140,False,25),35)       # slow: never read one too early
-        self.assertEqual(next_delay(60,True,105),115)
-        self.assertEqual(next_delay(230,True,-60),1)
-        self.assertEqual(next_delay(20,True,0),100)         # paused or just started
+        from monitor_video import LiveCadence
+        timer = LiveCadence()
+        self.assertEqual(timer.delay(1,1.065),35)
+        self.assertEqual(timer.delay(1.112,1.182),18)
+        self.assertEqual(timer.delay(1.2,1.37),1)
+        self.assertEqual(timer.delay(2,2.02),80)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,230 @@
+"""What became of each shot: a goal, caught, parried, off target, or not clear.
+
+Only the scoreboard proves a goal. The rest is read from the ball in the
+seconds after the shot. It is often hidden then, so "tak_jelas" is a normal
+answer and better than a guess. In the game a ball that flew past the goal
+bounces off a wall behind it and lies in front of the goal a second later, so
+only a ball that was followed all the way can have been parried. A caught ball
+is hidden in the keeper's arms; it shows when he throws or kicks it out.
+"""
+from collections import deque
+from math import hypot
+
+from shot_tracker import FASTEST, GOAL, ShotTracker
+
+
+KINDS = ("gol","ditangkap","ditepis","mental","melenceng","tak_jelas")
+WORDS = {"gol":"gol","ditangkap":"ditangkap kiper","ditepis":"ditepis kiper",
+         "mental":"mental (kiper, bek, atau tiang)","melenceng":"melenceng","tak_jelas":"belum jelas"}
+WATCH = 4.          # seconds after the shot that still belong to it
+GAP = .5            # seconds out of sight after which nobody knows what happened to the ball
+RELEASE = 10.       # seconds within which a keeper has thrown the ball out again
+CARRIED = 1.8       # seconds hidden in his arms; the wall gives a ball back sooner
+THROWN = 8.         # metres it then travels away from the goal
+HOLD = 1.           # seconds the ball stays with him before it counts as caught
+POSTS = 3.66
+BOX = 16.5
+HIGH = 8.5          # a ball as high as the bar appears this much further away
+
+
+class ShotResults:
+    def __init__(self):
+        self.results = {}    # (time, team) of a shot: kind
+        self.active = None   # (time, team), side
+        self.checked = False # its first seconds gave no answer; wait for a throw
+        self.told = None     # when the last result was known, team, kind
+        self.count = 0       # how many of the shots were taken in
+        self.path = deque()      # time, ball in metres
+        self.hands = deque()     # times at which the ball was at the keeper's body
+        self.released = deque()  # times at which it was there or just next to him
+
+    def observe(self,now,point,held,shots,direction,stop=False,beside=False):
+        """point is the ball in metres or None; held: it is at the keeper's body.
+
+        beside: near enough to have just left his hands.
+
+        shots is ShotTracker.done.
+        """
+        while self.path and now-self.path[0][0]>RELEASE+4:
+            self.path.popleft()
+        for times in (self.hands,self.released):
+            while times and now-times[0]>RELEASE+4:
+                times.popleft()
+        if not stop and point is not None:
+            self.path.append((now,*point))
+            if held:
+                self.hands.append(now)
+            if held or beside:
+                self.released.append(now)
+        new,self.count = shots[self.count:],len(shots)
+        for t,key,_ in new:
+            if (t,key) in self.results:
+                continue
+            self.close(now)
+            self.results[t,key] = "tak_jelas"
+            self.checked = False
+            if direction and now-t<=WATCH+4:
+                self.active = (t,key),direction if key=="a" else -direction
+        if not self.active:
+            return
+        (start,_),side = self.active
+        if stop or now-start>RELEASE:
+            self.close(now)
+        elif now-start>WATCH and not self.checked:
+            self.checked = True
+            if self.judge(start,side)!="tak_jelas":
+                self.close(now)
+        elif self.checked and point is not None and self.thrown_out(start,side):
+            self.close(now)
+
+    def close(self,now):
+        if self.active:
+            shot,side = self.active
+            self.active = None
+            if self.results[shot]!="gol":
+                self.results[shot] = self.judge(shot[0],side)
+                self.told = now,shot[1],self.results[shot]
+
+    def scored(self,t,key,shots,now):
+        """The board shows a goal: it belongs to the latest shot of that team before it."""
+        near = [stamp for stamp,k,_ in shots if k==key and -15<=stamp-t<=5]
+        if near:
+            self.results[max(near),key] = "gol"
+            self.told = now,key,"gol"
+
+    def judge(self,start,side):
+        path = self.flight(start,side,WATCH)
+        if len(path)<2:
+            return "tak_jelas"
+        if self.caught(path):
+            return "ditangkap"
+        end = next((i for i in range(1,len(path)) if path[i][0]-path[i-1][0]>GAP),len(path))
+        near = min(range(end),key=lambda i:path[i][1])
+        if self.wide(path[:end],near):
+            return "melenceng"
+        if self.rebound(path[:end],near):
+            touched = any(abs(t-path[near][0])<=.25 for t in self.hands)
+            return "ditepis" if touched else "mental"
+        return "ditangkap" if self.thrown_out(start,side) else "tak_jelas"
+
+    def flight(self,start,side,seconds,lone=True):
+        """Time, distance from the goal line and width of the ball after a shot.
+
+        lone: keep single sightings with nothing around them, such as a spot on the grass.
+        """
+        depth = ShotTracker.depth
+        ball = [(t,depth(x,side),y) for t,x,y in self.path if start-.05<=t<=start+seconds]
+        if not lone:
+            ball = [p for i,p in enumerate(ball) if i==0 or any(
+                0<=j<len(ball) and abs(ball[j][0]-p[0])<=GAP for j in (i-1,i+1))]
+        # Leaps nobody can kick are wrong finds, or the map slipped to the other half.
+        path = []
+        for p in ball:
+            if p[1]>45 or path and hypot(p[1]-path[-1][1],p[2]-path[-1][2])>FASTEST*(p[0]-path[-1][0])+3:
+                continue
+            path.append(p)
+        return path
+
+    def thrown_out(self,start,side):
+        """Hidden for a while, back at the keeper, and then far away from the goal."""
+        path = self.flight(start,side,RELEASE,lone=False)
+        i = next((i for i in range(1,len(path)) if path[i][0]-path[i-1][0]>GAP),None)
+        if i is None or path[i][0]-path[i-1][0]<CARRIED or path[i][1]>BOX or path[i][0] not in self.released:
+            return False
+        away = next((p for p in path[i+1:] if p[0]-path[i][0]<=3 and p[1]-path[i][1]>=THROWN),None)
+        return away is not None and not self.lay_still([p for p in path if p[0]<=away[0]])
+
+    def lay_still(self,path):
+        """On the grass for a goal kick: the shot went out, nobody caught it."""
+        first = None
+        for p in path:
+            if p[0] in self.hands or first is None or hypot(p[1]-first[1],p[2]-first[2])>.7:
+                first = None if p[0] in self.hands else p
+            elif p[0]-first[0]>=.5:
+                return True
+        return False
+
+    def caught(self,path):
+        """The ball stays with the keeper instead of only passing him."""
+        held = []
+        for t,d,_ in path:
+            if d<=BOX and t in self.hands:
+                held.append(t)
+                if len(held)>=3 and t-held[0]>=HOLD:
+                    return True
+            else:
+                held.clear()
+        return False
+
+    @staticmethod
+    def rebound(path,near):
+        """It came to the goal and went back into play, in at least two pictures."""
+        d = path[near][1]
+        if d>8 or abs(path[near][2]-GOAL)>12:
+            return False
+        after = [p for p in path[near+1:] if p[1]-d>=2.5 or p[1]>=1 and abs(p[2]-path[near][2])>=6]
+        return len(after)>=2
+
+    @staticmethod
+    def wide(path,near):
+        """Its last stretch leads past the post, with room for a ball in the air."""
+        if near<1:
+            return False
+        (t,far,y),(now,d,v) = path[near-1],path[near]
+        gain = far-d
+        if d>4 or gain<1.5:
+            return False
+        across = v+(v-y)*d/gain
+        return across<GOAL-POSTS-HIGH or across>GOAL+POSTS+1
+
+    def latest(self,now):
+        """Team and result in words while it is news, or None."""
+        if not self.told or not 0<=now-self.told[0]<=10 or self.told[2]=="tak_jelas":
+            return None
+        return self.told[1],WORDS[self.told[2]]
+
+    def stats(self,end,shots):
+        """Counts for the whole match; every shot has exactly one result."""
+        total = {f"tembakan_{kind}_{key}_laga":0 for key in "ab" for kind in KINDS}
+        for t,key,_ in shots:
+            if t<=end:
+                total[f"tembakan_{self.results.get((t,key),'tak_jelas')}_{key}_laga"] += 1
+        return total
+
+
+def result_text(stats,key):
+    """The results of one team's shots in words, the unclear ones last."""
+    parts = [f"{stats[f'tembakan_{kind}_{key}_laga']} {WORDS[kind]}"
+             for kind in KINDS if stats[f"tembakan_{kind}_{key}_laga"]]
+    return ", ".join(parts) or "belum ada tembakan"
+
+
+def find_keeper(view,rows):
+    """The person on the goal side of everyone else, or None.
+
+    The shirt colour does not matter: rows are all people on the pitch.
+    """
+    side = 1 if view.field_x>52.5 else -1
+    feet = []
+    for row in rows:
+        foot = view.ground(row[0],row[1]+.46*row[3])
+        if foot:
+            depth = ShotTracker.depth(float(foot[0]),side)
+            if -1.5<=depth<=16.5 and abs(foot[1]-GOAL)<=12:
+                feet.append((depth,row))
+    feet.sort(key=lambda p:p[0])
+    if not feet or len(feet)>1 and feet[1][0]-feet[0][0]<1:
+        return None
+    return feet[0][1]
+
+
+def beside(ball,row):
+    """In front of him or above, where a throw is first seen; not on the ground behind."""
+    x,y,w,h = row[:4]
+    return abs(ball[0]-x)<=2.5*h and -1.7*h<=ball[1]-y<=.6*h
+
+
+def at_body(ball,row):
+    """The ball lies on this person or within the reach of the arms."""
+    x,y,w,h = row[:4]
+    return abs(ball[0]-x)<=.7*h and -.9*h<=ball[1]-y<=.6*h

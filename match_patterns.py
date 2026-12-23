@@ -6,9 +6,11 @@ import numpy as np
 
 from ball_tracker import BallEntries
 from defense_tracker import AttackTracker, DefenseTracker
+from defense_grade import DefenceRecord
 from player_tracker import PlayerTracker, MarkerTracker, PenaltyTracker
 from possession_tracker import BallHolder, PossessionTracker, nearby_team, relative
 from shot_tracker import ShotTracker
+from shot_result import ShotResults, at_body, beside, find_keeper
 from header_tracker import HeaderTracker, at_goal
 from chance_tracker import ChanceTracker
 
@@ -123,6 +125,9 @@ class BoardWatch:
         return float((a*b).sum())/size if size else 0.
 
 
+ANALYSIS_INTERVAL = .1  # target 10 Hz, skip missed frames instead of queuing them
+
+
 class SceneFilter:
     """Cheap screen cues, independent of team colours and possession."""
     def __init__(self):
@@ -136,6 +141,7 @@ class SceneFilter:
         self.broken = float("-inf")
         self.gone = self.back = None
         self.clock = None
+        self.half_clock = self.menu_since = None
 
     def moved(self):
         """The picture was cut out elsewhere, so the board sits elsewhere too."""
@@ -144,6 +150,12 @@ class SceneFilter:
 
     def clock_seen(self,clock,at):
         """A match clock that keeps running proves that this is no replay."""
+        if clock and clock[:-3].isdigit() and clock[-2:].isdigit():
+            seconds = int(clock[:-3])*60+int(clock[-2:])
+            if 43*60<=seconds<=48*60:
+                self.half_clock = at
+            elif seconds>48*60:
+                self.half_clock = None
         if not self.replay or not clock or self.gone is None or at<self.gone+.5:
             self.clock = None
             return
@@ -195,7 +207,20 @@ class SceneFilter:
         if cut or grass<.39:
             self.hold_until = now+(.95 if len(self.cuts)>=2 else .35)
             self.broken = now
-        if now-self.still_since>=1.5:
+        # SABA interval screen: dark stats panel above the white menu strip.
+        menu = False
+        if grass<.15 and self.half_clock is not None and 0<=now-self.half_clock<150:
+            strip = rgb[round(.82*h):round(.89*h):3,w//10:9*w//10:4,:3]
+            panel = rgb[h//4:2*h//3:4,w//3:2*w//3:4,:3]
+            menu = (strip.size and panel.size and (strip.min(axis=2)>155).mean()>.46
+                    and (panel.max(axis=2)<110).mean()>.55)
+        if not menu:
+            self.menu_since = None
+        elif self.menu_since is None:
+            self.menu_since = now
+        if menu and now-self.menu_since>=.6:
+            self.reason = "Turun minum"
+        elif now-self.still_since>=1.5:
             self.reason = "Gambar diam"
         elif now<self.hold_until:
             self.reason = ("Dugaan replay" if len(self.cuts)>=2 else
@@ -236,6 +261,8 @@ class MatchPatterns:
         self.defense = DefenseTracker()
         self.attacks = AttackTracker()
         self.shots = ShotTracker()
+        self.results = ShotResults()
+        self.mistakes = DefenceRecord()
         self.headers = HeaderTracker()
         self.chances = ChanceTracker()
         self.boxes = PenaltyTracker()
@@ -284,8 +311,8 @@ class MatchPatterns:
         self.tracker.markers = MarkerTracker()
         self.tracker.visible = self.tracker.tracks = ()
 
-    def observe(self, rgb, now, tempo=None, pause=""):
-        if self.last is not None and now-self.last < 1/6-1e-8 and not (pause and not self.paused):
+    def observe(self, rgb, now, tempo=None, pause="", *, paced=False):
+        if not paced and self.last is not None and now-self.last < ANALYSIS_INTERVAL-1e-8 and not (pause and not self.paused):
             return
         self._live.clear()
         started = time.perf_counter()
@@ -338,6 +365,8 @@ class MatchPatterns:
         self.follow_shots(touch,now,bool(pause or changed or offline),
                           pause in ("Di luar lapangan","Dugaan replay","Transisi kamera"))
         self.head_shot(header)
+        self.follow_results(now,bool(pause or changed or offline))
+        self.follow_mistakes(touch,now,bool(pause or changed or offline))
         self.defense.follow_shots(self.shots.done,now)
         self.boxes.observe(self.tracker,self.possession.history[-1],now,pause or offline)
         self.chances.observe(self,now,both and not pause)
@@ -362,6 +391,8 @@ class MatchPatterns:
         self.defense.clear_tracks()
         self.attacks.interrupt(now)
         self.shots.observe(now,None,None,None,True)
+        self.results.observe(now,None,False,self.shots.done,None,True)
+        self.mistakes.clear()
         self.headers.clear()
         self.holder.observe(now,None,stop=True)
         self.quality.append((now,False,False,False,"Video tidak terlihat"))
@@ -380,6 +411,32 @@ class MatchPatterns:
             spots = [view.ground(x,y) for x,y,near in getattr(body.ball,"airborne",()) if not near]
             self.shots.flying(now,[(float(q[0]),float(q[1])) for q in spots if q],
                               self.tracker.direction if sure else None)
+
+    def follow_results(self,now,stop):
+        """Watch the ball after a shot, and whether it is at the keeper."""
+        sample,body = self.possession.history[-1],self.tracker.body
+        point,held,near = None,False,False
+        if sample.seen and sample.absolute is not None and not stop:
+            point = sample.absolute,sample.lateral
+            view = getattr(getattr(body,"pitch",None),"view",None)
+            ball = body.ball.point if body else None
+            if view and isinstance(ball,tuple):
+                keeper = find_keeper(view,getattr(body,"people",()))
+                if keeper is not None:
+                    held,near = at_body(ball,keeper),beside(ball,keeper)
+        self.results.observe(now,point,held,self.shots.done,self.tracker.direction,stop,near)
+
+    def follow_mistakes(self,touch,now,stop):
+        """Where everybody stands, for balls lost at the back and free attackers."""
+        sample,mode,body = self.possession.history[-1],self.tracker.orientation,self.tracker.body
+        sure = self.tracker.teams and (mode.manual or (mode.settled and not mode.conflict))
+        view = getattr(getattr(body,"pitch",None),"view",None)
+        ball = (sample.absolute,sample.lateral) if sample.seen and sample.absolute is not None else None
+        players,people = [],[]
+        if view and ball and not stop:
+            players = [(i,*p) for i,x,y in self.tracker.feet() if (p:=view.ground(x,y))]
+            people = [p for x,y,_,h,*_ in getattr(body,"people",()) if (p:=view.ground(x,y+.46*h))]
+        self.mistakes.observe(now,touch,ball,players,people,self.tracker.direction if sure else None,stop)
 
     def find_header(self,now,stop):
         body = self.tracker.body

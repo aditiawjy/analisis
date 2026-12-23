@@ -91,6 +91,15 @@ class SituationTests(unittest.TestCase):
         self.assertEqual(s.update(b,2.).title,"A")
         self.assertEqual(s.update(b,3.6).title,"B")
 
+    def test_new_control_and_loose_ball_replace_old_attack(self):
+        ui = Situation()
+        self.samples[0].absolute,self.samples[0].owner = 90.,0
+        ui.update(read(self.p,10),10)
+        self.samples[0].owner = 1
+        self.assertEqual(ui.update(read(self.p,10.1),10.1,immediate=True).team,1)
+        self.samples[0].owner,self.samples[0].reason = -1,"Bola bebas"
+        self.assertEqual(ui.update(read(self.p,10.2),10.2).title,"BOLA BEBAS")
+
     def test_openness_sentence(self):
         row = dict(keterbukaan="Terbuka",skor_keterbukaan=72,arah_gerak="Dua arah",
                    tren_keterbukaan="Naik",keyakinan_keterbukaan="Sedang")

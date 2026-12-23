@@ -10,6 +10,8 @@ from peringatan import Warning as Advice, diagnose
 from player_tracker import visible_motion
 from chance_tracker import chance_text
 from situasi import Situation, openness_text, plain, read as read_situation
+from shot_result import result_text
+from defense_grade import defence_grades, grade_text
 
 CAMERA_FILE = Path(__file__).with_name("kamera_saba.txt")
 
@@ -96,8 +98,7 @@ def draw_defense(frame,defense,now):
         cv2.ellipse(frame,center,(12,6),0,0,360,(255,69,69),2,cv2.LINE_AA)
 
 
-def defense_text(defense,names,now,short=False):
-    """Four counts; short keeps only the one that covers the others."""
+def defense_text(defense,names,now):
     names = tuple(names)
     rows = []
     for kind,title in (("ball","Bola melewati garis bek"),("dribble","Bek dilewati (giring)"),("pass","Garis ditembus umpan"),
@@ -109,13 +110,14 @@ def defense_text(defense,names,now,short=False):
             numbers = [("—" if n is None else str(n))+(f" (+{m}?)" if m else "")
                        for n,m in zip(values,possible)]
             groups.append(name+" "+" / ".join(numbers))
-        if short:
-            # The narrowest window must still show both teams completely.
-            return "Bola lewat bek (30/60 d)  "+"  |  ".join(groups)
         rows.append(title+" (30 d / 60 d)    "+"    |    ".join(groups))
     if any("?" in row for row in rows):
         rows[0] += "    +? indikasi"
     return "\n".join(rows)
+
+
+LEGEND = """Kotak = pemain   ·   Panah = arah larinya   ·   TB = tanpa bola   ·   B = pegang bola
+Garis hijau = kotak penalti   ·   Garis putus-putus = pertahanan   ·   Lingkaran merah = bek dilewati"""
 
 
 def draw_penalty_players(frame,p,now):
@@ -251,10 +253,10 @@ def place_monitor(root, area):
     left, right = area["left"], area["left"] + area["width"]
     space = max(left, sw-right)
     width = min(760, max(550, space-48), sw-32)
-    height = min(sh-104, 390+round(width*.5625))
+    height = min(sh-104, 335+round(width*.5625))
     x = 14 if left >= sw-right else sw-width-16
     root.geometry(f"{width}x{height}+{x}+34")
-    root.minsize(560, 640)
+    root.minsize(560, 560)
 
 
 class CountDisplay:
@@ -276,12 +278,18 @@ class CountDisplay:
         return motion,False
 
 
+# Column titles of the table under the video: in full, and for a narrow window.
+TITLES = {False:("Tim dan arah","Bola masuk kotak","Tembakan","Tanpa bola di kotak","Tangkapan kiper"),
+          True:("Tim dan arah","Masuk kotak","Tembakan","Tanpa bola","Tangkapan kiper")}
+
+
 class Dashboard:
     def __init__(self, root, area, details):
         self.root, self.area = root, area
         self.mark = tk.BooleanVar(root, True)
         self.ball_overlay = BallOverlay()
         self.last_count = -1
+        self.last_entry = "belum ada"
         self.count_source = None
         self.count_display = CountDisplay()
         self.situation = Situation()
@@ -315,8 +323,6 @@ class Dashboard:
         self.warning = label(root,"",13,GOLD,True,anchor="w",justify="left")
         self.head = label(root,"",15,TEXT,True,anchor="w",justify="left")
         self.head.pack(fill="x", padx=16)
-        self.windows = label(root,"",13,MUTED,True,anchor="w")
-        self.windows.pack(fill="x",padx=16)
         self.hint = label(root, "Laporan 15 detik pertama sedang dikumpulkan.", 13, MUTED, anchor="w",justify="left",height=2)
         self.hint.pack(fill="x", padx=16, pady=(1, 9))
 
@@ -344,44 +350,48 @@ class Dashboard:
             status.pack(pady=(0,7))
             self.periods.append(status)
 
-        # Small windows leave lines out, so the full numbers are always here.
+        # The main window shows only the few numbers that matter; the rest is here.
         full = tk.Frame(details,bg=CARD)
         full.pack(side="bottom",fill="x",padx=16,pady=(10,0))
         self.full = label(full,"",13,TEXT,anchor="w",justify="left")
+        self.full.config(wraplength=720)          # long reasons go on the next line
         self.full.pack(fill="x",padx=12,pady=6)
+        self.stats = label(full,"",13,MUTED,anchor="w",justify="left")
+        self.stats.pack(fill="x",padx=12,pady=(0,6))
+        label(full,LEGEND,13,MUTED,anchor="w",justify="left").pack(fill="x",padx=12,pady=(0,6))
 
-        self.stats = label(root, "", 13, MUTED, anchor="w",justify="left",height=4)
-        self.stats.pack(side="bottom",fill="x",padx=16,pady=4)
-        self.ball_entries = label(root,"",13,GOLD,True,anchor="w",justify="left",height=4)
-        self.ball_entries.pack(side="bottom",fill="x",padx=16,pady=2)
-        self.penalty = label(root,"",13,TEXT,anchor="w",justify="left",height=3)
-        self.penalty.pack(side="bottom",fill="x",padx=16,pady=1)
-        self.defense = label(root,"",13,TEXT,True,anchor="w",justify="left",height=6)
-        self.defense.pack(side="bottom",fill="x",padx=16,pady=1)
+        self.note = label(root,"",13,MUTED,anchor="w")
+        self.note.pack(side="bottom",fill="x",padx=16,pady=(5,0))
         table = tk.Frame(root, bg=CARD)
-        table.pack(side="bottom", fill="x", padx=16)
+        table.pack(side="bottom", fill="x", padx=16, pady=(8,0))
+        self.titles = []
+        for i,title in enumerate(TITLES[False]):
+            table.columnconfigure(i,weight=1)
+            field = label(table,title,13,MUTED,anchor="center" if i else "w")
+            field.grid(row=0,column=i,sticky="ew",padx=(12,0) if not i else 4,pady=(6,0))
+            self.titles.append(field)
+        table.bind("<Configure>",lambda event:self.fit_titles(event.width))
         self.rows = []
-        for i, title in enumerate(("Tim dan arah serangan", "Lari maju", "Lari mundur", "Mengejar")):
-            table.columnconfigure(i, weight=2 if i==0 else 1, uniform="col")
-            label(table, title, 13, MUTED, anchor="w" if not i else "center").grid(
-                row=0,column=i,sticky="ew",padx=12,pady=(6,2))
-        for row, color in enumerate(("#50f5eb","#ffcb4a"),1):
+        for row,color in enumerate(("#50f5eb","#ffcb4a"),1):
             cells = []
-            for j in range(4):
-                field = label(table,"—",16,color if not j else TEXT,True,
-                              anchor="w" if not j else "center")
-                field.grid(row=row,column=j,sticky="ew",padx=12,pady=(0,5))
+            for j in range(5):
+                field = label(table,"—",17,color if not j else TEXT,True,anchor="center" if j else "w")
+                field.grid(row=row,column=j,sticky="ew",padx=(12,0) if not j else 0,pady=(0,5))
                 cells.append(field)
             self.rows.append(cells)
-        self.note = label(root,"",13,MUTED,anchor="w")
-        self.note.pack(side="bottom",fill="x",padx=16,pady=6)
+        self.moves = None
         self.preview = tk.Label(root, bg="#080f19", bd=0, highlightthickness=0)
         self.preview.pack(fill="both",expand=True,padx=16)
         self.blocked = False
         self.notice = ""
         self.last_update = -1
         self.compact = False
-        self.tight = False
+
+    def fit_titles(self,width):
+        """Shorter column titles in a narrow window."""
+        for field,title in zip(self.titles,TITLES[width<640]):
+            if field.cget("text")!=title:
+                field.config(text=title)
 
     def attach(self, patterns, configure, swap, reset):
         self.patterns = patterns
@@ -439,7 +449,7 @@ class Dashboard:
             lines.append(f"Laporan {r['waktu']}   {text if len(text)<=72 else text[:70]+'…'}")
         if minute:
             lines.insert(0,"Ringkasan 1 menit:  "+minute.split("\n")[-1].split(" | ")[0])
-        self.stats.config(text="\n".join(lines[:1] if self.compact else lines),height=1 if self.compact else 4)
+        self.stats.config(text="\n".join(lines))
 
     def refresh(self, tempo, now):
         p = self.patterns
@@ -454,52 +464,22 @@ class Dashboard:
                                          f" | YOLO tambahan {extra:.1f}/d | Bola: {method}")
         self.yolo_status.config(text=yolo_status(p.tracker,now),
                                 fg="#ff7777" if p.tracker.offline else MUTED)
-        engine = self.ball_line()
         span = p.samples[-1][0]-p.samples[0][0] if p.samples else 0
         compact = self.root.winfo_height() < 860
         if compact != self.compact:
             self.compact = compact
-            self.stats.config(height=1 if compact else 4)
-            self.defense.config(height=3 if compact else 6)
-            self.controls.pack_configure(pady=(3,4) if compact else (9,12))
+            self.controls.pack_configure(pady=(6,6) if compact else (9,12))
             self.hint.pack_configure(pady=(0,3) if compact else (1,9))
-            self.note.pack_configure(pady=2 if compact else 6)
-            self.root.update_idletasks()
-        tight = self.root.winfo_height() < 740
-        if tight != self.tight:
-            self.tight = tight
-            self.ball_entries.config(height=3 if tight else 4)
-            if tight:
-                self.stats.pack_forget()
-                self.note.pack_forget()
-            else:
-                self.stats.pack(side="bottom",fill="x",padx=16,pady=4,before=self.ball_entries)
-                self.note.pack(side="bottom",fill="x",padx=16,pady=2 if compact else 6,before=self.preview)
             self.root.update_idletasks()
         if not self.blocked:
-            readings = {sec:p.openness(sec) for sec in self.spans}
-            main = readings[60]
+            main = p.openness(60)
             state = main["keterbukaan"]
-            score = main["skor_keterbukaan"]
             color = {"Terbuka":MINT,"Sedang":GOLD,"Tertutup":"#ff8894"}.get(state,TEXT)
             self.head.config(text=openness_text(main,span),fg=color,
                              wraplength=max(490,self.root.winfo_width()-38))
-            self.windows.config(text="   ·   ".join(f"{sec} dtk: {r['keterbukaan'].lower()}" for sec,r in readings.items()))
-            now_reading = self.situation.update(read_situation(p,now,self.names),now)
-            tint = {"serang":MINT,"mungkin":GOLD,"bangun":TEXT}.get(now_reading.level,MUTED)
-            self.now_title.config(text=now_reading.title,fg=tint,
-                                  font=("Segoe UI",-19 if compact or len(now_reading.title)>32 else -24,"bold"))
             text,strength = chance_text(p,[self.named(t) for t in p.tracker.teams or ("Tim A","Tim B")],now)
             self.chance.config(text=text,fg={"TINGGI":MINT,"SEDANG":GOLD,"RENDAH":TEXT}.get(strength,MUTED))
-            self.now_text.config(text=now_reading.detail+("  "+self.notice if self.notice else ""),
-                                 wraplength=max(470,self.root.winfo_width()-60))
-        if p.tracker.body:
-            camera = p.tracker.body.pitch
-            engine = "Kamera "+("16" if camera.wide else "15/20")+" · "+engine
-        if p.tracker.offline:
-            engine = "YOLO terputus"
-            self.chance.config(text="PELUANG GOL dijeda selama pemulihan YOLO",fg="#ff7777")
-        self.engine.config(text=engine,fg="#ff7777" if p.tracker.offline else MUTED)
+        self.sync_play(now)
         self.warn(now)
         if not self.details.winfo_viewable():
             return
@@ -516,12 +496,48 @@ class Dashboard:
                 state,color = "Data kurang",MUTED
             cell.config(text="Jeda" if p.paused else state,fg=color)
 
+    def sync_play(self,now):
+        """Update the ball state and headline together with every preview frame."""
+        p = self.patterns
+        engine = self.ball_line()
+        compact = self.compact
+        if not self.blocked:
+            sample = p.possession.history[-1] if p.possession.history else None
+            evidence = (engine, sample.owner if sample else -1)
+            changed = evidence!=getattr(self,"play_evidence",None)
+            self.play_evidence = evidence
+            now_reading = self.situation.update(read_situation(p,now,self.names),now,immediate=changed)
+            tint = {"serang":MINT,"mungkin":GOLD,"bangun":TEXT}.get(now_reading.level,MUTED)
+            self.now_title.config(text=now_reading.title,fg=tint,
+                                  font=("Segoe UI",-19 if compact or len(now_reading.title)>32 else -24,"bold"))
+            self.now_text.config(text=now_reading.detail+("  "+self.notice if self.notice and p.paused!="Turun minum" else ""),
+                                 wraplength=max(470,self.root.winfo_width()-60))
+        if p.tracker.body:
+            camera = p.tracker.body.pitch
+            engine = "Kamera "+("16" if camera.wide else "15/20")+" · "+engine
+        if p.tracker.offline:
+            engine = "YOLO terputus"
+            self.chance.config(text="PELUANG GOL dijeda selama pemulihan YOLO",fg="#ff7777")
+        self.engine.config(text=engine,fg="#ff7777" if p.tracker.offline else MUTED)
+
     def ball_line(self):
         p = self.patterns
         if p.paused or not p.tracker.body:
             return "Jeda" if p.paused else "Bola tidak dibaca"
         ball = p.tracker.body.ball
         if ball.measured:
+            sample = p.possession.history[-1] if p.possession.history else None
+            if sample and sample.seen and sample.time==p.last and len(p.tracker.teams)==2:
+                if sample.owner>=0:
+                    return "Kontrol "+self.named(p.tracker.teams[sample.owner])
+                if sample.screen_owner>=0:
+                    return "Perkiraan kontrol "+self.named(p.tracker.teams[sample.screen_owner])
+                if sample.reason in ("Diperebutkan","Bola bebas"):
+                    return sample.reason
+                if ball.confidence>=.8 and (not sample.mapped or sample.pending_team>=0):
+                    near = p.ball_touch()
+                    if near is not None:
+                        return "Bola dekat "+self.named(p.tracker.teams[near])+" (belum pasti)"
             return "Bola terlihat"
         if ball.point is not None:
             return "Bola perkiraan" if ball.method=="Prediksi" else "Kandidat bola"
@@ -534,6 +550,9 @@ class Dashboard:
             remaining = max(0,int(tracker.recovery.retry_at-now+.999))
             status = f"Coba lagi dalam {remaining} detik" if remaining else "Coba lagi saat video aktif"
             text = f"Pelacakan bola terhenti. {status}. Statistik sebelumnya tersimpan."
+        elif self.patterns.paused=="Turun minum":
+            self.advice = Advice()
+            text = ""
         else:
             text = self.advice.update(diagnose(self.patterns,now,self.covered,self.area["width"]),now)
         self.warning.config(fg="#ff7777" if tracker.offline else GOLD)
@@ -553,22 +572,42 @@ class Dashboard:
         code = self.names.get(team)
         return code if code else team
 
-    def update_penalty(self,now):
+    def update_numbers(self,now):
+        """The table under the video, and every other number in the detail window."""
         p = self.patterns
-        entries = p.entries.stats(now)
+        entries,shots = p.entries.stats(now),p.shots.stats(now)
         names = {key:self.named(team) for key,team in zip(("a","b"),p.tracker.teams or ("Tim A","Tim B"))}
-        attacks = attack_text({**p.attacks.stats(now),**p.shots.stats(now),**p.headers.stats(now)},names.values())
-        self.defense.config(text=attacks+"\n"+defense_text(p.defense,names.values(),now,self.compact))
-        groups = []
-        for key,name in (*names.items(),("total","Gabungan")):
-            seen = p.entries.observed.values() if key=="total" else [p.entries.observed[key]]
-            numbers = []
-            for window,span in (("30s",30),("60s",60),("laga",float("inf"))):
-                count = sum(entries[f"bola_masuk_serangan_{side}_{window}"]
-                            for side in "ab" if key=="total" or side==key)
-                known = any(t is not None and 0<=now-t<span for t in seen)
-                numbers.append(str(count) if count or known else "—")
-            groups.append(name+"  "+" / ".join(numbers))
+        minute = p.boxes.stats(60,now)
+
+        def entered(key,window,span):
+            """A dash, not zero, while nothing could be seen for that team."""
+            sides = "ab" if key=="total" else key
+            count = sum(entries[f"bola_masuk_serangan_{side}_{window}"] for side in sides)
+            known = any(t is not None and 0<=now-t<span for t in map(p.entries.observed.get,sides))
+            return str(count) if count or known else "—"
+
+        def value(field,key,window=minute):
+            number = window[field+"_"+key]
+            return "—" if number=="" else str(number)
+
+        def free(key):
+            tb,least = value("tanpa_bola_di_kotak",key),value("minimal_tanpa_bola",key)
+            if least!=tb:
+                return "≥"+least
+            if tb=="0" and value("di_kotak",key)=="1" and any(
+                    role=="tidak_pasti" and team==int(key=="b") for team,_,_,role in p.boxes.marks):
+                return "?"
+            return tb
+
+        windows = ("30s",30),("60s",60),("laga",float("inf"))
+        found = p.results.stats(now,p.shots.done)
+        for key,cells in zip("ab",self.rows):
+            inside = value("di_kotak",key)
+            saved = found[f"tembakan_ditangkap_{'b' if key=='a' else 'a'}_laga"]     # the other team shot
+            texts = (entered(key,*windows[-1]),str(shots[f"tembakan_{key}_laga"]),
+                     inside if inside in ("—","0") else f"{free(key)} dari {inside}",str(saved))
+            for cell,text in zip(cells[1:],texts):
+                cell.config(text=text)
         last = "belum ada"
         if p.entries.events:
             stamp,team = p.entries.events[-1]
@@ -576,46 +615,43 @@ class Dashboard:
             who = names["b" if team=="a" else "a"] if kind=="sendiri" else names[team]
             text = {"serangan":"serangan","sendiri":"di kotak sendiri, bukan serangan","tak_pasti":"belum pasti serangan"}[kind]
             last = f"{who}, {max(0,int(now-stamp))} detik lalu ({text})"
+        self.last_entry = last
+        if not self.details.winfo_viewable():
+            return
         if p.entries.waiting:
             last += f"  ·  {len(p.entries.waiting)} menunggu arah serangan"
+        totals = {**p.attacks.stats(now),**shots,**p.headers.stats(now),**p.mistakes.stats(now)}
+        attacks = attack_text(totals,names.values())
+        attacks += "\n"+"\n".join(f"Hasil tembakan {name}:  {result_text(found,key)}" for key,name in names.items())
+        groups = [name+"  "+" / ".join(entered(key,*w) for w in windows)
+                  for key,name in (*names.items(),("total","Gabungan"))]
         origin = "Kotak sendiri (total)  "+", ".join(
             f"{name} {entries[f'bola_masuk_sendiri_{key}_laga']}" for key,name in names.items())
-        unsure = entries["bola_masuk_tak_pasti_a_laga"]+entries["bola_masuk_tak_pasti_b_laga"]
-        if unsure:
+        if entries["bola_masuk_tak_pasti_a_laga"]+entries["bola_masuk_tak_pasti_b_laga"]:
             origin += "  ·  Belum pasti  "+", ".join(
                 name+" "+"/".join(str(entries[f"bola_masuk_tak_pasti_{key}_{w}"])
                                   for w in ("30s","60s","laga"))
                 for key,name in names.items())
-        balls = "BOLA MASUK TERKONFIRMASI  (30 detik / 1 menit / total)\n"+"     |     ".join(groups)+"\nTerakhir: "+last
-        self.ball_entries.config(text=balls+("" if self.tight else "\n"+origin))
+        balls = "BOLA MASUK TERKONFIRMASI  (30 detik / 1 menit / total)\n"+"     |     ".join(groups)+"\nTerakhir: "+last+"\n"+origin
         short = p.boxes.stats(30,now)
-        minute = p.boxes.stats(60,now)
-        inside,moved,free,unsure = [],[],[],[]
-        for key,team in zip(("a","b"),p.tracker.teams or ("Tim A","Tim B")):
-            name = self.named(team)
-            def value(field,window=minute):
-                number = window[field+"_"+key]
-                return "—" if number=="" else str(number)
-            tb = value("tanpa_bola_di_kotak")
-            minimum = value("minimal_tanpa_bola")
-            if minimum!=tb:
-                tb = "≥"+minimum
-            elif tb=="0" and value("di_kotak")=="1" and any(
-                    role=="tidak_pasti" and team==int(key=="b") for team,_,_,role in p.boxes.marks):
-                tb = "?"
-            inside.append(name+(" belum terlihat" if value("di_kotak")=="—" else
-                                f" {value('di_kotak')} ({tb} tanpa bola, {value('bek_lawan')} bek)"))
-            moved.append(f"{name} {value('pemain_masuk',short)} / {value('pemain_masuk')}")
-            free.append(f"{name} {value('masuk_tanpa_bola',short)} / {value('masuk_tanpa_bola')}")
-            unsure.append(value("masuk_tidak_pasti"))
+        inside,moved,alone = [],[],[]
+        for key,name in names.items():
+            inside.append(name+(" belum terlihat" if value("di_kotak",key)=="—" else
+                                f" {value('di_kotak',key)} ({free(key)} tanpa bola, {value('bek_lawan',key)} bek)"))
+            moved.append(f"{name} {value('pemain_masuk',key,short)} / {value('pemain_masuk',key)}")
+            alone.append(f"{name} {value('masuk_tanpa_bola',key,short)} / {value('masuk_tanpa_bola',key)}")
+        unsure = [value("masuk_tidak_pasti",key) for key in names]
         players = ("Pemain di kotak lawan sekarang:  "+"   |   ".join(inside)
                    +"\nPemain masuk kotak (30 detik / 1 menit):  "+"   |   ".join(moved)
-                   +"\nMasuk tanpa bola (30 detik / 1 menit):  "+"   |   ".join(free)
+                   +"\nMasuk tanpa bola (30 detik / 1 menit):  "+"   |   ".join(alone)
                    +("   ·   belum pasti "+" dan ".join(unsure) if any(u not in ("0","—") for u in unsure) else ""))
-        self.penalty.config(text=players)
-        if self.details.winfo_viewable():
-            self.full.config(text="\n\n".join((attacks+"\n"+defense_text(p.defense,names.values(),now),
-                                               players,balls+"\n"+origin)))
+        m,estimated = self.moves or (None,False)
+        runs = "Lari maju / mundur / mengejar:  "+"   |   ".join(
+            name+" "+(("~" if estimated else "")+" / ".join(str(getattr(m,k)[i]) for k in ("forward","back","chase"))
+                      if m else "—") for i,name in enumerate(names.values()))
+        grades = "\n".join(map(grade_text,names.values(),defence_grades(totals)))
+        self.full.config(text="\n\n".join((grades,attacks+"\n"+defense_text(p.defense,names.values(),now),
+                                           players+"\n"+runs,balls)))
 
     def team_title(self,i):
         team = self.patterns.tracker.teams[i]
@@ -626,8 +662,7 @@ class Dashboard:
         p = self.patterns
         mode = p.tracker.orientation
         uncertain = mode.conflict and not mode.manual
-        if uncertain:
-            m = None
+        self.moves = None if uncertain or not m else (m,estimated)
         for i,cells in enumerate(self.rows):
             name = f"Tim {i+1}"
             if p.tracker.teams:
@@ -639,35 +674,26 @@ class Dashboard:
                 else:
                     name = f"{self.team_title(i)} {arrow}"
             cells[0].config(text=name)
-            for j,key in enumerate(("forward","back","chase"),1):
-                prefix = "~" if estimated else ""
-                cells[j].config(text=prefix+str(getattr(m,key)[i]) if m else "—")
-        note = ("Kotak = pemain   ·   Panah = arah larinya"
-                if m else "Gerakan belum terbaca, kedua tim harus terlihat")
-        if not self.mark.get() and m:
-            note = "Penanda disembunyikan, hitungan tetap jalan"
+        note,color = f"Terakhir masuk kotak: {self.last_entry}",MUTED
+        shot = p.results.latest(p.samples[-1][0]) if p.samples and p.tracker.teams else None
+        if shot:
+            note = f"Tembakan {self.named(p.tracker.teams[int(shot[0]=='b')])}: {shot[1]}"
         if not p.tracker.teams:
-            note = "Mengenali warna kaus. Klik Atur tim kalau warnanya salah."
-        if self.mark.get() and not p.paused and p.tracker.body and p.tracker.body.pitch.outline:
-            note = "Garis hijau = kotak penalti   ·   TB = tanpa bola   ·   B = pegang bola"
-        if estimated:
-            note = "Tanda ~ berarti angka dari hitungan terakhir"
-        if self.mark.get() and p.defense.lines and not estimated and not self.blocked:
-            note = "Garis putus-putus = pertahanan   ·   Lingkaran merah = bek dilewati"
-            if p.defense.estimated:
-                note = "Garis tipis = perkiraan   ·   Lingkaran merah = bek dilewati"
-            if p.tracker.body.pitch.outline:
-                note += "   ·   TB = tanpa bola"
-        self.note.config(text=note,fg=MUTED if m and not estimated else GOLD)
+            note,color = "Mengenali warna kaus. Klik Atur tim kalau warnanya salah.",GOLD
+        elif uncertain:
+            note,color = "Arah serangan belum pasti. Hitungan bisa tertunda.",GOLD
+        self.note.config(text=note,fg=color)
 
     def draw(self, rgb, tempo, now=None):
         if now is None:
             now = time.monotonic()
         if now-self.last_update>=.25:
             self.refresh(tempo,now)
+            self.update_numbers(now)
             self.last_update=now
+        else:
+            self.sync_play(now)
         p = self.patterns
-        self.update_penalty(now)
         teams = p.tracker.markers.update(rgb, now, p.tracker, p.last)
         movement, arrows = visible_motion(teams, p, now)
         source = (p.tracker.markers,p.tracker.teams,p.tracker.direction,p.paused,self.mark.get())

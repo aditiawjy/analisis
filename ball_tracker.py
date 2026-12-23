@@ -52,7 +52,8 @@ def surface_rejection(rgb,x,y,spot,stationary):
 def candidates(rgb, rows, raw, airborne=None):
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
     bright = cv2.subtract(gray, cv2.blur(gray,(13,13)))
-    white = cv2.min(cv2.min(rgb[:,:,0],rgb[:,:,1]),rgb[:,:,2])
+    red,green,blue = cv2.split(rgb)
+    white = cv2.min(cv2.min(red,green),blue)
     mask = ((bright > 12) & (white > 104)).astype(np.uint8)
     mask[:42] = mask[320:] = 0
     for x,y,w,h,_ in rows:
@@ -311,9 +312,13 @@ class BallTracker:
             if flow and accepted(flow) and (verify is None or verify(*flow[:2])):
                 options.append(flow)
             elif (local_search and prediction is not None and self.trail
-                  and now-self.seen<=.5 and self.confidence>=.3):
-                # This is a visual measurement, not a second independent YOLO vote.
-                options.extend(o for o in local_search(prediction) if accepted(o))
+                  and now-self.seen<=.5 and (self.confidence>=.3 or len(self.trail)>=3)):
+                # On a change of direction also check the last camera-corrected
+                # position. Only classifier-confirmed points can resume the track.
+                nearby = [o for o in local_search(prediction) if accepted(o)]
+                if not nearby and 18<distance(*self.trail[-1])<48 and now-self.seen<=.32:
+                    nearby = [o for o in local_search(self.trail[-1]) if accepted(o)]
+                options.extend(nearby)
             if search and not any(sc>=threshold and distance(x,y)<36 for x,y,sc in options):
                 center = prediction[0] if prediction is not None and now-self.seen<=.35 else None
                 # Aim the existing zoom pass at the strongest candidate just

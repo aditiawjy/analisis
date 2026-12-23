@@ -31,6 +31,7 @@ class Sample:
     lateral: float | None = None
     identity: int | None = None
     pending_team: int = -1
+    screen_owner: int = -1
     passed: bool = False
     confirmed_at: float | None = None
     foot_offset: tuple | None = None
@@ -133,6 +134,7 @@ class PossessionTracker:
                   f"{key}_{team}" for key in keys for team in ("a","b"))
 
     def __init__(self, our_direction=None):
+        self.screen_touch = None
         self.our_direction = our_direction
         self.history = deque()
         self.carrier = self.pending = self.last_ball = self.control = None
@@ -156,6 +158,7 @@ class PossessionTracker:
         s = Sample(now,dt)
         if self.our_direction or tracker.orientation.manual or (tracker.orientation.confirmed and not tracker.orientation.conflict):
             s.direction = tracker.direction
+        previous_touch,self.screen_touch = self.screen_touch,None
         self.carrier = None
         if body:
             ball,view = body.ball,body.pitch.view
@@ -167,13 +170,28 @@ class PossessionTracker:
             pos = view.ground(*ball.point) if s.seen and view else None
             if pos:
                 s.absolute,s.lateral = pos
-            if (view is None and s.seen and getattr(ball,"corroborated",False) is True
+            if (pos is None and dt and s.seen and s.confidence>=.8
                     and tracker.teams and tracker.visible and all(tracker.visible)):
+                # A screen-only estimate has no field coordinates. Never feed it
+                # into attack, turnover or territorial possession counters.
                 points = [(i,x,y) for i,group in enumerate(tracker.visible) for x,y in group]
                 heights = {xy:h for xy,(_,h) in body.sizes.items()}
                 near = nearby_team(ball.point,points,heights)
                 if near is not None:
                     s.reason = "Dekat "+tracker.teams[near]
+                    bx,by = ball.point
+                    feet = [(hypot(bx-x,by-y-.46*h)/h,x,y,h)
+                            for i,x,y in points if i==near and (h:=heights.get((x,y),0))>0]
+                    distance,x,y,h = min(feet)
+                    identity = body.ids.get((x,y))
+                    if identity is not None and distance<=.38:
+                        offset = ((bx-x)/h,(by-y)/h-.46)
+                        self.screen_touch = (now,near,identity,offset)
+                        if previous_touch:
+                            t,team,player,(u,v) = previous_touch
+                            if (0<now-t<=.25 and team==near and identity==player
+                                    and hypot(offset[0]-u,offset[1]-v)<=.22):
+                                s.screen_owner = near
             if view and tracker.teams and tracker.visible and all(tracker.visible):
                 players = [(i,x,y,p) for i,x,y in tracker.feet() if (p:=view.ground(x,y))]
                 identities = {(x,y+.46*body.sizes[x,y][1]):identity
@@ -188,6 +206,10 @@ class PossessionTracker:
                         self.confirm_pass(s,tracker.direction)
                         if self.history:
                             first = self.history[-1]
+                            if (len(self.history)>=2 and not first.seen and 0<first.dt<=.22
+                                    and first.reason=="Tidak diketahui" and s.identity is not None
+                                    and self.history[-2].identity==s.identity):
+                                first = self.history[-2]
                             if (first.pending_team==s.owner and first.owner<0 and first.dt
                                     and first.absolute is not None and 0<s.time-first.time<=.45
                                     and hypot(s.absolute-first.absolute,s.lateral-first.lateral)
@@ -257,6 +279,7 @@ class PossessionTracker:
                 or (len(self.pending)>2 and self.pending[2] is not None and identity!=self.pending[2])):
             self.pending = (i,s.time,identity)
             s.pending_team = i
+            s.identity = identity
             return
         self.pending = (i,s.time)
         self.carrier = (x,y)
@@ -293,13 +316,22 @@ class PossessionTracker:
         if not 3<=length<=32*(s.time-prev.time):
             return
         flight = []
+        gap = None
         for r in reversed(self.history):
             if r is prev:
                 break
+            # Allow one missed frame only when measured flight on both sides
+            # supports the same pass. Never award time for an unseen ball.
+            if (not r.seen and not gap and 0<r.dt<=.22 and flight
+                    and r.reason in ("Tidak diketahui","Bola bebas") and r.owner<0):
+                gap = r
+                continue
             if (not r.dt or not r.seen or not r.mapped or r.absolute is None
                     or (r.reason!="Bola bebas" and r.pending_team!=s.owner)):
                 return
             flight.append(r)
+        if gap and (flight[-1].time>=gap.time or s.time-prev.time>.95):
+            return
         # Require a coherent path between the passer and receiver, not a jump.
         last = 0.
         for r in reversed(flight):

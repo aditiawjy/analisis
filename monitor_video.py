@@ -20,10 +20,11 @@ import imageio_ffmpeg
 import mss
 import numpy as np
 from dashboard import BallOverlay, StableLabel, draw_ball, show_frame
-from match_patterns import MatchPatterns, minute_summary
+from match_patterns import ANALYSIS_INTERVAL, MatchPatterns, minute_summary
 from situasi import openness_text, plain
 import ringkasan
 from chance_tracker import GoalWatch, goal_text
+from defense_grade import defence_grades
 from scoreboard_reader import TEAM_CODES, BoardReader, LayoutFinder, board_crops, kit_order, load_profile, misread
 from scoreboard_reader import read_clock as read_board_clock
 
@@ -109,17 +110,18 @@ class ShotCounts:
         return True
 
 
-def next_delay(elapsed_ms, covered, due_ms):
-    """Milliseconds to wait before the next picture; due_ms until one is analysed.
+class LiveCadence:
+    """Schedule capture starts on the same clock, including grab and render time."""
+    def __init__(self):
+        self.deadline = None
 
-    A picture taken just before it is due is read for nothing and delays the
-    one that counts. Only quick, uncovered reading has room for extra ones.
-    """
-    rest = (120 if covered else 50)-elapsed_ms
-    if covered or rest<=0:
-        # The Windows clock moves in steps of about 16 ms.
-        rest = max(rest, due_ms+10)
-    return max(1, round(rest))
+    def delay(self, started, finished):
+        if self.deadline is None or abs(started-self.deadline)>=ANALYSIS_INTERVAL:
+            self.deadline = started
+        self.deadline += ANALYSIS_INTERVAL
+        # Recover normal capture jitter gradually. Never replay missed frames.
+        target = max(started+.065,self.deadline)
+        return max(1,round(1000*(target-finished)))
 
 
 def blurred_gray(screenshot, is_rgb=False):
@@ -1218,6 +1220,9 @@ class ReportClock:
             entries = self.patterns.entries.stats(end)
             entries.update(self.patterns.attacks.stats(end))
             entries.update(self.patterns.shots.stats(end))
+            entries.update(self.patterns.results.stats(end,self.patterns.shots.done))
+            entries.update(self.patterns.mistakes.stats(end))
+            entries.update({f"pertahanan_{key}_laga":word for key,(word,_) in zip("ab",defence_grades(entries))})
             entries.update(self.patterns.headers.stats(end))
             entries.update(self.patterns.chances.stats(end))
             row.update(entries)
@@ -1371,6 +1376,8 @@ class AnalysisLogger:
         recent_goals = score_tracker.recent_goals() if score_tracker else 0
         adv_level = advice_res[0] if advice_res and advice_res[0] else ""
         adv_score = advice_res[3] if advice_res else 0
+        if callable(player_values):
+            player_values = player_values()
         self._writer.writerow([
             time.strftime("%Y-%m-%d %H:%M:%S"),
             score_str,
@@ -1507,7 +1514,7 @@ def add_player_panel(root, dashboard=None, board=None):
 def update_analysis_labels(
     tempo, analyzer, tempo_label, pattern_label, advice_label,
     score, pan_px, pan_dx, player_motion, peak,
-    logger=None, score_tracker=None, players=None, rgb=None,
+    logger=None, score_tracker=None, players=None, rgb=None, paced=False,
 ):
     now = time.monotonic()
     pause = players[0].scene.observe(rgb,now,score,peak) if players and rgb is not None else ""
@@ -1535,11 +1542,16 @@ def update_analysis_labels(
     values = None
     if players is not None:
         patterns, panel = players
-        patterns.observe(rgb, now, tempo_index if level and level!="TERPUTUS" else None,pause)
+        patterns.observe(rgb, now, tempo_index if level and level!="TERPUTUS" else None,pause,paced=paced)
         if logger:
             logger.record_interval(patterns, now, score_tracker)
-        report, values = patterns.report()
-        panel.config(text=report)
+        if not paced or (panel.winfo_viewable() and now-getattr(panel,"last_report",-1)>=.3):
+            report, values = patterns.report()
+            panel.config(text=report)
+            panel.last_report = now
+        else:
+            # Only build the long report when the CSV writer needs this frame.
+            values = lambda: patterns.report()[1]
     if players and patterns.tracker.offline:
         advice_res = (None,"Potensi gol dijeda selama pemulihan YOLO","#bb2222","")
     elif players and patterns.summary(30)[0].startswith(("Tekanan","Terbuka","Sedang")):
@@ -2102,6 +2114,8 @@ def main():
             score_label.config(text=score_tracker.status_text())
             root.after(500 if pending_board else 1000, poll_board)
 
+        cadence = LiveCadence()
+
         def update():
             nonlocal previous, previous_pitch, was_large, place
             started = time.perf_counter()
@@ -2172,7 +2186,7 @@ def main():
                     tempo, analyzer, tempo_label, pattern_label, advice_label,
                     score, pan_px, pan_dx, player_motion, peak,
                     logger=logger, score_tracker=score_tracker, players=players,
-                    rgb=np.asarray(screenshot)[:, :, 2::-1],
+                    rgb=np.asarray(screenshot)[:, :, 2::-1], paced=True,
                 )
                 if recorder:
                     recorder.observe(np.asarray(screenshot)[:, :, 2::-1],frame_time,players[0],logger.match_number,
@@ -2183,10 +2197,7 @@ def main():
             previous = current
             previous_pitch = curr_pitch
             dashboard.draw(np.asarray(screenshot)[:, :, 2::-1], tempo, now=frame_time)
-            elapsed_ms = int((time.perf_counter() - started) * 1000)
-            last = players[0].last
-            due_ms = 0 if last is None else 1000 * (last + 1/6 - time.monotonic())
-            root.after(next_delay(elapsed_ms, source.covered, due_ms), update)
+            root.after(cadence.delay(started,time.perf_counter()),update)
 
         root.after(0, update)
         if stat_areas and tesseract:

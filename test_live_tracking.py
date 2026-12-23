@@ -46,3 +46,106 @@ class LiveTrackingTests(unittest.TestCase):
         self.assertIn("5.0 FPS",yolo_status(tracker,10.4))
         self.assertIn("Pulih 1",yolo_status(tracker,10.4))
         self.assertNotIn("5.0 FPS",yolo_status(tracker,12))
+
+    def test_interval_menu_needs_clock_and_ends_on_pitch(self):
+        from match_patterns import SceneFilter
+        from situasi import read
+        scene = SceneFilter()
+        frame = np.full((360,640,3),32,np.uint8)
+        frame[290:330] = 220
+        for now in (1,2,3):
+            self.assertNotEqual(scene.observe(frame,now,0,1),"Turun minum")
+        scene.clock_seen("44:46",3)
+        scene.observe(frame,4,0,1)
+        self.assertEqual(scene.observe(frame,5,0,1),"Turun minum")
+        self.assertEqual(read(NS(paused=scene.reason),5).title,"TURUN MINUM")
+        frame[:] = (50,140,40)
+        self.assertFalse(scene.observe(frame,6,0,1))
+
+    def test_pass_with_one_unseen_frame(self):
+        from possession_tracker import PossessionTracker, Sample
+        for reason,expected in (("Tidak diketahui",True),("Diperebutkan",False)):
+            tracker = PossessionTracker()
+            tracker.record(Sample(1,.1,True,True,0,absolute=10,lateral=25,identity=11,x=10))
+            left = Sample(1.1,.1,True,True,reason="Bola bebas",absolute=12,lateral=25)
+            gap = Sample(1.2,.1,reason=reason)
+            right = Sample(1.3,.1,True,True,reason="Bola bebas",absolute=16,lateral=25)
+            for item in (left,gap,right):
+                tracker.record(item)
+            end = Sample(1.4,.1,True,True,0,absolute=18,lateral=25,identity=22,x=18)
+            tracker.confirm_pass(end,1)
+            self.assertEqual(end.passed,expected)
+            self.assertEqual(gap.owner,-1)
+            self.assertEqual(left.owner,0 if expected else -1)
+            self.assertEqual(right.owner,left.owner)
+
+    def test_distinct_nearby_players_keep_boxes(self):
+        from player_tracker import MarkerTracker, Marker
+        tracker = MarkerTracker()
+        body = NS(ids={(112,120):2},sizes={})
+        tracker.boxes[0] = [Marker(100,120,0,identity=1),Marker(112,120,0,identity=2)]
+        tracker._correct(0,[(112,120)],{},.2,body)
+        self.assertEqual({m.identity for m in tracker.boxes[0]},{1,2})
+        tracker._correct(0,[(112,120)],{},.5,body)
+        self.assertEqual(len(tracker.boxes[0]),1)
+
+    def test_scheduled_analysis(self):
+        from monitor_video import LiveCadence
+        from match_patterns import ANALYSIS_INTERVAL
+        self.assertEqual(ANALYSIS_INTERVAL,.1)
+        self.assertEqual(LiveCadence().delay(0,.065),35)
+
+    def test_feet_search_includes_last_player(self):
+        image = np.full((360,640,3),(45,114,46),np.uint8)
+        rows = [(x,150,14,36,.8) for x in (100,200,300)]
+        for x,*_ in rows:
+            for dx in (-8,8):
+                cv2.circle(image,(x+dx,166),2,(230,230,230),-1)
+        check = BallCheck.__new__(BallCheck)
+        check.scores = lambda source,spots:[1 if x>280 else -1 for x,y in spots]
+        self.assertTrue(check.at_feet(image,rows,limit=3))
+
+    def test_proximity_label_does_not_credit_control(self):
+        from dashboard import Dashboard
+        from possession_tracker import Sample
+        sample = Sample(1,.1,True,False)
+        tracker = NS(teams=("Gelap","Kuning"),body=NS(ball=NS(measured=True,confidence=.9)))
+        p = NS(paused="",tracker=tracker,last=1,possession=NS(history=[sample]),ball_touch=lambda:0)
+        board = NS(patterns=p,named=lambda team:team)
+        self.assertIn("belum pasti",Dashboard.ball_line(board))
+        self.assertEqual(sample.owner,-1)
+        sample.reason = "Diperebutkan"
+        self.assertEqual(Dashboard.ball_line(board),"Diperebutkan")
+
+    def test_unmapped_control_requires_same_player_and_stops_on_cut(self):
+        from possession_tracker import PossessionTracker
+        p = PossessionTracker()
+        ball = NS(measured=True,confidence=.9,point=(100,110))
+        body = NS(ball=ball,shift=(0,0),pitch=NS(view=None),
+                  sizes={(100,100):(12,22),(180,100):(12,22)},ids={(100,100):5})
+        t = NS(body=body,teams=("A","B"),visible=[[(100,100)],[(180,100)]],
+               tracks=(),orientation=NS(manual=True),direction=1,ground_tracks={})
+        for time,identity,expected in [(1,5,-1),(1.1,6,-1),(1.2,6,0),(1.3,6,-1)]:
+            body.ids[100,100] = identity
+            p.observe(t,time,.1,time==1.3)
+            self.assertEqual(p.history[-1].screen_owner,expected)
+            self.assertEqual(p.history[-1].owner,-1)
+
+    def test_refine_off_center_ball(self):
+        image = np.full((360,640,3),(54,115,43),np.uint8)
+        cv2.circle(image,(200,150),2,(175,175,175),-1)
+        check = BallCheck.__new__(BallCheck)
+        check.scores = lambda source,spots:[.7 if (x,y)==(201,150) else .1 for x,y in spots]
+        self.assertEqual(check.near_track(image,(200,150)),[(201,150,.81)])
+
+    def test_far_touchline_player_requires_turf(self):
+        from vision_yolo import people
+        image = np.full((360,640,3),(54,115,43),np.uint8)
+        image[:89] = (90,90,90)
+        engine = Mock()
+        output = np.zeros((1,84,1),np.float32)
+        output[0,:5,0] = (320,228,7,14,.75)
+        engine.run.return_value = [output]
+        self.assertEqual(len(people(image,engine)),1)
+        image[:110] = (90,90,90)
+        self.assertFalse(people(image,engine))

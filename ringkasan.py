@@ -9,6 +9,8 @@ from html import escape
 from pathlib import Path
 
 from defense_tracker import verdict
+from shot_result import KINDS as RESULTS, result_text
+from defense_grade import grade
 
 FOLDER = Path(__file__).with_name("rekaman")
 KINDS = ("serangan","tak_pasti","sendiri")
@@ -62,6 +64,8 @@ def analyse(rows):
     entries = {key:banked[key]+current[key] for key in banked}
     attacks = [breakthrough(rows,k) for k in "ab"]
     shots = [shots_seen(rows,k) for k in "ab"]
+    results = [results_seen(rows,k) for k in "ab"]
+    grades = [grade_seen(rows,k) for k in "ab"]
 
     players = {}
     for field in ("pemain_masuk","masuk_tanpa_bola"):
@@ -81,7 +85,7 @@ def analyse(rows):
             name,_,seconds = part.rpartition(" ")
             pauses[name] = pauses.get(name,0)+(number(seconds.rstrip("d")) or 0)
     result = dict(names=names,start=rows[0]["waktu"],end=rows[-1]["waktu"],seconds=15*len(rows),
-                  runs=runs,entries=entries,attacks=attacks,shots=shots,moments=moments,players=players,minutes=minutes,scored=scored,
+                  runs=runs,entries=entries,attacks=attacks,shots=shots,results=results,grades=grades,moments=moments,players=players,minutes=minutes,scored=scored,
                   motion=sum(motion)/len(motion) if motion else 0,
                   control=sum(control)/len(control) if control else 0,
                   measured=measured,active=len(active),pauses=pauses,
@@ -108,6 +112,31 @@ def shots_seen(rows,k):
     return totals
 
 
+def grade_seen(rows,k):
+    """The verdict on the defence of team k and its reasons, or None in older logs."""
+    if f"bola_hilang_belakang_{k}" not in rows[0]:
+        return None
+    rival = "b" if k=="a" else "a"
+    def total(field):
+        found = last = 0
+        for row in rows:
+            n = int(number(row[field]) or 0)
+            found,last = found+(n-last if n>=last else n),n
+        return found
+    return grade(*map(total,(f"serangan_dicoba_{rival}",f"serangan_masuk_{rival}",f"tembakan_{rival}_laga",
+                             f"bola_hilang_belakang_{k}",f"lawan_bebas_di_kotak_{k}")))
+
+
+def results_seen(rows,k):
+    """What became of the shots, or None in older logs."""
+    if f"tembakan_tak_jelas_{k}_laga" not in rows[0]:
+        return None
+    ends = [row for row,after in zip(rows,rows[1:]) if any(
+        int(number(after[f"tembakan_{q}_laga"]) or 0)<int(number(row[f"tembakan_{q}_laga"]) or 0) for q in "ab")]
+    return result_text({f"tembakan_{kind}_{k}_laga":sum(int(number(row[f"tembakan_{kind}_{k}_laga"]) or 0)
+                                                        for row in ends+rows[-1:]) for kind in RESULTS},k)
+
+
 def breakthrough(rows,k):
     """Attacks tried, those reaching the box, and typical time and defenders."""
     if f"serangan_dicoba_{k}" not in rows[0]:
@@ -128,6 +157,9 @@ def breakthrough(rows,k):
 
 def defence_verdict(d):
     """Name the defence that lets attacks through, or say nothing."""
+    if all(d["grades"]):
+        return " ".join(f"Pertahanan {name} {word.lower()}: {', '.join(why)}."
+                        for name,(word,why) in zip(d["names"],d["grades"]) if word in ("KUAT","RAPUH"))
     texts = []
     for i,data in enumerate(d["attacks"]):
         state = verdict(*data) if data else ""
@@ -218,6 +250,8 @@ def section_html(d,index,many):
             ("Main bola di kotak sendiri",e["sendiri_a"],e["sendiri_b"]),
             ("Pemain masuk kotak lawan",show(p["pemain_masuk_a"]),show(p["pemain_masuk_b"])),
             ("Yang pasti masuk tanpa bola",show(p["masuk_tanpa_bola_a"]),show(p["masuk_tanpa_bola_b"]))]
+    if all(d["results"]) and all(d["shots"]) and any(n for n,_ in d["shots"]):
+        rows[2:2] = [("Hasil tembakan",*d["results"])]
     if all(d["shots"]):
         rows[2:2] = [("Tembakan yang terlihat",*(f"{n}{f' ({near} dari dekat)' if near else ''}" for n,near in d["shots"]))]
     if all(d["attacks"]):

@@ -111,11 +111,29 @@ Baris kuning bertanda ⚠ muncul kalau pembacaan buruk, beserta cara mengatasiny
 - Gol di papan skor dihitung sebagai tembakan kalau tembakannya tidak terlihat.
 - `gambar_per_detik` di CSV 15 detik: gambar yang dianalisis per detik, paling banyak sekitar 6. Angka kecil berarti komputer kewalahan.
 
-## Jendela kecil
+## Hasil tembakan
 
-- Tinggi di bawah 860: hitungan bek diringkas menjadi satu baris, "Bola lewat bek". Tanda (+1?) berarti indikasi.
-- Tinggi di bawah 740: laporan lama, keterangan penanda, dan "Kotak sendiri" juga disembunyikan.
-- Klik **Detail** untuk melihat semua angkanya.
+- Setelah tembakan, bola diikuti sampai 10 detik. Hasilnya: gol, ditangkap kiper, ditepis kiper, mental, melenceng, atau belum jelas.
+- **Gol** hanya dari papan skor. **Mental** berarti bola berbalik di depan gawang, tetapi tidak terlihat menyentuh kiper (bisa bek atau tiang).
+- **Belum jelas** sering muncul karena bola mudah hilang di dekat gawang. Bola yang hilang lalu muncul lagi di depan gawang tidak dianggap ditepis, karena bola yang melenceng juga mental dari dinding di belakang gawang.
+- **Ditangkap:** bola di tangan kiper tidak terlihat, jadi tangkapan baru terbaca saat kiper melemparnya keluar, biasanya 2 sampai 5 detik setelah tembakan.
+- Terlihat 10 detik di bawah video, lalu di **Detail**, halaman ringkasan, dan CSV (`tembakan_ditepis_a_laga` dan seterusnya).
+
+## Nilai pertahanan
+
+- **KUAT / BIASA / RAPUH** untuk tiap tim, dengan alasannya, di **Detail**, halaman ringkasan, dan CSV (`pertahanan_a_laga`). Perlu minimal 4 serangan lawan yang selesai; sebelum itu tertulis "belum cukup data".
+- **RAPUH** kalau minimal dua tanda ini ada: 70% serangan lawan masuk kotak, sering ditembak, sering kehilangan bola di belakang, atau sering membiarkan lawan bebas di kotak.
+- **KUAT** kalau paling banyak 40% serangan lawan masuk kotak dan tidak ada tanda di atas.
+- **Kehilangan bola di belakang:** tim memegang bola minimal 1 detik di sepertiga lapangan sendiri, lalu lawan merebutnya di sana.
+- **Lawan bebas:** tidak ada orang lain dalam jarak 4 meter dari penyerang di kotak, minimal 0,6 detik.
+- Nilainya untuk seluruh tim, bukan per pemain, dan bukan ramalan akan kebobolan.
+
+## Tabel di bawah video
+
+- Hanya total satu laga: bola masuk kotak lawan dan tembakan, ditambah pemain tanpa bola di kotak lawan saat ini ("2 dari 3" berarti 2 dari 3 pemain di kotak tidak memegang bola).
+- **Tangkapan kiper**: berapa kali kiper tim itu menangkap tembakan lawan. Bertambah saat kiper melempar bola keluar, dan hanya untuk tembakan yang tercatat, jadi angkanya jumlah minimal.
+- Tanda "—" berarti belum terbaca, bukan nol.
+- Klik **Detail** untuk angka lain: 30 detik dan 1 menit, bek dilewati, lari pemain, laporan lama, dan arti penanda.
 
 ## Pemegang bola
 

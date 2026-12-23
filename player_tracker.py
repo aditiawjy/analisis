@@ -175,7 +175,7 @@ class MarkerTracker:
         if (good.mean()<.35 and change.mean()>12) or change.mean()>45:
             return
         for j,(i,m) in enumerate(items):
-            if not good[j] and (good.sum()<3 or now-m.seen>.24):
+            if not good[j] and (good.sum()<3 or now-m.seen>.32):
                 continue
             x,y = dst[j] if good[j] else src[j]+delta
             if 3<x<637 and 36<y<324:
@@ -205,9 +205,15 @@ class MarkerTracker:
                 size = tuple(.4*a+.6*b for a,b in zip(size,nearest.size))
             corrected.append(Marker(x,y,now,speed,size,identity))
         for m in remaining:
-            if body and (now-m.seen>.45 or any(np.hypot(m.x-n.x,m.y-n.y)<19 for n in corrected)):
+            if body and now-m.seen>.45:
                 continue
-            if all(np.hypot(m.x-n.x,m.y-n.y)>14 for n in corrected):
+            # Keep separate IDs shoulder to shoulder, but suppress overlapping
+            # duplicates after an ID switch. Only the preview uses these boxes.
+            def distinct(n):
+                known = m.identity is not None and n.identity is not None and m.identity!=n.identity
+                separation = max(8,.65*min(m.size[0],n.size[0])) if known else (19 if body else 14)
+                return np.hypot(m.x-n.x,m.y-n.y)>separation
+            if all(distinct(n) for n in corrected):
                 corrected.append(m)
         self.boxes[i] = corrected[:13]
 

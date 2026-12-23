@@ -199,6 +199,7 @@ class GoalWatch:
         shooter = team or patterns.chances.last_attacker(patterns,moment)
         if shooter:
             patterns.shots.scored(moment,shooter)
+            patterns.results.scored(moment,shooter,patterns.shots.done,now)
         patterns.chances.restart(now)
         return row
 

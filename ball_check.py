@@ -4,6 +4,7 @@ Trained on hand-checked crops from several games. The model is a plain numpy
 archive (RBF support vectors), so nothing is downloaded or executed.
 """
 from functools import lru_cache
+from math import hypot
 from pathlib import Path
 
 import cv2
@@ -79,10 +80,13 @@ class BallCheck:
     def __call__(self,source,x,y):
         return self.scores(source,[(x,y)])[0]
 
-    def filter(self,source,options,hints=()):
+    def filter(self,source,options,hints=(),cache=None):
         """Drop spots that are not balls and strengthen those that clearly are."""
         options,hints = list(options),list(hints)
-        values = self.scores(source,[(x,y) for x,y,*_ in options]+hints)
+        spots = [(x,y) for x,y,*_ in options]+hints
+        values = self.scores(source,spots)
+        if cache is not None:
+            cache.update(zip(spots,values))
         kept = [(x,y,max(score,.85) if value>=SURE else score)
                 for (x,y,score),value in zip(options,values) if value>=REJECT]
         for (x,y),value in zip(hints,values[len(options):]):
@@ -94,19 +98,26 @@ class BallCheck:
         """A dribbled ball touches the boot, so look for its shape around the feet."""
         h,w = source.shape[:2]
         sx,sy = w/640,h/360
-        white = cv2.GaussianBlur(source.min(axis=2),(3,3),0)
-        spots = []
+        if not len(rows):
+            return []
+        # Native channel minima avoid a full RGB numpy reduction per frame.
+        red,green,blue = cv2.split(source)
+        white = cv2.GaussianBlur(cv2.min(cv2.min(red,green),blue),(3,3),0)
+        groups = []
         for x,y,pw,ph,_ in rows:
-            reach = max(.75*pw,.42*ph)
+            reach = max(.85*pw,.52*ph)
             left,right = max(0,round((x-reach)*sx)),min(w,round((x+reach)*sx))
-            top,bottom = max(0,round((y+.24*ph)*sy)),min(h,round((y+.60*ph)*sy))
+            top,bottom = max(0,round((y+.24*ph)*sy)),min(h,round((y+.66*ph)*sy))
             area = white[top:bottom,left:right]
             if min(area.shape[:2],default=0)<5 or not 45<y+.46*ph<318:
                 continue
             peaks = (area==cv2.dilate(area,np.ones((5,5),np.uint8)))&(area>np.median(area)+38)&(area>105)
             found = sorted(((int(area[v,u]),u,v) for v,u in np.argwhere(peaks)),reverse=True)[:4]
-            spots += [((left+u)/sx,(top+v)/sy) for _,u,v in found]
-        spots = spots[:limit]
+            if found:
+                groups.append([((left+u)/sx,(top+v)/sy) for _,u,v in found])
+        # Give every detected player a first look before spending extra slots
+        # on additional highlights around the same boots.
+        spots = [g[k] for k in range(4) for g in groups if k<len(g)][:limit]
         best = max(((value,x,y) for value,(x,y) in zip(self.scores(source,spots),spots)),default=None)
         return [(best[1],best[2],.85)] if best and best[0]>=AT_FEET else []
 
@@ -127,8 +138,17 @@ class BallCheck:
                         for v,u in np.argwhere(mask)),reverse=True)[:12]
         spots = [(a,b) for _,a,b in peaks if 9<a<631 and 45<b<340
                  and not (b>316 and (a<180 or a>460))]
-        return [(a,b,.82) for (a,b),score in zip(spots,self.scores(source,spots))
-                if score>=AT_FEET]
+        # A white boot beside the ball can shift the brightness maximum.
+        # Refine ambiguous peaks locally while keeping the classifier threshold.
+        values = self.scores(source,spots)
+        found = [(a,b,.82) for (a,b),score in zip(spots,values) if score>=AT_FEET]
+        if found:
+            return found
+        nearby = sorted((hypot(a-x,b-y),a,b) for (a,b),score in zip(spots,values)
+                        if score>=REJECT and hypot(a-x,b-y)<=16)[:3]
+        offsets = [(a+u,b+v) for _,a,b in nearby for u,v in ((1,0),(-1,0),(0,1),(0,-1))]
+        best = max(zip(self.scores(source,offsets),offsets),default=None)
+        return [(*best[1],.81)] if best and best[0]>=AT_FEET else []
 
     def sweep(self,source,limit=90):
         """Look over the whole pitch for a ball far from any player."""

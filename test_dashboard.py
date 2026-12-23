@@ -27,8 +27,7 @@ class ReportTests(unittest.TestCase):
         self.assertIn("Laporan ke-5.",self.board.hint.cget("text"))
         older = self.board.stats.cget("text")
         self.assertIn("Kesimpulan menit",older)
-        if not self.board.compact:
-            self.assertIn("Laporan ke-4.",older)
+        self.assertIn("Laporan ke-4.",older)
         self.assertNotIn("Laporan ke-5.",older)
 
     def test_compact_monitor(self):
@@ -39,56 +38,110 @@ class ReportTests(unittest.TestCase):
         with patch.object(self.root,"winfo_height",return_value=826):
             self.board.refresh(None,5)
         self.assertTrue(self.board.compact)
-        self.assertEqual(int(self.board.stats.cget("height")),1)
         self.board.tempo.config(text="Laporan baru 14 detik lagi")
         self.board.engine.config(text="Kamera 15/20 · Bola tidak terlihat")
         self.root.update_idletasks()
         self.assertLess(self.board.engine.master.winfo_reqwidth(),736)
 
-    def lines(self,height,details=False):
-        """Text of the count labels in a window of this height."""
+    def show(self,teams=("Oranye","Putih"),details=False,names=None):
         from match_patterns import MatchPatterns
         from unittest.mock import patch
-        self.board.patterns = MatchPatterns()
-        self.board.blocked = True
-        with patch.object(self.root,"winfo_height",return_value=height), \
-                patch.object(self.board.details,"winfo_viewable",return_value=details):
-            self.board.refresh(None,5)
-            self.board.update_penalty(5)
-        return [w.cget("text").split("\n") for w in (self.board.defense,self.board.penalty,self.board.ball_entries)]
+        if not hasattr(self.board,"patterns"):
+            self.board.patterns = MatchPatterns()
+            self.board.patterns.reset(teams)
+        self.board.names = names or {}
+        with patch.object(self.board.details,"winfo_viewable",return_value=details):
+            self.board.update_numbers(100)
+            self.board.update_counts(None)
+        return [[cell.cget("text") for cell in cells] for cells in self.board.rows]
 
-    def test_every_line_fits_its_label(self):
-        for height,expected in ((980,(6,3,4)),(780,(3,3,4)),(640,(3,3,3)),(780,(3,3,4)),(980,(6,3,4))):
-            found = self.lines(height)
-            self.assertEqual(tuple(map(len,found)),expected)
-            for rows,widget in zip(found,(self.board.defense,self.board.penalty,self.board.ball_entries)):
-                self.assertEqual(int(widget.cget("height")),len(rows))
-            shown = height>=740
-            self.assertEqual((bool(self.board.stats.winfo_manager()),bool(self.board.note.winfo_manager())),(shown,shown))
+    def test_short_table_under_the_video(self):
+        self.assertEqual(self.show()[0],["Oranye →","—","0","—","0"])
+        p = self.board.patterns
+        for t in (20,60,90):
+            p.entries.events.append((t,"a"))
+            p.entries.origins[t] = [(),0]
+        p.entries.observed["a"] = p.entries.observed["b"] = 99
+        p.shots.done.append((90,"b",12.))
+        from unittest.mock import patch
+        with patch.object(p.entries,"origin",return_value="serangan"):
+            ours,theirs = self.show(names={"Oranye":"NED","Putih":"ENG"})
+            self.assertEqual(ours[:3],["Oranye (NED) →","3","0"])
+            self.assertEqual(theirs[:3],["Putih (ENG) ←","0","1"])
+            self.assertEqual(self.board.note.cget("text"),"Terakhir masuk kotak: NED, 10 detik lalu (serangan)")
 
-    def test_lines_left_out_are_in_the_detail_window(self):
-        self.lines(640)
+    def test_catches_belong_to_the_keeper_of_the_other_team(self):
+        self.show()
+        p = self.board.patterns
+        for t,key,kind in ((80,"b","ditangkap"),(85,"b","ditangkap"),(90,"b","ditepis"),(95,"a","melenceng")):
+            p.shots.done.append((t,key,12.))
+            p.results.results[t,key] = kind
+        self.assertEqual([row[4] for row in self.show()],["2","0"])
+
+    def test_players_without_the_ball_in_the_box(self):
+        from unittest.mock import patch
+        self.show()
+        seen = dict(di_kotak=3,bek_lawan=4,tanpa_bola_di_kotak=2,minimal_tanpa_bola=2,pemain_masuk=1,
+                    masuk_tanpa_bola=1,masuk_tidak_pasti=0)
+        stats = {f"{k}_{team}":v if team=="a" else "" for k,v in seen.items() for team in "ab"}
+        with patch.object(self.board.patterns.boxes,"stats",return_value=stats):
+            self.assertEqual([row[3] for row in self.show()],["2 dari 3","—"])
+            stats["minimal_tanpa_bola_a"] = 1
+            self.assertEqual(self.show()[0][3],"≥1 dari 3")
+            stats["di_kotak_a"] = 0
+            self.assertEqual(self.show()[0][3],"0")
+
+    def test_everything_else_is_in_the_detail_window(self):
+        self.show()
         self.assertEqual(self.board.full.cget("text"),"")
-        self.lines(640,True)
+        self.show(details=True)
         full = self.board.full.cget("text")
         for text in ("Bola melewati garis bek","Bek dilewati (giring)","Garis ditembus umpan",
-                     "Tembakan tembus pertahanan","Kotak sendiri","Masuk tanpa bola","Tembus ke kotak lawan"):
+                     "Tembakan tembus pertahanan","Kotak sendiri","Masuk tanpa bola","Tembus ke kotak lawan",
+                     "Gabungan","Pemain masuk kotak","Lari maju"):
             self.assertIn(text,full)
 
-    def test_short_line_shows_both_teams_in_the_narrowest_window(self):
-        from tkinter import font
-        from types import SimpleNamespace as NS
-        from dashboard import defense_text
-        counts = NS(counts=lambda *a:(12,24),indications=lambda *a:(3,14))
-        text = defense_text(counts,["Kuning","Oranye"],0,True)
-        self.assertEqual(text.count("12 (+3?) / 24 (+14?)"),2)
-        self.assertLess(font.Font(self.root,self.board.defense.cget("font")).measure(text),528)
+    def test_nothing_else_stands_under_the_video(self):
+        below = self.root.pack_slaves()
+        self.assertEqual(below[-1],self.board.preview)
+        bottom = [w for w in below if w.pack_info()["side"]=="bottom"]
+        self.assertEqual(len(bottom),3)             # buttons, one line, the table
 
-    def test_order_is_restored_after_growing(self):
-        order = [str(w) for w in self.root.pack_slaves()]
-        self.lines(640)
-        self.lines(980)
-        self.assertEqual([str(w) for w in self.root.pack_slaves()],order)
+    def test_no_short_time_windows_on_the_main_screen(self):
+        def texts(widget):
+            if widget is self.board.details:
+                return
+            if "text" in widget.keys():
+                yield widget.cget("text")
+            for child in widget.winfo_children():
+                yield from texts(child)
+        self.show()
+        shown = "\n".join(texts(self.root))
+        for text in ("30 detik","60 detik","1 menit","30 d","60 d"):
+            self.assertNotIn(text,shown)
+
+    def test_table_fits_the_narrowest_window(self):
+        self.show()
+        self.board.patterns.possession.our_direction = 1
+        for row in self.show(names={"Oranye":"NED","Putih":"ENG"}):
+            self.assertIn("(",row[0])
+        for cells in self.board.rows:
+            cells[3].config(text="≥2 dari 3")
+        self.root.update_idletasks()
+        self.assertLess(self.board.rows[0][0].master.winfo_reqwidth(),640)
+        self.board.fit_titles(528)
+        self.root.update_idletasks()
+        self.assertLess(self.board.rows[0][0].master.winfo_reqwidth(),528)
+
+    def test_note_warns_while_teams_or_direction_are_unknown(self):
+        self.show()
+        self.board.patterns.tracker.orientation.manual = False
+        self.board.patterns.tracker.orientation.conflict = True
+        self.show()
+        self.assertIn("belum pasti",self.board.note.cget("text"))
+        self.board.patterns.reset()
+        self.show()
+        self.assertIn("Atur tim",self.board.note.cget("text"))
 
     def test_yolo_recovery_warning(self):
         from match_patterns import MatchPatterns

@@ -1,0 +1,158 @@
+import unittest
+from types import SimpleNamespace as NS
+
+from match_patterns import MatchPatterns
+from pitch_mapper import Projection
+from ringkasan import results_seen
+from shot_result import ShotResults, at_body, beside, find_keeper, result_text
+
+
+class ResultTests(unittest.TestCase):
+    def setUp(self):
+        self.r = ShotResults()
+
+    def play(self,ball,held=(),shot=10.,key="a",direction=1,step=1/6,stop=None,near=()):
+        """ball holds depths and widths in front of the goal, None while hidden."""
+        side = direction if key=="a" else -direction
+        for i in range(70):
+            p = ball[i] if i<len(ball) else None
+            if p:
+                p = (105-p[0] if side==1 else p[0]),p[1]
+            t = 10+i*step
+            self.r.observe(t,p,i in held,[(shot,key,12.)] if i>=2 else [],direction,stop is not None and i>=stop,i in near)
+        return self.r.results[shot,key]
+
+    def test_past_the_post_or_over_the_bar(self):
+        # Both measured on real shots; the second one came back off the wall behind the goal.
+        self.assertEqual(self.play([(15,41),(13,39),(7,30),(5,26),(2,22)]),"melenceng")
+        self.r = ShotResults()
+        hidden = [None]*9
+        self.assertEqual(self.play([(8,21),(4,19),*hidden,(2,32),(4,36),(5,42),(6,37)],key="b"),"melenceng")
+
+    def test_ball_back_after_it_was_hidden_is_not_a_save(self):
+        hidden = [None]*9
+        self.assertEqual(self.play([(10,41),(7,38),(3,35),*hidden,(3,32),(6,34),(9,38)],held=(2,)),"tak_jelas")
+
+    def test_goal_waits_for_the_board(self):
+        ball = [(18,35),(15,33),None,(3,27)]+[None]*8+[(0,37),(1,36),(1,36)]
+        self.assertEqual(self.play(ball),"tak_jelas")
+        self.r.scored(12,"a",[(10.,"a",12.)],20)
+        self.assertEqual(self.r.results[10.,"a"],"gol")
+        self.assertEqual(self.r.latest(22),("a","gol"))
+        self.assertIsNone(self.r.latest(40))
+
+    def test_goal_known_before_the_ball_was_judged(self):
+        shots = [(10.,"a",12.)]
+        self.r.observe(10.2,(95,34),False,shots,1)
+        self.r.scored(10.,"a",shots,11)
+        self.r.observe(15,None,False,shots,1)
+        self.assertEqual(self.r.results[10.,"a"],"gol")
+
+    def test_parried_by_the_keeper_or_blocked_by_somebody(self):
+        ball = [(14,36),(9,35),(4,34),(6.5,36),(9,39),(12,42)]
+        self.assertEqual(self.play(ball,held=(2,)),"ditepis")
+        self.r = ShotResults()
+        self.assertEqual(self.play(ball,key="b"),"mental")
+
+    def test_caught(self):
+        ball = [(14,36),(8,35),*[(3,34)]*9]
+        self.assertEqual(self.play(ball,held=range(2,11)),"ditangkap")
+        self.r = ShotResults()
+        self.assertEqual(self.play(ball),"tak_jelas")
+        self.r = ShotResults()
+        self.assertEqual(self.play(ball,held=(2,3)),"tak_jelas")       # it only passed him
+
+    def test_caught_and_thrown_out(self):
+        # Measured on two real catches: the ball is hidden in his arms for 2.2 and 4 seconds.
+        shot,thrown = [(25,41),(22,36),(13.5,33),(5,29)],[(8,31),(10,33),(14,20),(17,8),(21,8),(25,10)]
+        self.assertEqual(self.play(shot+[None]*13+thrown,near=(17,)),"ditangkap")
+        self.r = ShotResults()
+        self.assertEqual(self.play([(22,29),(12.5,28)]+[None]*24+[(12.6,30),(15,28),(20,24),(25,25)],
+                                   near=(26,),key="b"),"ditangkap")
+
+    def test_a_lone_wrong_find_does_not_hide_the_catch(self):
+        shot = [(18.8,36.3),(14.4,33.3),(9.6,30),(6.5,29.3)]
+        self.assertEqual(self.play(shot+[None]*7+[(19.7,42.5)]+[None]*4+
+            [(8.9,35.8),None,(10.2,28.1),(12.7,23.9),(15.7,17.7),(19.2,7.8),(23.2,9),(27.8,12.8)],near=(16,)),"ditangkap")
+
+    def test_not_a_throw_by_the_keeper(self):
+        shot,hidden = [(25,41),(22,36),(13.5,33),(5,29)],[None]*13
+        cases = dict(elsewhere=dict(ball=shot+hidden+[(8,31),(14,20),(21,8)]),
+                     off_the_wall=dict(ball=shot+[None]*8+[(2,32),(4,36),(9,40),(12,41)],near=(12,)),
+                     stays=dict(ball=shot+hidden+[(3,31),(4,31),(5,32),(6,32)],near=(17,)),
+                     goal_kick=dict(ball=shot+hidden+[(5.5,41)]*5+[(8,38),(14,33),(20,29)],near=range(17,22)),
+                     goal_kick_hidden=dict(ball=shot+hidden+[(5.5,43)]*6+[None]*6+[(8,40),(14,35),(20,29)],near=range(17,23)),
+                     after_a_cut=dict(ball=shot+hidden+[(8,31),(14,20),(21,8)],near=(17,),stop=10))
+        for name,case in cases.items():
+            with self.subTest(name):
+                self.r = ShotResults()
+                self.assertEqual(self.play(**case),"tak_jelas")
+
+    def test_nothing_is_joined_across_a_cut(self):
+        ball = [(14,36),(9,35),(4,34),(6.5,36),(9,39),(12,42)]
+        self.assertEqual(self.play(ball,held=(2,),stop=3),"tak_jelas")
+
+    def test_each_shot_is_counted_once(self):
+        shots = [(10.,"a",12.),(30.,"a",9.),(40.,"b",9.)]
+        self.r.results = {(10.,"a"):"gol",(30.,"a"):"ditepis"}
+        stats = self.r.stats(50,shots)
+        self.assertEqual(result_text(stats,"a"),"1 gol, 1 ditepis kiper")
+        self.assertEqual(result_text(stats,"b"),"1 belum jelas")
+        self.assertEqual(result_text(self.r.stats(5,shots),"a"),"belum ada tembakan")
+        self.assertEqual(sum(stats.values()),3)
+
+
+class KeeperTests(unittest.TestCase):
+    view = Projection(400,150,-.45,17,88.5,24.84)
+
+    def person(self,depth,across):
+        """A row whose feet stand at this place."""
+        def miss(q):
+            g = self.view.ground(q[0],q[1]+.46*q[3])
+            return abs(105-g[0]-depth)+abs(g[1]-across) if g else 9e9
+        return min(((x,y,14,34,.9) for x in range(100,640,4) for y in range(80,330,4)),key=miss)
+
+    def test_last_man_in_front_of_goal(self):
+        keeper,defender = self.person(3,34),self.person(9,36)
+        self.assertEqual(find_keeper(self.view,[defender,keeper]),keeper)
+        self.assertIsNone(find_keeper(self.view,[self.person(30,34)]))
+        self.assertIsNone(find_keeper(self.view,[]))
+
+    def test_two_men_on_one_line_are_not_told_apart(self):
+        self.assertIsNone(find_keeper(self.view,[self.person(3,31),self.person(3,37)]))
+
+    def test_ball_at_the_body(self):
+        row = (300,200,14,34,.9)
+        self.assertTrue(at_body((310,190),row))
+        self.assertFalse(at_body((340,190),row))
+        self.assertFalse(at_body((300,160),row))
+        self.assertTrue(beside((340,190),row))
+        self.assertFalse(beside((300,230),row))     # rolls on the ground in front of the camera
+        self.assertFalse(beside((400,190),row))
+
+
+class AppTests(unittest.TestCase):
+    def test_follows_the_shots_of_the_match(self):
+        p = MatchPatterns()
+        p.reset(("Merah","Putih"))
+        p.tracker.direction = 1
+        for i,(x,y) in enumerate([(91,41),(94,38),(98,30),(100,26),(103,22),*[(None,None)]*24]):
+            p.possession.history.append(NS(time=10+i/6,seen=x is not None,absolute=x,lateral=y))
+            if i==1:
+                p.shots.done.append((10.,"a",14.))
+            p.follow_results(10+i/6,False)
+        self.assertEqual(p.results.results[10.,"a"],"melenceng")
+
+    def test_summary_page_after_a_restart(self):
+        def row(total,**kinds):
+            blank = {f"tembakan_{k}_{q}_laga":"0" for q in "ab"
+                     for k in ("gol","ditangkap","ditepis","mental","melenceng","tak_jelas")}
+            return {**blank,"tembakan_a_laga":str(total),"tembakan_b_laga":"0",
+                    **{f"tembakan_{k}_a_laga":str(v) for k,v in kinds.items()}}
+        rows = [row(1,tak_jelas=1),row(2,gol=1,melenceng=1),row(0),row(1,ditepis=1)]
+        self.assertEqual(results_seen(rows,"a"),"1 gol, 1 ditepis kiper, 1 melenceng")
+        self.assertIsNone(results_seen([{}],"a"))
+
+
+if __name__ == "__main__":
+    unittest.main()

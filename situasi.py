@@ -33,6 +33,8 @@ def visible_box(patterns):
 
 def read(patterns,now,names=None):
     p = patterns
+    if p.paused=="Turun minum":
+        return Reading("jeda","TURUN MINUM","Statistik tersimpan. Menunggu babak kedua.",None)
     if p.paused:
         return Reading("jeda","JEDA",PAUSES.get(p.paused,p.paused)+". Hitungan berhenti sementara.",None)
     teams = p.tracker.teams
@@ -65,6 +67,13 @@ def read(patterns,now,names=None):
     control = fresh and latest.owner>=0
     if fresh and getattr(latest,"reason","")=="Diperebutkan":
         return result("tenang",None,"BOLA DIPEREBUTKAN","Kedua tim dekat dengan bola.")
+    if fresh and not control:
+        estimate = getattr(latest,"screen_owner",-1)
+        if estimate>=0:
+            return result("mungkin",estimate,f"PERKIRAAN KONTROL {upper(estimate)}",
+                          "Bola mengikuti kaki pemain. Posisi di lapangan belum terpetakan.")
+        if getattr(latest,"reason","")=="Bola bebas":
+            return result("tenang",None,"BOLA BEBAS","Bola terlihat. Menunggu sentuhan berikutnya.")
     # A seen entry into the box is the strongest sign of an attack.
     if p.entries.events:
         stamp,key = p.entries.events[-1]
@@ -123,7 +132,7 @@ def read(patterns,now,names=None):
         if (depth(push)<35 if place is not None else own):
             return result("bangun",push,f"{upper(push)} KELUAR DARI DAERAH SENDIRI",
                           "Pemainnya mulai maju, belum sampai menyerang.")
-        where = "Bola tidak terlihat jelas."
+        where = "Kontrol belum pasti." if fresh else "Bola tidak terlihat jelas."
         if place is not None:
             where = "Bola di daerah "+(names[1-push] if depth(push)>70 else
                                        "tengah")+"."
@@ -133,6 +142,8 @@ def read(patterns,now,names=None):
         first = depth(0)
         where = (f"DAERAH {upper(1)}" if first>70 else f"DAERAH {upper(0)}" if first<35 else "TENGAH")
         return result("tenang",None,f"BOLA DI {where}","Belum jelas siapa yang pegang bola.")
+    if fresh:
+        return result("tenang",None,"BOLA TERLIHAT","Penguasaan belum terkonfirmasi.")
     return result("tenang",None,"BELUM ADA SERANGAN JELAS","Kedua tim belum terlihat maju, bola tidak terlihat.")
 
 
@@ -142,10 +153,10 @@ class Situation:
         self.shown = self.candidate = None
         self.since = self.stamp = 0.
 
-    def update(self,reading,now):
+    def update(self,reading,now,*,immediate=False):
         lost = self.shown and (self.shown.team!=reading.team or reading.level in ("tenang","mungkin","tunggu")) and (
             "PEGANG BOLA" in self.shown.title or "pegang bola" in self.shown.detail)
-        if (self.shown is None or lost or reading.title=="BOLA DIPEREBUTKAN"
+        if (immediate or self.shown is None or lost or reading.title in ("BOLA DIPEREBUTKAN","BOLA BEBAS")
                 or reading.title==self.shown.title or reading.level=="jeda" or self.shown.level=="jeda"):
             if self.shown is None or reading.title!=self.shown.title:
                 self.stamp = now

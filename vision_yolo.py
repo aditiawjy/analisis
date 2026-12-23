@@ -84,7 +84,7 @@ def people(rgb, engine, balls=None, airborne=None):
     edges = end_lines(cv2.cvtColor(rgb,cv2.COLOR_RGB2GRAY),grass)
     output = pending.result()[0][0].T
     raw = output[:,:5]
-    raw = raw[(raw[:,4]>.1) & (raw[:,3]>=15) & (raw[:,3]<=54)]
+    raw = raw[(raw[:,4]>.1) & (raw[:,3]>=12) & (raw[:,3]<=54)]
     boxes = raw[:,:4].copy()
     boxes[:,:2] -= boxes[:,2:]/2
     rows = []
@@ -93,8 +93,14 @@ def people(rgb, engine, balls=None, airborne=None):
         y -= 140
         if not (5<x<635 and 45<y<321 and .16<w/h<1.26):
             continue
-        if field[round(y),round(x)]<145 or field[round(y+h*.35),round(x)]<132:
+        # Far touchline players can have advertising behind their heads.
+        # Require turf under both boots and a confident detection in that case.
+        far = h<26 and y<150 and score>=.24
+        if h<15 and not far:
             continue
+        if field[round(y),round(x)]<145 or field[round(y+h*.35),round(x)]<132:
+            if not far or field[round(y+.65*h),round(x)]<150:
+                continue
         side = 1 if x>320 else -1
         if side in edges and y<180:
             base,slope = edges[side]
@@ -365,7 +371,7 @@ class BodyTracker:
             # The version is pinned; the notice about a later one is not for users.
             warnings.simplefilter("ignore",FutureWarning)
             self.byte = ByteTrack(track_activation_threshold=.17, lost_track_buffer=18,
-                                  minimum_matching_threshold=.91, frame_rate=6)
+                                  minimum_matching_threshold=.91, frame_rate=10)
         self.reset()
 
     def reset(self):
@@ -380,6 +386,7 @@ class BodyTracker:
         self.sizes = {}
         self.keeper_ids = {}
         self.keeper = None
+        self.people = []
         self.ball = BallTracker()
         previous_pitch = getattr(self,"pitch",None)
         self.pitch = PitchMapper()
@@ -418,15 +425,14 @@ class BodyTracker:
             self.reset()
             return []
         # Reject spectators on the track using turf around the feet.
-        turf = rgb.astype(np.int16)
-        grass = ((turf[:,:,1]>turf[:,:,0]+10)&(turf[:,:,1]>turf[:,:,2]+10)
-                 &(turf[:,:,1]>40))
+        red,green,blue = cv2.split(rgb)
+        grass = (cv2.subtract(green,cv2.max(red,blue))>10)&(green>40)
         def on_pitch(row):
             x,y,w,h,_ = row
             u,v = round(x),round(y+.48*h)
             patch = grass[max(0,v-4):v+9,max(0,u-12):u+13]
             return bool(patch.size and patch.mean()>.38)
-        rows = [row for row in rows if on_pitch(row)]
+        rows = self.people = [row for row in rows if on_pitch(row)]
         gray = cv2.cvtColor(rgb[65:311,20:-20],cv2.COLOR_RGB2GRAY).astype(np.float32)
         # Ignore fixed stream borders and emphasize moving pitch markings.
         gray -= cv2.GaussianBlur(gray,(21,21),4)
@@ -441,23 +447,32 @@ class BodyTracker:
         self.previous = now,gray,marks
         check = ball_check.load()
         picture = source if source is not None else rgb
+        checked = {}
+        def confidence(x,y):
+            if (x,y) not in checked:
+                checked[x,y] = check(picture,x,y)
+            return checked[x,y]
+
         def search(center):
             if time.perf_counter()-started>.12:
                 return ()
             found = self.search_tile(picture,rows,center,now)
-            return check.filter(picture,found) if check else found
+            return check.filter(picture,found,cache=checked) if check else found
 
         self.pitch.update(rgb,now,self.shift)
         self.keeper = goal_keeper(rgb,rows,self.pitch,now)
         self.pitch.align_projection(rgb)
         self.keeper_ids = {k:t for k,t in self.keeper_ids.items() if now-t<2.5}
         if check:
-            balls = check.filter(picture,balls,[(x,y) for x,y,_ in airborne])
+            balls = check.filter(picture,balls,[(x,y) for x,y,_ in airborne],cache=checked)
             if not any(score>=.85 for *_,score in balls):
-                balls.extend(check.at_feet(picture,rows) or check.sweep(picture))
+                extra = check.at_feet(picture,rows) or check.sweep(picture)
+                # Both searches already require the stricter AT_FEET score.
+                checked.update({(x,y):ball_check.AT_FEET for x,y,_ in extra})
+                balls.extend(extra)
         self.ball.update(balls,now,self.shift,search if rows else None,rgb,rows,self.pitch.view,self.pitch.outline,
-                         verify=(lambda x,y:check(picture,x,y)>=ball_check.REJECT) if check else None,
-                         sure=(lambda x,y:check(picture,x,y)>=ball_check.SURE) if check else None,
+                         verify=(lambda x,y:confidence(x,y)>=ball_check.REJECT) if check else None,
+                         sure=(lambda x,y:confidence(x,y)>=ball_check.SURE) if check else None,
                          local_search=(lambda point:check.near_track(picture,point)) if check else None)
         self.ball.airborne = airborne
         if self.last_tile==now and self.tile_delay!=5.:
@@ -495,7 +510,7 @@ class BodyTracker:
             if identity in self.keeper_ids:
                 self.colors.pop(identity,None)
                 continue
-            if identity is None and score<.18:
+            if identity is None and score<.18 and not (teams and score>=.15 and y<145 and h<26):
                 continue
             roi = np.s_[round(y-.29*h):round(y+.015*h),round(x-.27*w):round(x+.27*w)]
             votes = {name:cv2.countNonZero(mask[roi]) for name,mask in masks.items()}
@@ -517,6 +532,11 @@ class BodyTracker:
                         if evidence and not any(votes.get(team,0)>=.3*rgb[roi].shape[0]*rgb[roi].shape[1]
                                                 for team in teams if team!="Gelap"):
                             votes["Gelap"] = max(votes["Gelap"],int(evidence/(sx*sy))+1)
+                    if "Putih" in teams and "Putih" in votes:
+                        pale = np.minimum(np.minimum(r,g),b)
+                        bright = np.count_nonzero((pale>145)&(np.maximum(np.maximum(r,g),b)-pale<48))
+                        if bright>=max(5,.24*r.size):
+                            votes["Putih"] = max(votes["Putih"],round(bright/(sx*sy)))
                     for name,primary,other in (("Merah",r,np.maximum(g,b)),("Biru",b,np.maximum(g,r))):
                         if name not in teams or name not in votes:
                             continue
@@ -584,6 +604,8 @@ class BodyTracker:
                     color = old
                 if (color is None and now-seen<=.32) or (color and votes[old] >= .5*votes[color]):
                     color = old
+            if identity is None and score<.18 and (color not in teams or votes[color]<max(4,.05*w*h)):
+                continue
             if color and teams and color not in teams:
                 self.other_kits[color] = self.other_kits.get(color,0)+1
             if not color or (teams and color not in teams):
