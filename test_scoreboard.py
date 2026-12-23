@@ -10,7 +10,7 @@ import numpy as np
 
 from match_patterns import MatchPatterns
 from monitor_video import AnalysisLogger, ReportClock, ScoreTracker, TempoTracker
-from scoreboard_reader import BoardReader, FIELDS, LAYOUTS, LayoutFinder, board_crops, load_profile, match_digit, normalized, parse_clock
+from scoreboard_reader import BoardReader, FIELDS, LAYOUTS, LayoutFinder, alignment, board_crops, load_profile, match_digit, normalized, parse_clock
 from scoreboard_reader import alignment, kit_order, read_clock, text_room
 
 
@@ -172,6 +172,41 @@ class BoardTests(unittest.TestCase):
                 self.assertFalse(finder.find(image))
                 self.assertFalse(finder.find(image))
                 self.assertIsNone(finder.lock)
+
+    @patch("scoreboard_reader.load_profile",return_value=None)
+    def test_board_that_moved_is_found_by_its_missing_score(self,_):
+        # CRO-USA: the video moved, the clock went on reading, the score never did.
+        def picture(down):
+            image = np.full((534,950,3),(50,140,40),np.uint8)
+            for x,y,u,v in LAYOUTS["bertingkat"].values():
+                image[y+down:v+down,x:u] = 25
+                image[y+4+down:v-4+down,(x+u)//2-2:(x+u)//2+2] = 240
+            return image
+        finder = LayoutFinder()
+        finder.name,finder.lock = "bertingkat",dict(finder.profiles["bertingkat"])
+        full = dict(nama_1="CRO",nama_2="USA",skor_1=0,skor_2=0)
+        for t in range(4):
+            finder.accept(dict(full,menit=f"50:{10*t:02d}"))
+        before,image = finder.lock,picture(8)
+        read = Mock(return_value="51:00")
+        crops = board_crops(image,finder.lock)
+        for t in range(3):
+            finder.accept(dict(nama_1="CRO",menit=f"51:{10*t:02d}"))
+            self.assertIs(finder.probe(image,crops,read),crops)
+        finder.accept(dict(menit="51:30"))
+        found = finder.probe(image,crops,read)
+        self.assertGreater(finder.lock["skor_1"][1],before["skor_1"][1])
+        self.assertGreater(alignment(found)[1],alignment(crops)[1])
+        # It keeps the place when the clock does not read there, and does not search each time.
+        moved = finder.lock
+        finder.lock,finder.blind = before,8
+        self.assertIs(finder.probe(image,crops,Mock(return_value=None)),crops)
+        finder.blind = 9
+        self.assertIs(finder.probe(image,crops,read),crops)
+        self.assertIs(finder.lock,before)
+        finder.lock = moved
+        finder.accept(dict(full,menit="51:40"))
+        self.assertEqual(finder.blind,0)
 
     def test_clock_estimate_short_and_never_crosses_half_time(self):
         board = ScoreTracker()

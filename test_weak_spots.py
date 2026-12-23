@@ -66,16 +66,16 @@ class SpaceTests(unittest.TestCase):
 
 
 class LeftBehindTests(unittest.TestCase):
-    def through(self,front=(),keeper=True,direction=1,team=0,n=5,x=85.,near=.5,behind=3):
+    def through(self,front=(),keeper=True,direction=1,team=0,n=5,x=85.,near=.5,behind=3,y=30.):
         """The ball x metres along, that many defenders behind it and those in front."""
         s = WeakSpots()
         side = direction if team==0 else -direction
         at = lambda u:u if side==1 else 105-u
         rivals = [(at(x-5-i),20.+6*i) for i in range(behind)]+[(at(u),32.) for u in front]
-        mates = [(at(x-near),30.),(at(60.),10.),(at(58.),40.),(at(50.),50.)]
+        mates = [(at(x-near),y),(at(60.),10.),(at(58.),40.),(at(50.),50.)]
         people = mates+rivals+([(at(101.),34.)] if keeper else [])
         for i in range(n):
-            s.observe(10+i*.17,(at(x),30.),[(team,*p) for p in mates]+[(1-team,*p) for p in rivals],people,direction)
+            s.observe(10+i*.17,(at(x),y),[(team,*p) for p in mates]+[(1-team,*p) for p in rivals],people,direction)
         return s
 
     def test_an_attacker_past_the_defence_on_either_side(self):
@@ -89,7 +89,7 @@ class LeftBehindTests(unittest.TestCase):
 
     def test_not_while_defenders_are_there_or_cannot_be_seen(self):
         for name,case in dict(two=dict(front=(90.,93.)),keeper_unseen=dict(keeper=False),short=dict(n=2),
-                              far=dict(x=62.),nobody_on_the_ball=dict(near=6),few_behind=dict(behind=1)).items():
+                              far=dict(x=62.),nobody_on_the_ball=dict(near=6),wing=dict(y=5.),few_behind=dict(behind=1)).items():
             with self.subTest(name):
                 self.assertEqual(self.through(**case).beaten,[])
 
@@ -111,17 +111,27 @@ class JudgeTests(unittest.TestCase):
         return [signs for signs,_ in self.s.judge(self.p,now)]
 
     def test_nothing_is_said_without_enough_to_go_by(self):
-        self.s.attacks = [(t,1,6.) for t in range(3)]
+        self.s.attacks = [(t,1,6.) for t in range(5)]
         self.s.conceded(5,"b")
         self.assertEqual(self.signs(),[None,None])
         self.assertEqual(weak_text("XY",self.signs()),("TITIK LEMAH:  belum cukup terbaca",""))
 
     def test_space_must_be_clearly_more_than_normal(self):
-        self.s.attacks = [(t,1,6.) for t in range(4)]+[(t,0,6. if t%2 else 1.) for t in range(6)]
+        self.s.attacks = [(t,1,6.) for t in range(6)]+[(t,0,6. if t%2 else 1.) for t in range(6)]
         self.assertEqual(self.signs(),[[],["ruang kosong"]])
         self.assertEqual(weak_text(("ARG","ESP"),self.signs()),
                          ("TITIK LEMAH:  ESP ruang kosong  ·  ARG belum ada","SEDANG"))
-        self.assertIn("4 dari 4 serangan",weak_detail("ESP",self.s.judge(self.p,100)[1]))
+        self.assertIn("6 dari 6 serangan",weak_detail("ESP",self.s.judge(self.p,100)[1]))
+
+    def test_space_does_not_come_and_go(self):
+        found = lambda text:WeakSpots.spacious([6. if c=="x" else 1. for c in text])
+        # EVE-ROM: announced after four attacks, and the fifth was marked closely.
+        for n in range(1,12):
+            self.assertFalse(found("xxxx-x-xxxx"[:n]),n)
+        self.assertTrue(found("xxxxxx"))
+        self.assertTrue(found("xxxxxx--"))          # 75%, still more than normal
+        self.assertFalse(found("xxxxxx---"))
+        self.assertFalse(found("xxxxxx---xx"))      # and it has to be clear again to return
 
     def test_keeper_needs_goals_and_few_saves(self):
         self.s.conceded(10,"b")
@@ -134,12 +144,12 @@ class JudgeTests(unittest.TestCase):
 
     def test_screen_line_and_message(self):
         self.p.tracker.orientation.confirmed = True
-        self.s.attacks = [(t,1,6.) for t in range(4)]
+        self.s.attacks = [(t,1,6.) for t in range(6)]
         self.s.conceded(10,"b")
         self.s.conceded(20,"b")
         self.s.remember(self.p,90)
         self.assertEqual(chance_text(self.p,("ARG","ESP"),90.5),
-                         ("SINYAL   ESP BANYAK RUANG KOSONG:  4 dari 4 serangan lawan diberi ruang 3 meter atau lebih","SINYAL"))
+                         ("SINYAL   ESP BANYAK RUANG KOSONG:  6 dari 6 serangan lawan diberi ruang 3 meter atau lebih","SINYAL"))
         self.p.paused = "Dugaan replay"
         for t in (91,99):
             self.s.remember(self.p,t)       # one after the other, also during a replay
@@ -157,18 +167,20 @@ class JudgeTests(unittest.TestCase):
         self.assertIn("TITIK LEMAH",chance_text(self.p,("ARG","ESP"),112)[0])
 
     def test_often_left_behind_is_a_weakness(self):
-        self.s.beaten = [(10,1),(40,1),(50,0)]
+        self.s.beaten = [(10,1),(40,1),(50,0),(55,0)]
+        self.assertEqual(self.signs(),[None,None])      # BEL-NED: twice came within a minute, for both
+        self.s.beaten.append((60,1))
         self.assertEqual(self.signs(),[None,["bek ketinggalan"]])
-        self.assertEqual(signal_text("bek ketinggalan!",1,"2 kali lawan lolos dari bek",("ARG","ESP")),
-                         "BEK ESP SERING KETINGGALAN:  2 kali lawan lolos dari bek")
+        self.assertEqual(signal_text("bek ketinggalan!",1,"3 kali lawan lolos dari bek",("ARG","ESP")),
+                         "BEK ESP SERING KETINGGALAN:  3 kali lawan lolos dari bek")
 
     def test_earlier_signs_do_not_change_and_are_logged(self):
         self.s.remember(self.p,50)
-        self.s.attacks = [(t,1,6.) for t in range(4)]
+        self.s.attacks = [(t,1,6.) for t in range(6)]
         self.s.remember(self.p,60)
         self.assertEqual(self.s.shown(55),(None,None))
         row = self.s.stats(61)
-        self.assertEqual((row["titik_lemah_a"],row["titik_lemah_b"],row["serangan_diberi_ruang_b"]),("","ruang kosong",4))
+        self.assertEqual((row["titik_lemah_a"],row["titik_lemah_b"],row["serangan_diberi_ruang_b"]),("","ruang kosong",6))
         self.assertEqual(words([]),"tidak ada")
 
     def test_survives_a_restart_also_with_an_older_file(self):

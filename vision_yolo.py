@@ -257,6 +257,20 @@ def is_pink(torso,masks,roi,votes):
 PINK = 10
 
 
+def red_or_orange(torso):
+    """Pixels of a red and of an orange shirt; both are redder than anything else.
+
+    A pale orange shirt has a hue of 16 to 21, a red one 3 to 10 or above 165.
+    Skin and shade beside a small red shirt look orange too, but are darker.
+    """
+    if not torso.size:
+        return 0,0
+    hue,full,bright = cv2.split(cv2.cvtColor(np.ascontiguousarray(torso),cv2.COLOR_RGB2HSV))
+    shirt = (full>=60)&(bright>=42)
+    return (int(np.count_nonzero(shirt&((hue<=10)|(hue>=165)))),
+            int(np.count_nonzero(shirt&(bright>=170)&(hue>=13)&(hue<=23))))
+
+
 class OfficialFilter:
     """Exclude officials before jersey smoothing can assign them to a team."""
     def __init__(self):
@@ -559,6 +573,12 @@ class BodyTracker:
                         evidence = np.count_nonzero((primary-other>=14)&(primary>=40))
                         if evidence>=max(4,.14*r.size):
                             votes[name] = max(votes[name],int(evidence*1.25/(sx*sy)))
+            if set(teams or ())=={"Merah","Oranye"} and votes:
+                # The rules for small and shaded red shirts above also take orange ones.
+                red,orange = red_or_orange(rgb[roi])
+                if red+orange>=4:
+                    name = "Oranye" if orange>3*red else "Merah"
+                    votes[name] = max(votes["Merah"],votes["Oranye"])+1
             # Pale stripes often win the white mask even on a blue jersey.
             # Only resolve that ambiguity once a white opponent has been ruled out.
             if teams and "Biru" in teams and "Biru" in votes and "Putih" not in teams and votes.get("Putih",0)>=4:

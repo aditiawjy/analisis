@@ -21,13 +21,15 @@ from possession_tracker import relative
 NEAR,FAR = 6.,32.   # metres from the goal line between which room is measured
 ROOM = 3.           # metres to the nearest opponent; more is loose marking
 ALONE = 4.          # the same, for the message while it happens
-ATTACKS = 4         # measured attacks before judging the space
+ATTACKS = 6         # measured attacks before judging the space
 LOOSE = .85         # share of them with room; 61% is normal
+STILL = .7          # once found it stays above this share, or it would come and go
 SHOWN = 8.          # seconds that a newly found weakness stays on the screen
 GOALS = 2           # goals before the keeper is judged
 THROUGH = 8.,40.    # metres from the goal line between which defenders can be left behind
+WIDE = 20.          # metres beside the middle; further out defenders inside still cover the goal
 LEFT = 1            # defenders still in front of the ball, without the keeper
-TIMES = 2           # so often in a match is a weakness
+TIMES = 3           # so often in a match is a weakness
 SPACE,KEEPER,DEFENCE,BEHIND = "ruang kosong","kiper","bek","bek ketinggalan"
 
 
@@ -105,7 +107,7 @@ class WeakSpots:
         behind = sum(i==team and relative(x,way)>=depth-1 for i,x,y in players)
         front = sorted((relative(x,way),abs(y-34)) for x,y in people
                        if relative(x,way)<depth-1 and all(hypot(x-u,y-v)>.8 for u,v in mates))
-        if (not THROUGH[0]<=depth<=THROUGH[1] or behind<2 or not mates
+        if (not THROUGH[0]<=depth<=THROUGH[1] or abs(ball[1]-34)>WIDE or behind<2 or not mates
                 or not front or front[0][0]>=9 or front[0][1]>=10 or len(front)-1>LEFT):
             self.open.clear()
             return
@@ -124,6 +126,15 @@ class WeakSpots:
         """The board shows a goal against this team."""
         self.goals.append((now,"ab".index(key)))
 
+    @staticmethod
+    def spacious(rooms):
+        """Whether the attackers get clearly more room than normal, attack by attack."""
+        found,loose = False,0
+        for n,room in enumerate(rooms,1):
+            loose += room>=ROOM
+            found = n>=ATTACKS and loose>=(STILL if found else LOOSE)*n
+        return found
+
     def judge(self,patterns,now):
         """Per team the signs, or None while nothing can be judged, and the reasons."""
         totals = {**patterns.attacks.stats(now),**patterns.shots.stats(now),**patterns.mistakes.stats(now)}
@@ -135,7 +146,7 @@ class WeakSpots:
             loose = sum(room>=ROOM for room in rooms)
             if len(rooms)>=ATTACKS:
                 known = True
-                if loose>=LOOSE*len(rooms):
+                if self.spacious(rooms):
                     signs.append(SPACE)
                     reasons.append(f"{loose} dari {len(rooms)} serangan lawan diberi ruang {ROOM:.0f} meter atau lebih")
             goals = sum(team==i and t<=now for t,team in self.goals)

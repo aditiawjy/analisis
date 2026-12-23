@@ -2108,10 +2108,6 @@ def main():
                     logger.write_goal(goal)
                 except OSError as error:
                     print(f"Gagal menyimpan catatan gol: {error}",flush=True)
-            queue = players[0].weak.queue
-            while queue and players[0].tracker.teams:
-                signal = signal_text(*queue.pop(0),[dashboard.named(team) for team in players[0].tracker.teams])
-                print(f"{time.strftime('%H:%M:%S')}  SINYAL  {signal}",flush=True)
             score_tracker.expire_clock(now,players[0].paused or dashboard.blocked)
             seconds = score_tracker._clock_seconds if score_tracker.clock else None
             if seconds is not None:
@@ -2132,7 +2128,13 @@ def main():
                     text += "  |  "+" / ".join(players[0].tracker.teams[::order])
             else:
                 text = "Papan skor belum terbaca"
+                dashboard.names = {}            # those of the previous match
             dashboard.board.config(text=text)
+            # Only now the names belong to the match on screen.
+            queue = players[0].weak.queue
+            while queue and players[0].tracker.teams:
+                signal = signal_text(*queue.pop(0),[dashboard.named(team) for team in players[0].tracker.teams])
+                print(f"{time.strftime('%H:%M:%S')}  SINYAL  {signal}",flush=True)
             score_label.config(text=score_tracker.status_text())
             root.after(500 if pending_board else 1000, poll_board)
 

@@ -252,6 +252,7 @@ class LayoutFinder:
         self.clocks = self.blank = 0
         self.last_clock = None
         self.fitted = True
+        self.blind = 0          # readings in a row with a clock but no full score
 
     def accept(self,values):
         """Trust a layout only after its clock reads twice in a row.
@@ -267,6 +268,7 @@ class LayoutFinder:
             if self.clocks<2:
                 self.clocks = self.clocks+1 if follows else 1
             self.last_clock,self.blank = total,0
+            self.blind = 0 if None not in (values.get("skor_1"),values.get("skor_2")) else self.blind+1
             if self.clocks>=2 and self.fitted and self.lock and self.name in self.profiles:
                 # Look here first after a replay hides the board.
                 self.profiles = {self.name:self.lock,**{k:v for k,v in self.profiles.items() if k!=self.name}}
@@ -278,7 +280,7 @@ class LayoutFinder:
                     if self.skip>=set(self.profiles):
                         self.skip.clear()
                 self.lock = self.name = None
-                self.clocks = self.blank = self.misses = 0
+                self.clocks = self.blank = self.misses = self.blind = 0
                 self.last_clock = None
         return values if self.clocks>=2 else {k:v for k,v in values.items() if k in ("menit","legacy")}
 
@@ -287,7 +289,9 @@ class LayoutFinder:
 
         Returns the crops of the layout whose clock reads, else the given ones.
         """
-        if not crops or (self.clocks and self.fitted):
+        if crops and self.clocks and self.fitted:
+            return self.recentre(rgb,crops,read)
+        if not crops:
             return crops
         clock = self.clocks or read(crops["menit"])
         self.fitted = alignment(crops)[0]>=4
@@ -316,7 +320,23 @@ class LayoutFinder:
                 return other
         return crops
 
-    def aligned(self,rgb):
+    def recentre(self,rgb,crops,read):
+        """Look for the board again when its clock reads but its score does not.
+
+        A video that moved a few pixels cuts the score in half, while the wide
+        clock cell still reads and so keeps the old position trusted. Try after
+        4, 8, 16... readings: some boards show no readable score at all.
+        """
+        if self.blind<4 or self.blind&(self.blind-1) or not {"skor_1","skor_2"}<=set(crops):
+            return crops
+        for name,profile in self.aligned(rgb,self.name):
+            other = board_crops(rgb,profile)
+            if read(other["menit"]):
+                self.lock = profile
+                return other
+        return crops
+
+    def aligned(self,rgb,only=None):
         """Best position of each layout, judged by text standing free in every cell.
 
         The video rarely starts exactly at the top-left of the chosen area, so
@@ -324,6 +344,8 @@ class LayoutFinder:
         """
         found = []
         for name,profile in self.profiles.items():
+            if only and name!=only:
+                continue
             best = None
             for dy in range(-12,13,2):
                 for dx in range(-12,13,2):
