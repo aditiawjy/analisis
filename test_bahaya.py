@@ -303,7 +303,8 @@ class LineTests(unittest.TestCase):
 
     def test_goal_on_the_board_counts_for_the_last_attacker(self):
         board = NS(score=(0,0),last_goal_at=None,team_order=lambda p:None,
-                   display_names=lambda:("DEN","NOR"),shown_clock=lambda:"69:37")
+                   display_names=lambda:("DEN","NOR"),shown_clock=lambda:"69:37",
+                   observe_scorer=lambda *a:None)
         watch = GoalWatch(board)
         self.p.entries.events.append((80.,"b"))
         board.score,board.last_goal_at = (1,0),100

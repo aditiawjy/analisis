@@ -48,6 +48,37 @@ def collect(folder):
     return signs,goals,logs
 
 
+def by_team(folder):
+    """Every sign of one team, and whether that same team soon scored."""
+    signs = []
+    for path in sorted(Path(folder).glob("*_15s.csv")):
+        rows = read(path)
+        if not rows or "peluang_a" not in rows[0]:
+            continue
+        other = path.with_name(path.name.replace("_15s.csv","_gol.csv"))
+        found = read(other) if other.is_file() else []
+        for row in rows:
+            if row["pola"]=="JEDA" or not row.get("pemetaan_tim"):
+                continue
+            near = [g for g in found if g["laga"]==row["laga"]
+                    and SOON[0]<=after(row["waktu"],g["waktu"])-float(g["detik_sebelum_papan"])<=SOON[1]]
+            if any(not g["tim"] for g in near):
+                continue        # nobody knows whose goal it was
+            scorers = {g["warna_"+g["tim"]] for g in near}
+            signs += [(row["peluang_"+k],row["warna_"+k] in scorers) for k in "ab" if row["peluang_"+k]]
+    return signs
+
+
+def team_report(signs):
+    lines = ["","Khusus gol oleh tim yang ditandai (hanya laga yang timnya dikenali)"]
+    if not signs:
+        return "\n".join(lines+["Belum ada data."])
+    for name in LEVELS:
+        hits = [hit for level,hit in signs if level==name]
+        lines.append(f"{name:<12} "+(f"{100*sum(hits)/len(hits):.0f}% ({sum(hits)} dari {len(hits)} tanda)" if hits else "-"))
+    return "\n".join(lines)
+
+
 def report(signs,goals,logs):
     lines = [f"Catatan yang punya tanda peluang: {logs}",f"Gol yang tercatat: {len(goals)}"]
     if not signs:
@@ -81,7 +112,9 @@ def report(signs,goals,logs):
 def main():
     parser = argparse.ArgumentParser(description="Periksa apakah tanda peluang gol memang diikuti gol.")
     parser.add_argument("folder",nargs="?",default=FOLDER)
-    print(report(*collect(parser.parse_args().folder)))
+    folder = parser.parse_args().folder
+    print(report(*collect(folder)))
+    print(team_report(by_team(folder)))
 
 
 if __name__ == "__main__":

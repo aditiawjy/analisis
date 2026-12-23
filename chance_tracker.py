@@ -129,6 +129,12 @@ class ChanceTracker:
         """Who was at the goal just before, for when the board cannot tell."""
         return max((row for row in cls.threats(patterns) if moment-30<=row[0]<=moment+1),default=(None,""))[1]
 
+    @classmethod
+    def only_attacker(cls,patterns,moment):
+        """The team at the goal just before, or nothing if both were."""
+        teams = {k for t,k in cls.threats(patterns) if moment-30<=t<=moment+1}
+        return teams.pop() if len(teams)==1 else ""
+
     def before_goal(self,patterns,seen,team=""):
         """Signs at the goal and 15, 30 and 60 seconds earlier."""
         moment = self.goal_time(patterns,seen,team)
@@ -187,6 +193,9 @@ class GoalWatch:
                    warna_a=teams[0] if teams else "",warna_b=teams[1] if teams else "",
                    **patterns.chances.before_goal(patterns,now,team))
         moment = now-row["detik_sebelum_papan"]
+        alone = patterns.chances.only_attacker(patterns,moment)
+        if alone and teams:
+            board.observe_scorer(teams,side,alone)
         shooter = team or patterns.chances.last_attacker(patterns,moment)
         if shooter:
             patterns.shots.scored(moment,shooter)

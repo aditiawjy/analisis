@@ -597,19 +597,25 @@ def clock_jumped(old,new,elapsed):
 
 
 class ScoreTracker:
+    # Clock ranges in which the ends are certain, away from added time and the break.
+    HALVES = ((60,44*60,1),(52*60,95*60,-1))
+    SURE = 15       # seconds of agreement before a colour gets its name
+    MOST = 60       # later evidence must still be able to correct the first
+    GOAL = 12       # a goal weighs as much as this many seconds
+
     def __init__(self):
         self.reset()
 
     def release(self):
         """Forget the board, but remember which match it showed."""
-        kept = (self.names,self.score,self._clock_seconds,self.clock_seen,self.names_seen,self.manual_names)
+        kept = (self.names,self.score,self._clock_seconds,self.clock_seen,self.names_seen,self.manual_names,self.sides)
         kept = kept if any(self.names) or not self._released else self._released
         self.reset()
         self._released = kept
 
     def after_release(self,names,total,now):
         """Whether the first board since the release shows another match."""
-        old,score,seconds,seen,names_seen,manual = self._released
+        old,score,seconds,seen,names_seen,manual,sides = self._released
         jumped = clock_jumped(seconds,total,now-(seen if seen is not None else now))
         same = set(old)&set(names)
         if jumped if not all(old) or len(same)==1 else not same:
@@ -617,7 +623,7 @@ class ScoreTracker:
             return True
         self._released = None
         if all(old) and same:
-            self.score,self.manual_names = score,manual
+            self.score,self.manual_names,self.sides = score,manual,sides
         return False
 
     def _leave(self,seen):
@@ -662,6 +668,8 @@ class ScoreTracker:
         self._clock_direct = self._clock_repairs = 0
         self._kit_votes = deque(maxlen=3)
         self.auto_mapping = {}
+        self.sides = {}         # (first colour, second colour): seconds of evidence
+        self._sides_at = None
         self.rates = deque(maxlen=4)
         self.estimated = None
         self._next_match = None
@@ -731,12 +739,45 @@ class ScoreTracker:
         if len(self._kit_votes)==3 and len(set(self._kit_votes))==1:
             self.auto_mapping = dict(zip(pair,(0,1)))
 
+    def observe_sides(self,patterns,now):
+        """The team named first attacks to the right before the break, then to the left.
+
+        This held in every EA FC and eFootball match checked. With the clock and
+        a settled direction it tells which colour belongs to which name.
+        """
+        before,self._sides_at = self._sides_at,now
+        tracker,mode = patterns.tracker,patterns.tracker.orientation
+        if (before is None or not 0<now-before<=5 or patterns.paused or not all(self.names)
+                or len(tracker.teams)!=2 or not self.clock or now-self.clock_seen>5
+                or mode.conflict or not (mode.manual or mode.settled)):
+            return
+        way = next((way for start,end,way in self.HALVES if start<=self._clock_seconds<=end),None)
+        if way:
+            self._add_side(tuple(tracker.teams[::way*tracker.direction]),min(2,now-before))
+
+    def observe_scorer(self,teams,side,key):
+        """The only team seen at the goal just before it scored: a check on the sides."""
+        if len(teams)==2 and all(self.names):
+            self._add_side(tuple(teams[::1 if "ab"[side]==key else -1]),self.GOAL)
+
+    def _add_side(self,pair,weight):
+        self.sides[pair] = min(self.MOST,self.sides.get(pair,0)+weight)
+
     def team_order(self,patterns):
+        return self.team_source(patterns)[0]
+
+    def team_source(self,patterns):
+        """1 or -1 when team a is named first or second, else None; and how it is known."""
         if patterns.board_order is not None:
-            return patterns.board_order
-        teams = patterns.tracker.teams
+            return patterns.board_order,"Manual"
+        teams = tuple(patterns.tracker.teams)
         if teams and set(teams)==set(self.auto_mapping):
-            return 1 if self.auto_mapping[teams[0]]==0 else -1
+            return (1 if self.auto_mapping[teams[0]]==0 else -1),"Warna papan"
+        if len(teams)==2:
+            first,second = self.sides.get(teams,0),self.sides.get(teams[::-1],0)
+            if max(first,second)>=self.SURE and max(first,second)>=4*min(first,second):
+                return (1 if first>second else -1),"Sisi lapangan"
+        return None,""
 
     def observe_board(self,values,now=None):
         now = time.monotonic() if now is None else now
@@ -1147,8 +1188,8 @@ class ReportClock:
                        skor="-".join(map(str,board.score)) if board and board.score else "",
                        nama_1=names[0],nama_2=names[1],
                        warna_a=row["tim_a"],warna_b=row["tim_b"])
-            order = board.team_order(self.patterns) if board else None
-            row["pemetaan_tim"] = ("Manual" if self.patterns.board_order else "Warna papan") if order and all(names) else ""
+            order,known = board.team_source(self.patterns) if board else (None,"")
+            row["pemetaan_tim"] = known if order and all(names) else ""
             if all(names) and names[0]!=names[1] and order is not None:
                 names = names[::order]
                 mapping = dict(zip((row["tim_a"],row["tim_b"]),names))
@@ -1406,7 +1447,7 @@ def add_player_panel(root, dashboard=None, board=None):
         referee = tk.StringVar(dialog,patterns.tracker.referee or "Otomatis")
         exclude_ref = tk.BooleanVar(dialog,bool(patterns.tracker.referee))
         assistants = tk.BooleanVar(dialog,patterns.tracker.assistants)
-        orders = {"Otomatis dari warna papan":None,"Atas / kiri":1,"Bawah / kanan":-1}
+        orders = {"Otomatis":None,"Atas / kiri":1,"Bawah / kanan":-1}
         order = tk.StringVar(dialog,next(k for k,v in orders.items() if v==patterns.board_order))
         for title,var in (("Tim kita (A)",ours),("Tim lawan (B)",opponent)):
             tk.Label(dialog,text=title).pack(padx=18)
@@ -2047,6 +2088,7 @@ def main():
                 if second_half and first_half_seen:
                     players[0].tracker.orientation.new_half()
                 first_half_seen = not second_half
+            score_tracker.observe_sides(players[0],now)
             if score_tracker.score or score_tracker.clock or any(score_tracker.display_names()):
                 text = score_tracker.board_text()
                 order = score_tracker.team_order(players[0])
