@@ -49,6 +49,7 @@ class ShotTracker:
         self.origin = None   # last touch within shooting range: time, team, side, distance, depth, y
         self.laid = None     # a ball lying still: first and last time, x, y
         self.kicked = float("-inf")   # when that ball was seen flying at the goal, not yet sure
+        self.sweep = None    # a cross that was only seen on both wings, like cross
         self.cross = None    # a cross in the goal mouth or a miss, until a replay: time, side, distance
         self.seen = float("-inf")
         self.cut = None
@@ -110,10 +111,11 @@ class ShotTracker:
             self.joined = now
         self.path.append((now,*point))
         side = 1 if point[0]>52.5 else -1
-        self.cross = (self.crossed(side) or self.missed(touch,side,direction)
+        self.cross = (self.crossed(side) or self.swept(touch,side) or self.missed(touch,side,direction)
                       or self.over(touch,side,direction) or self.darted(touch,side))
         self.watch(now,point,touch,side,direction)
-        found = self.placed(now,point,side) or self.fast(side) or self.angled(side) or self.in_goal(side,now)
+        found = (self.placed(now,point,side) or self.fast(side) or self.redirected(side,direction)
+                 or self.angled(side) or self.in_goal(side,now))
         if not found or self.repeated(side,now):
             return
         # A defender playing the ball back to his keeper is not a shot.
@@ -244,6 +246,28 @@ class ShotTracker:
                 fast = 14<=hypot(x-u,y-v)/(now-t)<=FASTEST
                 return (now,side,self.distance((now,x,y),side)) if fast and abs(y-v)>=10 else None
         return None
+
+    def swept(self,touch,side):
+        """Lost on one wing and back on the other, close to the goal line, or None.
+
+        In between it flew through the goal mouth where it could not be seen.
+        It still counts while the ball rolls on with nobody on it.
+        """
+        if touch is not None or len(self.path)<2:
+            self.sweep = None
+            return None
+        (t,u,v),(now,x,y) = self.path[-2],self.path[-1]
+        if self.sweep and self.sweep[1]==side and now-self.sweep[0]<=2.5:
+            return self.sweep
+        self.sweep = None
+        wide,near = v-GOAL,y-GOAL
+        if (not .5<now-t<=2 or self.depth(u,side)>18 or self.depth(x,side)>6
+                or wide*near>=0 or abs(wide)<11 or abs(near)<7
+                or not 12<=hypot(x-u,y-v)/(now-t)<=FASTEST):
+            return None
+        # The attempt came while the ball was out of sight.
+        self.sweep = (t+now)/2,side,self.distance((now,x,y),side)
+        return self.sweep
 
     def missed(self,touch,side,direction):
         """Kicked from in front of goal and over the line beside it, or None.
@@ -417,6 +441,38 @@ class ShotTracker:
     @staticmethod
     def depth(x,side):
         return 105-x if side==1 else x
+
+    def redirected(self,side,direction):
+        """A header or volley from close in: slower than a kick, straight at the goal.
+
+        Only right after the attackers had the ball, and with nobody on it;
+        defenders clear the ball the other way.
+        """
+        if not direction or not self.touches:
+            return None
+        last,team = self.touches[-1]
+        if team!=(0 if side==direction else 1):
+            return None
+        path = list(self.path)
+        end = start = path[-1]
+        for p in reversed(path[:-1]):
+            dt,gain = start[0]-p[0],self.depth(p[1],side)-self.depth(start[1],side)
+            length = hypot(start[1]-p[1],start[2]-p[2])
+            if (not 0<dt<=.3 or p[0]<self.joined or p[0]<=last
+                    or not 14<=length/dt<=FASTEST or gain<.6*length):
+                break
+            start = p
+            far,span = self.depth(start[1],side),end[0]-start[0]
+            gain = far-self.depth(end[1],side)
+            if far>14:
+                return None
+            # Slower than this it is a pass that a team-mate can still catch.
+            if (span<.2 or gain<4 or hypot(gain,end[2]-start[2])/span<16
+                    or start[0]-last>2.5 or abs(start[2]-GOAL)>14):
+                continue
+            if GOAL-9<=start[2]+(end[2]-start[2])*far/gain<=GOAL+6:
+                return start[0],self.distance(start,side)
+        return None
 
     def fast(self,side):
         """At least two steps in a row, quick and straight at the goal."""

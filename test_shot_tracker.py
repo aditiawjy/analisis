@@ -20,6 +20,35 @@ class ShotTests(unittest.TestCase):
     def shots(self):
         return [(k,round(d)) for _,k,d in self.s.done]
 
+    def test_header_slower_than_a_kick(self):
+        # ESP-ARG: headed on from close in, straight to the diving keeper.
+        def play(team,path,step=.17):
+            shots = ShotTracker()
+            shots.observe(10,(92.,19.1),team,1)
+            shots.observe(10.2,(89.7,18.8),None,1)
+            for k,p in enumerate(path):
+                shots.observe(11.7+k*step,p,None,1)
+            return [key for _,key,_ in shots.done]
+        header = (95.5,22.9),(98.3,24.7),(100.8,25.9)
+        self.assertEqual(play(0,header),["a"])
+        self.assertEqual(play(1,header),[])                     # a defender had it
+        self.assertEqual(play(0,header,.21),[])                 # a pass, not a shot
+        self.assertEqual(play(0,((95.5,22.9),(98.2,21.2),(100.8,19.5))),[])
+
+    def test_cross_seen_only_on_both_wings_needs_a_replay(self):
+        # ESP-ARG: volleyed in front of goal while the ball could not be seen.
+        def play(first,cut):
+            shots = ShotTracker()
+            shots.observe(10,first,None,1)
+            for t,p in ((11.68,(104.4,47.)),(11.85,(101.9,50.2)),(12.02,(101.5,49.3))):
+                shots.observe(t,p,None,1)
+            for k in range(12):
+                shots.observe(12.3+k*.2,None,None,1,stop=cut,cut=cut)
+            return [key for _,key,_ in shots.done]
+        self.assertEqual(play((101.7,18.5),True),["a"])
+        self.assertEqual(play((101.7,18.5),False),[])
+        self.assertEqual(play((101.7,40.),True),[])
+
     def test_back_pass_before_the_direction_is_known(self):
         # ATM-OSA: a defender wins the ball, keeps it and plays it to his keeper.
         def play(direction,touches,later):
