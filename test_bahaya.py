@@ -254,6 +254,45 @@ class DangerTests(unittest.TestCase):
         self.assertEqual(self.cross(4,step=2.),[])      # rolled, not crossed
         self.assertEqual(self.cross(4,end=48),[])       # never came in front of goal
 
+    def test_shot_from_close_in_that_flew_over(self):
+        """CZE-POR: from 7 metres to the line in a third of a second, then a replay."""
+        def dart(start,end,replay,side=-1):
+            shots = ShotTracker()
+            place = lambda x,y:(x if side==-1 else 105-x,y)
+            shots.observe(10.,place(*start),None,side)
+            shots.observe(10.17,None,None,side)
+            shots.observe(10.34,place(*end),None,side)
+            for i in range(1,40):
+                stop = bool(replay) and i/6>=replay
+                shots.observe(10.34+i/6,None,None,None if stop else side,stop,cut=stop)
+            shots.observe(18.,None,None,side)
+            return [k for _,k,_ in shots.done]
+        for side in (-1,1):                                     # the left goal and the right one
+            self.assertEqual(dart((7.1,37.),(1.7,29.9),2.9,side),["a"])
+        self.assertEqual(dart((7.1,37.),(1.7,29.9),None),[])    # play went on
+        self.assertEqual(dart((3.5,31.),(1.5,36.),2.9),[])      # loose on the goal line
+        self.assertEqual(dart((7.1,37.),(6.,29.),2.9),[])       # across the goal, not at it
+
+    def test_shot_pushed_round_the_post(self):
+        """USA-NOR: shot from 9 metres, saved, and out beside the goal."""
+        seen = ((36.77,9.2,22.3),(37.95,3.,34.5),(38.46,2.,39.9),(38.63,1.5,42.5),(38.79,1.3,42.8),(39.13,.1,47.))
+        def play(seen,replay,side=-1,touch=None):
+            shots = ShotTracker()
+            for t,x,y in seen:
+                shots.observe(t,(x if side==-1 else 105-x,y),touch if t==37.95 else None,side)
+            t = seen[-1][0]
+            for i in range(1,40):
+                stop = bool(replay) and i/6>=replay
+                shots.observe(t+i/6,None,None,None if stop else side,stop,cut=stop)
+            shots.observe(t+8,None,None,side)
+            return [k for _,k,_ in shots.done]
+        for side in (-1,1):
+            self.assertEqual(play(seen,2.2,side),["a"])
+        self.assertEqual(play(seen,None),[])                    # play went on
+        self.assertEqual(play(seen,2.2,touch=1),[])             # a defender played it out
+        wing = ((279.92,12.1,12.4),(280.42,8.,25.7),(280.93,5.1,34.9),(281.43,2.8,41.),(281.93,.4,46.2))
+        self.assertEqual(play(wing,3.),[])                      # a cross everybody missed
+
     def free_kick(self,replay,team=0,end=17):
         shots = ShotTracker()
         for i in range(6):
@@ -303,6 +342,8 @@ class LineTests(unittest.TestCase):
     def test_danger_then_shot_then_the_usual_line(self):
         for i in range(4):
             self.shots.observe(10+i/6,(94+i,36.),0,1)
+        self.p.last = 10.5
+        self.p.possession = NS(history=[NS(time=10.5,seen=True,owner=0)])
         self.assertEqual(self.text(10.6),"BAHAYA:  Merah pegang bola di depan gawang, 8 meter")
         self.p.tracker.orientation.conflict = True
         self.assertIn("belum cukup",self.text(10.6))
@@ -310,6 +351,17 @@ class LineTests(unittest.TestCase):
         self.shots.observe(11.5,(103.,30.),None,1)
         self.assertTrue(self.text(11.6).startswith("TEMBAKAN Merah!"))
         self.assertIn("belum cukup",self.text(16))
+
+    def test_danger_expires_on_missing_ball_or_turnover(self):
+        for i in range(4):
+            self.shots.observe(10+i/6,(94+i,36.),0,1)
+        self.p.last = 10.5
+        for seen,owner in ((False,0),(True,1),(True,-1)):
+            self.p.possession = NS(history=[NS(time=10.5,seen=seen,owner=owner)])
+            self.assertNotIn("BAHAYA",self.text(10.6))
+        self.p.possession = NS(history=[NS(time=10.5,seen=True,owner=0)])
+        reading = NS(team=None,level="tenang")
+        self.assertNotIn("BAHAYA",chance_text(self.p,["A","B"],10.6,reading)[0])
 
     def test_goal_on_the_board_counts_for_the_last_attacker(self):
         board = NS(score=(0,0),last_goal_at=None,team_order=lambda p:None,

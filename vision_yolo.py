@@ -280,7 +280,7 @@ class OfficialFilter:
     def observe(self,rgb,rows,identities,masks,teams,now,referee,assistants,view):
         self.excluded.clear()
         self.history = {k:v for k,v in self.history.items() if now-v[0]<=.65}
-        if not masks or not teams or not (referee or assistants):
+        if not masks or not (referee or assistants):
             return set()
         kits = {}
         light, dark = Counter(),Counter()
@@ -304,6 +304,7 @@ class OfficialFilter:
             dark[color] += int(black)
             kits[idx] = color,black,pale
 
+        frequency = Counter(c for c,_,_ in kits.values())
         blocked = set()
         for idx,(x,y,w,h,_) in enumerate(rows):
             identity = identities.get(idx)
@@ -317,10 +318,26 @@ class OfficialFilter:
             if not enabled:
                 continue
             manual = bool(referee and referee==color)
+            # Retain an official through a brief shirt-colour change. Never
+            # renew the exclusion without fresh evidence of the official kit.
+            if identity is not None and self.history.get(identity,(0,0,False))[2] and not pale:
+                blocked.add(idx)
+                self.excluded.add(identity)
+                continue
+            if not teams:
+                # During discovery do not let a lone contrasting referee vote
+                # as the second team. Keep groups in matching dark shorts.
+                if color and (manual or (black and frequency[color]==1 and len(kits)>=5
+                                          and max(frequency.values())>=3)):
+                    blocked.add(idx)
+                    if identity is not None:
+                        self.excluded.add(identity)
+                        self.history[identity] = now,1,True
+                continue
             other = color is not None and color not in teams
             # Never reject a team colour by itself. Require a persistent
             # shorts mismatch against several teammates visible together.
-            mismatch = black and light[color]>=3 and dark[color]==1
+            mismatch = len(set(teams))>1 and black and light[color]>=3 and dark[color]==1
             suspect = (other and (manual or black)) or (mismatch and (manual or referee=="Otomatis" or edge))
             _,count,locked = self.history.get(identity,(now,0,False))
             if suspect:
@@ -336,6 +353,27 @@ class OfficialFilter:
                 if identity is not None:
                     self.excluded.add(identity)
         return blocked
+
+
+def striped_kit(patch,teams,previous=None):
+    """Resolve red/navy stripes only against a known light opponent."""
+    if not patch.size or set(teams or ()) not in ({"Merah","Putih"},{"Biru","Putih"},{"Gelap","Putih"}):
+        return None
+    target = next(t for t in teams if t!="Putih")
+    r,g,b = cv2.split(patch.astype(np.int16))
+    if (np.minimum(np.minimum(r,g),b)>140).mean()>.16:
+        return None
+    red = (r>=55)&(r>g+16)&(r>b+6)
+    navy = (b>g+9)&(b>=r+3)&(b<155)
+    purple = (r>g+9)&(b>g+10)&(np.maximum(r,b)<150)
+    ink = navy|purple
+    if (red|ink).mean()<.38:
+        return None
+    # Require mixed hues or a recently seen player before recovering a
+    # blue-only back as red. A solid blue referee is not a striped player.
+    if ink.mean()>=.15 and (red.mean()>=.09 or purple.mean()>=.22 or previous==target):
+        return target
+    return None
 
 
 def dark_kit_votes(patch):
@@ -591,6 +629,16 @@ class BodyTracker:
             color = max(votes,key=votes.get)
             if votes[color]<max(3,.019*w*h):
                 color = None
+            if teams and "Putih" in teams and (color not in teams or (color=="Putih" and votes["Putih"]<.06*w*h)):
+                old,stamp = self.colors.get(identity,(None,now))
+                torso = rgb[roi]
+                if source is not None:
+                    sy,sx = source.shape[0]/360,source.shape[1]/640
+                    torso = source[round((y-.31*h)*sy):round((y+.015*h)*sy),
+                                   max(0,round((x-.3*w)*sx)):round((x+.3*w)*sx)]
+                resolved = striped_kit(torso,teams,old if now-stamp<=.45 else None)
+                if resolved in votes:
+                    color = resolved
             if (color=="Biru" and set(teams)=={"Gelap","Putih"} and y>60):
                 # A blue back with light shorts can be the same striped kit.
                 shorts = rgb[round(y+.04*h):round(y+.29*h),round(x-.30*w):round(x+.30*w)]

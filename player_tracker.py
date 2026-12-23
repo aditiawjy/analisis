@@ -1,5 +1,6 @@
 """Short tracks on the visible part of a football pitch, normalized to 640x360."""
 from collections import Counter, deque
+from shared_kit import SharedKit
 from math import hypot
 import logging
 from logging.handlers import RotatingFileHandler
@@ -421,6 +422,8 @@ class PlayerTracker:
         self.prev_ids = {}
         self.velocity = {}
         self.votes = Counter()
+        self.shared_kit = SharedKit()
+        self.group_frames = Counter()
         self.teams = ()
         self.previous = None
         self.tracks = ()
@@ -557,8 +560,10 @@ class PlayerTracker:
         if self.body:
             try:
                 generation = self.body.generation
-                points = self.body.detect(rgb,now,self.teams,shirt_masks(rgb),source,
+                shirts_only = tuple(t.split("/")[0] for t in self.teams)
+                points = self.body.detect(rgb,now,shirts_only,shirt_masks(rgb),source,
                                           self.referee,self.assistants)
+                points = self.shared_kit.separate(points,self.body,source,self.teams,now)
                 if generation != self.body.generation:
                     self.velocity.clear()
                     self.previous = None
@@ -587,24 +592,42 @@ class PlayerTracker:
                 self.votes.clear()
                 self.positions.clear()
                 self.frames.clear()
+                self.group_frames.clear()
                 self.confirmations = 0
             self.voting = self.voting[0],now
             pitch = getattr(self.body,"pitch",None)
             if pitch and (pitch.view is not None or pitch.outline is not None):
                 self.lines_seen = now
             for k,n in counts.items():
+                if 3<=n<=11:
+                    self.group_frames[k] += 1
                 if 2<=n<=11:
                     self.positions[k] += np.median([x for c,x,y in points if c==k])
                     self.frames[k] += 1
             self.votes.update({k:min(n, 9)*{"Gelap":.38, "Putih":.65}.get(k,1) for k,n in counts.items() if 2 <= n <= 13})
-            best = self.votes.most_common(2)
+            # A lone referee or two assistants cannot form a team.
+            eligible = Counter({k:n for k,n in self.votes.items() if self.group_frames[k]>=3})
+            # Never mix a base shirt with its own shorts variant.
+            valid_pairs = []
+            for a,n in eligible.items():
+                for b,mass in eligible.items():
+                    if a>=b or ("/" in a)!=("/" in b):
+                        continue
+                    if "/" in a and (a.split("/")[0]!=b.split("/")[0]
+                                     or ("/Kaki " in a)!=("/Kaki " in b)):
+                        continue
+                    valid_pairs.append((min(n,mass),a,b))
+            best = []
+            if valid_pairs:
+                _,a,b = max(valid_pairs)
+                best = sorted([(a,eligible[a]),(b,eligible[b])],key=lambda item:-item[1])
             candidate = tuple(sorted(k for k,_ in best))
             if candidate != self.candidate:
                 self.candidate = candidate
                 self.confirmations = 0
             if len(best)==2 and all(2 <= counts[k] <= 11 for k in candidate):
                 self.confirmations += 1
-            if len(best)==2 and best[1][1] >= 36 and self.confirmations >= 4 and self.on_field(now):
+            if len(best)==2 and best[1][1] >= 36 and all(counts[k]>=2 for k in candidate) and self.confirmations >= 4 and self.on_field(now):
                 self.teams = candidate
                 self.locked_at = now
                 print(f"Tim dikunci otomatis: {candidate[0]} / {candidate[1]}",flush=True)

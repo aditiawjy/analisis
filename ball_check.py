@@ -73,7 +73,10 @@ class BallCheck:
         """One score per (x, y)."""
         if not len(spots):
             return []
-        values = (features([crop(source,x,y) for x,y in spots])-self.mean)/self.scale
+        return self.patch_scores([crop(source,x,y) for x,y in spots])
+
+    def patch_scores(self,patches):
+        values = (features(patches)-self.mean)/self.scale
         distance = self.squares-2*(values@self.vectors.T)+(values**2).sum(axis=1)[:,None]
         return (np.exp(-self.gamma*distance)@self.weights-self.bias).tolist()
 
@@ -153,8 +156,17 @@ class BallCheck:
     def sweep(self,source,limit=90):
         """Look over the whole pitch for a ball far from any player."""
         spots = small_spots(source)[:limit]
-        found = sorted(((value,x,y) for value,(x,y) in zip(self.scores(source,spots),spots)
+        values = self.scores(source,spots)
+        found = sorted(((value,x,y) for value,(x,y) in zip(values,spots)
                         if value>=AT_FEET),reverse=True)
+        if not found and hasattr(self,"vectors"):
+            # Recheck distant tiny highlights at a larger scale. Keep the
+            # same shape classifier and require extra confidence at this scale.
+            far = [(x,y) for x,y in spots if 50<y<145 and not (x<165 and y<80)][:10]
+            if far:
+                enlarged = self.patch_scores([crop(source,x,y,.67) for x,y in far])
+                found = sorted(((score,x,y) for score,(x,y) in zip(enlarged,far)
+                                if score>=AT_FEET+.15),reverse=True)
         kept = []
         for _,x,y in found:
             if len(kept)<3 and all(abs(x-a)>=5 or abs(y-b)>=5 for a,b,_ in kept):
@@ -176,6 +188,12 @@ def small_spots(source):
     grass = cv2.threshold(cv2.resize(cv2.subtract(green,sides),half,interpolation=cv2.INTER_AREA),10,255,cv2.THRESH_BINARY)[1]
     grass = cv2.resize(cv2.blur(grass,(13,13)),(w,h))
     peaks = cv2.compare(lift,cv2.max(cv2.dilate(lift,np.ones((5,5),np.uint8)),23),cv2.CMP_GE)
+    stop = round(145*sy)
+    # A two-pixel ball nearly vanishes after smoothing. Retain small peaks
+    # with a light centre, still subject to the grass, line and shape tests.
+    faint = lift[:stop]
+    local = cv2.dilate(faint,np.ones((5,5),np.uint8))
+    peaks[:stop][(faint>=15)&(faint==local)&(low[:stop]>=110)] = 255
     v,u = np.nonzero(cv2.bitwise_and(peaks,cv2.compare(grass,115,cv2.CMP_GT)))
     lift = lift.astype(np.float32)
     inside = (v>45*sy)&(v<345*sy)&(u>8)&(u<w-9)&(v>8)&(v<h-9)

@@ -354,9 +354,12 @@ class MatchPatterns:
                 print(f"Arah serangan: {self.tracker.teams[0]} menyerang ke {way}{'' if sure else ' (perkiraan)'}.",flush=True)
         both = bool(self.tracker.teams and self.tracker.visible and all(self.tracker.visible))
         self.possession.observe(self.tracker,now,dt,changed)
-        self.defense.observe(self.tracker,self.possession.history[-1],now,pause or changed)
-        touch = self.ball_touch()
-        header = self.find_header(now,bool(pause or changed or offline))
+        # Track the ball throughout discovery, but attribute no event to a
+        # side until the two kits have passed validation.
+        unknown = len(self.tracker.teams)!=2 or self.tracker.teams[0]==self.tracker.teams[1]
+        self.defense.observe(self.tracker,self.possession.history[-1],now,pause or changed or unknown)
+        touch = None if unknown else self.ball_touch()
+        header = self.find_header(now,bool(pause or changed or offline or unknown))
         if touch is None and header:
             touch = header[1]
         sample = self.possession.history[-1]
@@ -364,18 +367,18 @@ class MatchPatterns:
         self.holder.observe(now,sample.owner if sample.owner>=0 else None,sample.absolute,
                             bool(pause or changed or offline) or sample.reason in
                             ("Diperebutkan","Lintasan terputus","Bola bebas"))
-        self.entries.observe(self.tracker,now,pause or offline,changed,touch)
+        self.entries.observe(self.tracker,now,pause or offline or unknown,changed,touch)
         entry = self.entries.locked_side if self.entries.latest==now else None
         self.attacks.observe(self.tracker,self.possession.history[-1],None if pause else touch,
-                             entry,now,bool(pause or changed or offline))
+                             entry,now,bool(pause or changed or offline or unknown))
         # Ball and teams stay the same when only the direction is corrected.
-        self.follow_shots(touch,now,bool(pause or offline),
+        self.follow_shots(touch,now,bool(pause or offline or unknown),
                           pause in ("Di luar lapangan","Dugaan replay","Transisi kamera"))
         self.head_shot(header)
         self.follow_results(now,bool(pause or changed or offline))
         self.follow_mistakes(touch,now,bool(pause or changed or offline))
         self.defense.follow_shots(self.shots.done,now)
-        self.boxes.observe(self.tracker,self.possession.history[-1],now,pause or offline)
+        self.boxes.observe(self.tracker,self.possession.history[-1],now,pause or offline or unknown)
         self.chances.observe(self,now,both and not pause)
         self.weak.remember(self,now)
         self.quality.append((now,self.tracker.detected >= 4,both,changed,pause))

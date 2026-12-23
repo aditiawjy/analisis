@@ -318,6 +318,15 @@ class BallTracker:
                 nearby = [o for o in local_search(prediction) if accepted(o)]
                 if not nearby and 18<distance(*self.trail[-1])<48 and now-self.seen<=.32:
                     nearby = [o for o in local_search(self.trail[-1]) if accepted(o)]
+                if not nearby and now-self.seen<=.24:
+                    # A receiver can be outside the predicted patch. Search
+                    # one nearby foot only, never draw the foot as the ball.
+                    feet = [(distance(px,py+.46*h),px,py+.46*h) for px,py,w,h,_ in rows]
+                    receiver = min((f for f in feet if 22<f[0]<min(58,18+240*(now-self.seen))),default=None)
+                    if receiver:
+                        _,fx,fy = receiver
+                        nearby = [o for o in local_search((fx,fy))
+                                  if o[2]>=.8 and hypot(o[0]-fx,o[1]-fy)<=12 and accepted(o)]
                 options.extend(nearby)
             if search and not any(sc>=threshold and distance(x,y)<36 for x,y,sc in options):
                 center = prediction[0] if prediction is not None and now-self.seen<=.35 else None

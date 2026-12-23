@@ -38,7 +38,8 @@ class ReportTests(unittest.TestCase):
         with patch.object(self.root,"winfo_height",return_value=826):
             self.board.refresh(None,5)
         self.assertTrue(self.board.compact)
-        self.board.tempo.config(text="Laporan baru 14 detik lagi")
+        self.board.show_report([dict(tempo_laga="SEDANG",angka_tempo_laga=56)],14)
+        self.assertEqual(self.board.pace.cget("text"),"TEMPO SEDANG (56)")
         self.board.engine.config(text="Kamera 15/20 · Bola tidak terlihat")
         self.root.update_idletasks()
         self.assertLess(self.board.engine.master.winfo_reqwidth(),736)

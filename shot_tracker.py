@@ -23,6 +23,7 @@ LAID = .6           # seconds a ball lies still before a free kick
 CORNER = 27.        # metres beside the goal; from further out it is a corner or a cross
 MOUTH = 5.          # half the goal, and room for a ball that is not quite placed right
 STILL = .6          # metres; a highlight seen twice this close together is no flying ball
+DART = 6.           # metres; from closer a ball that jumps to the line may be a loose one
 REPLAY = 12.        # after a cut, the same goal this soon is the same shot again
 
 
@@ -112,7 +113,8 @@ class ShotTracker:
         self.path.append((now,*point))
         side = 1 if point[0]>52.5 else -1
         self.cross = (self.crossed(side) or self.swept(touch,side) or self.missed(touch,side,direction)
-                      or self.over(touch,side,direction) or self.darted(touch,side))
+                      or self.over(touch,side,direction) or self.darted(touch,side)
+                      or self.parried(touch,side))
         self.watch(now,point,touch,side,direction)
         found = (self.placed(now,point,side) or self.fast(side) or self.redirected(side,direction)
                  or self.angled(side) or self.in_goal(side,now))
@@ -294,11 +296,36 @@ class ShotTracker:
         (t,u,v),(now,x,y) = self.path[-2],self.path[-1]
         far,depth = self.depth(u,side),self.depth(x,side)
         length = hypot(x-u,y-v)
-        if (t<self.joined or not 0<now-t<=.7 or not 8<=far<=25 or abs(v-GOAL)>WIDE
+        if (t<self.joined or not 0<now-t<=.7 or not DART<=far<=25 or abs(v-GOAL)>WIDE
                 or depth>3 or abs(y-GOAL)>20 or far-depth<.55*length
                 or not 20<=length/(now-t)<=FASTEST):
             return None
         return now,side,self.distance((t,u,v),side)
+
+    def parried(self,touch,side):
+        """From in front of goal through its mouth and out over the line beside it, or None.
+
+        The keeper pushed it round the post: too slow for a shot by then. A
+        cross from the wing that everybody missed goes the same way, so the
+        ball may not have come from there. The replay tells the rest.
+        """
+        now,x,y = self.path[-1]
+        if touch is not None or self.depth(x,side)>1 or not 5<=abs(y-GOAL)<=20:
+            return None
+        mouth = False
+        for t,u,v in reversed(self.path):
+            if t<self.joined or now-t>2.8 or any(at>=t for at,_ in self.touches):
+                return None
+            far = self.depth(u,side)
+            if far<=5.5 and abs(v-GOAL)<=4:
+                mouth = True
+            elif mouth and DART<=far<=20:
+                # Crossing the goal, from the other half of its front.
+                if abs(v-GOAL)>WIDE or (v-GOAL)*(y-GOAL)>=0 or any(
+                        t-1.5<=at<t and abs(b-GOAL)>=20 for at,_,b in self.path):
+                    return None
+                return now,side,self.distance((t,u,v),side)
+        return None
 
     def over(self,touch,side,direction):
         """Kicked hard at the goal from in front of it and still in the air, or None.

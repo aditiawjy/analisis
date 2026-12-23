@@ -9,6 +9,7 @@ from defense_tracker import attack_text
 from peringatan import Warning as Advice, diagnose
 from player_tracker import visible_motion
 from chance_tracker import chance_text
+from pace import pace_text
 from situasi import Situation, openness_text, plain, read as read_situation
 from shot_result import result_text
 from defense_grade import defence_grades, grade_text
@@ -72,9 +73,11 @@ class BallOverlay:
     def __init__(self):
         self.point = self.sample = None
 
-    def position(self,point,sample):
+    def position(self,point,sample,measured=False):
         if point is None:
             self.point = self.sample = None
+        elif measured:
+            self.point,self.sample = point,sample
         elif self.sample!=sample:
             if (self.point is not None and 0<sample-self.sample<.35 and
                     sum((x-y)**2 for x,y in zip(point,self.point))<12**2):
@@ -224,7 +227,12 @@ def draw_ball(frame, patterns, now, debug=False, overlay_state=None):
         inverse = cv2.invert(outline.matrix)[1]
         start,end = cv2.perspectiveTransform(np.float32([[trace[2],trace[3]]]),inverse)[0]
         cv2.arrowedLine(frame,pixel(*start),pixel(*end),(255,205,55),2,cv2.LINE_AA)
-    point = overlay_state.position(ball.point,patterns.last) if overlay_state else ball.point
+    # Never blend a current measurement with a previous prediction.
+    point = ball.point
+    if not ball.measured and (ball.seen is None or now-ball.seen>.15):
+        point = None
+    if overlay_state:
+        point = overlay_state.position(point,patterns.last,ball.measured)
     if point is None:
         return
     color = (255,228,42) if ball.measured else (176,184,202)
@@ -305,6 +313,8 @@ class Dashboard:
         self.engine.pack(side="left",padx=8)
         self.tempo = label(top, "Tempo —", 13, MUTED, True)
         self.tempo.pack(side="right")
+        self.pace = label(top,pace_text({}),13,MUTED,True)
+        self.pace.pack(side="right",padx=(0,12))
         score_row = tk.Frame(root,bg=BG)
         score_row.pack(fill="x",padx=16)
         self.yolo_status = label(score_row,"YOLO …",13,MUTED,anchor="e")
@@ -433,7 +443,10 @@ class Dashboard:
         return False
 
     def show_report(self,history,seconds,minute=""):
-        self.tempo.config(text=f"Laporan baru {seconds:02d} detik lagi")
+        self.tempo.config(text=f"Laporan {seconds:02d} dtk")
+        latest = history[0] if history else {}
+        self.pace.config(text=pace_text(latest),
+                         fg={"CEPAT":MINT,"SEDANG":GOLD,"LAMBAT":"#ff8894"}.get(latest.get("tempo_laga"),MUTED))
         if self.blocked:
             return
         if not history:
@@ -478,10 +491,6 @@ class Dashboard:
             color = {"Terbuka":MINT,"Sedang":GOLD,"Tertutup":"#ff8894"}.get(state,TEXT)
             self.head.config(text=openness_text(main,span),fg=color,
                              wraplength=max(490,self.root.winfo_width()-38))
-            text,strength = chance_text(p,[self.named(t) for t in p.tracker.teams or ("Tim A","Tim B")],now)
-            self.chance.config(text=text,fg={"SINYAL":BG,"TINGGI":MINT,"SEDANG":GOLD,"RENDAH":TEXT}.get(strength,MUTED),
-                               bg=GOLD if strength=="SINYAL" else CARD,       # a signal has to stand out
-                               wraplength=max(470,self.root.winfo_width()-60))
         self.sync_play(now)
         self.warn(now)
         if not self.details.winfo_viewable():
@@ -510,6 +519,10 @@ class Dashboard:
             changed = evidence!=getattr(self,"play_evidence",None)
             self.play_evidence = evidence
             now_reading = self.situation.update(read_situation(p,now,self.names),now,immediate=changed)
+            text,strength = chance_text(p,[self.named(t) for t in p.tracker.teams or ("Tim A","Tim B")],now,reading=now_reading)
+            self.chance.config(text=text,fg={"SINYAL":BG,"TINGGI":MINT,"SEDANG":GOLD,"RENDAH":TEXT}.get(strength,MUTED),
+                               bg=GOLD if strength=="SINYAL" else CARD,       # a signal has to stand out
+                               wraplength=max(470,self.root.winfo_width()-60))
             tint = {"serang":MINT,"mungkin":GOLD,"bangun":TEXT}.get(now_reading.level,MUTED)
             self.now_title.config(text=now_reading.title,fg=tint,
                                   font=("Segoe UI",-19 if compact or len(now_reading.title)>32 else -24,"bold"))
@@ -528,6 +541,8 @@ class Dashboard:
         if p.paused or not p.tracker.body:
             return "Jeda" if p.paused else "Bola tidak dibaca"
         ball = p.tracker.body.ball
+        if len(set(p.tracker.teams))!=2:
+            return ("Bola terlihat" if ball.measured else "Mencari bola")+" · Memeriksa seragam"
         if ball.measured:
             sample = p.possession.history[-1] if p.possession.history else None
             if sample and sample.seen and sample.time==p.last and len(p.tracker.teams)==2:
@@ -542,7 +557,7 @@ class Dashboard:
                     if near is not None:
                         return "Bola dekat "+self.named(p.tracker.teams[near])+" (belum pasti)"
             return "Bola terlihat"
-        if ball.point is not None:
+        if ball.point is not None and (ball.seen is not None and p.last is not None and p.last-ball.seen<=.15):
             return "Bola perkiraan" if ball.method=="Prediksi" else "Kandidat bola"
         return "Bola tidak terlihat"
 

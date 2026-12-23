@@ -148,7 +148,7 @@ class ChanceTracker:
         return result
 
 
-def chance_text(patterns,names,now):
+def chance_text(patterns,names,now,reading=None):
     """One short line for the screen, and whether it deserves attention."""
     if getattr(patterns.tracker,"offline",False):
         return "TITIK LEMAH dijeda selama pemulihan YOLO",""
@@ -160,6 +160,17 @@ def chance_text(patterns,names,now):
             _,key,distance = shots.told
             return f"TEMBAKAN {names['ab'.index(key)]}!  dari sekitar {distance:.0f} meter","TINGGI"
         close = shots.danger(now,patterns.tracker.direction if sure else None)
+        if close:
+            # Shot inference keeps a threat across brief occlusions. A current
+            # possession claim, however, must be supported by this frame.
+            team = "ab".index(close[0])
+            history = patterns.possession.history
+            current = history[-1] if history else None
+            if not (current and current.seen and current.owner==team
+                    and current.time==patterns.last and 0<=now-current.time<=.25
+                    and shots.threat[0]==current.time
+                    and (reading is None or (reading.team==team and reading.level=="serang"))):
+                close = None
     signal = live_signal(patterns.weak,names,now,sure and not patterns.paused)
     if signal and not (close and "!" not in signal):
         return "SINYAL   "+signal,"SINYAL"

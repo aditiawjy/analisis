@@ -170,15 +170,17 @@ class PossessionTracker:
             pos = view.ground(*ball.point) if s.seen and view else None
             if pos:
                 s.absolute,s.lateral = pos
-            if (pos is None and dt and s.seen and s.confidence>=.8
-                    and tracker.teams and tracker.visible and all(tracker.visible)):
+            distinct = len(set(tracker.teams))==2
+            if (dt and s.seen and s.confidence>=.8
+                    and distinct and tracker.visible and all(tracker.visible)):
                 # A screen-only estimate has no field coordinates. Never feed it
                 # into attack, turnover or territorial possession counters.
                 points = [(i,x,y) for i,group in enumerate(tracker.visible) for x,y in group]
                 heights = {xy:h for xy,(_,h) in body.sizes.items()}
                 near = nearby_team(ball.point,points,heights)
                 if near is not None:
-                    s.reason = "Dekat "+tracker.teams[near]
+                    if pos is None:
+                        s.reason = "Dekat "+tracker.teams[near]
                     bx,by = ball.point
                     feet = [(hypot(bx-x,by-y-.46*h)/h,x,y,h)
                             for i,x,y in points if i==near and (h:=heights.get((x,y),0))>0]
@@ -187,12 +189,12 @@ class PossessionTracker:
                     if identity is not None and distance<=.38:
                         offset = ((bx-x)/h,(by-y)/h-.46)
                         self.screen_touch = (now,near,identity,offset)
-                        if previous_touch:
+                        if previous_touch and pos is None:
                             t,team,player,(u,v) = previous_touch
                             if (0<now-t<=.25 and team==near and identity==player
                                     and hypot(offset[0]-u,offset[1]-v)<=.22):
                                 s.screen_owner = near
-            if view and tracker.teams and tracker.visible and all(tracker.visible):
+            if view and distinct and tracker.visible and all(tracker.visible):
                 players = [(i,x,y,p) for i,x,y in tracker.feet() if (p:=view.ground(x,y))]
                 identities = {(x,y+.46*body.sizes[x,y][1]):identity
                               for (x,y),identity in body.ids.items() if (x,y) in body.sizes}
@@ -202,6 +204,10 @@ class PossessionTracker:
                         side = int(relative(pos[0],s.direction)>70)
                         s.defense = defensive_shape(players,side,s.direction if side==0 else -s.direction)
                     self.assign(s,pos,players,tracker.direction,identities)
+                    if s.reason in ("Diperebutkan","Bola bebas","Lintasan terputus"):
+                        self.screen_touch = None
+                    elif s.owner>=0 and self.screen_touch and self.screen_touch[1]!=s.owner:
+                        self.screen_touch = None
                     if s.owner>=0:
                         self.confirm_pass(s,tracker.direction)
                         if self.history:
@@ -257,10 +263,15 @@ class PossessionTracker:
         prev = self.control
         # A short dribble can extend beyond reach for one step. Require the
         # same measured player and matching displacement, never just proximity.
-        if distance>2.2 and not (
-                prev and prev.owner==i and identity is not None and identity==prev.identity
-                and 0<s.time-prev.time<=.35 and prev.foot_offset and hypot(*prev.foot_offset)<=2.2
-                and hypot(offset[0]-prev.foot_offset[0],offset[1]-prev.foot_offset[1])<=1.0):
+        following = (prev and prev.owner==i and identity is not None and identity==prev.identity
+                     and 0<s.time-prev.time<=.35 and prev.foot_offset
+                     and hypot(offset[0]-prev.foot_offset[0],offset[1]-prev.foot_offset[1])<=1.)
+        # Permit a second long stride only with a close screen-space match
+        # and a separated opponent. The 2.8 m and speed limits still apply.
+        supported = (self.screen_touch and self.screen_touch[:3]==(s.time,i,identity)
+                     and hypot(*self.screen_touch[3])<=.27 and nearest[1-i]
+                     and nearest[1-i][0]>=distance+1.5 and s.confidence>=.8)
+        if distance>2.2 and not (following and (hypot(*prev.foot_offset)<=2.2 or supported)):
             s.reason = "Bola bebas"
             self.pending = None
             return
@@ -281,7 +292,9 @@ class PossessionTracker:
             s.pending_team = i
             s.identity = identity
             return
-        self.pending = (i,s.time)
+        # A different player must earn a new touch even after a confirmed
+        # team-mate. Retain the ID when starting the next observation.
+        self.pending = (i,s.time,identity)
         self.carrier = (x,y)
         s.close_opponent = bool(nearest[1-i] and nearest[1-i][0]<=4.)
         s.identity,s.foot_offset = identity,offset

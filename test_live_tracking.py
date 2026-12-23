@@ -165,3 +165,44 @@ class LiveTrackingTests(unittest.TestCase):
         self.assertEqual(len(people(image,engine)),1)
         image[:110] = (90,90,90)
         self.assertFalse(people(image,engine))
+
+    def test_dark_stripes_do_not_merge_blue_opponent_or_white_shirt(self):
+        from vision_yolo import striped_kit
+        patch = np.full((10,8,3),(29,32,92),np.uint8)
+        self.assertIsNone(striped_kit(patch,("Merah","Putih")))
+        patch[:,::3] = (124,32,57)
+        self.assertEqual(striped_kit(patch,("Merah","Putih")),"Merah")
+        self.assertIsNone(striped_kit(patch,("Merah","Biru")))
+        patch[:5] = 221
+        self.assertIsNone(striped_kit(patch,("Merah","Putih")))
+
+    def test_measured_ball_replaces_prediction_without_lag(self):
+        from dashboard import BallOverlay
+        overlay = BallOverlay()
+        overlay.position((100,80),1)
+        self.assertEqual(overlay.position((109,80),1.1,True),(109,80))
+        self.assertEqual(overlay.position((111,83),1.2,True),(111,83))
+
+    def test_receiver_outside_first_patch_requires_measurement(self):
+        tracker = BallTracker()
+        tracker.update([(200,150,.91)],1,(0,0))
+        def search(center):
+            return [(233,150,.89)] if center[0]>225 else []
+        tracker.update([],1.15,(0,0),rows=[(233,136,12,30,.9)],local_search=search)
+        self.assertTrue(tracker.measured)
+        self.assertEqual(tracker.point,(233,150))
+
+    def test_first_unmapped_frame_can_keep_estimate_not_confirmed_control(self):
+        from possession_tracker import PossessionTracker
+        p = PossessionTracker()
+        ball = NS(measured=True,confidence=.95,point=(100,110))
+        body = NS(ball=ball,shift=(0,0),pitch=NS(view=NS(ground=lambda x,y:(x/2,30))),
+                  sizes={(100,100):(12,22),(180,100):(12,22)},ids={(100,100):5})
+        t = NS(body=body,teams=("A","B"),visible=[[(100,100)],[(180,100)]],
+               tracks=(),orientation=NS(manual=True),direction=1,ground_tracks={},
+               feet=lambda:[(0,100,110.12),(1,180,110.12)],formation=lambda *_:None)
+        p.observe(t,1,.1,False)
+        body.pitch.view = None
+        p.observe(t,1.1,.1,False)
+        self.assertEqual(p.history[-1].screen_owner,0)
+        self.assertEqual(p.history[-1].owner,-1)

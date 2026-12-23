@@ -27,6 +27,7 @@ from chance_tracker import GoalWatch, goal_text
 from weak_spots import signal_text
 from defense_grade import defence_grades
 from match_memory import MatchMemory
+from pace import Pace, pace_text
 from scoreboard_reader import TEAM_CODES, BoardReader, LayoutFinder, board_crops, kit_order, load_profile, misread
 from scoreboard_reader import read_clock as read_board_clock
 
@@ -138,11 +139,9 @@ def blurred_gray(screenshot, is_rgb=False):
         + w2 * pixels[:, :, 2].astype(np.uint16)
     ) >> 8
     # Rata-rata lokal 21 × 21 tanpa mengubah ukuran frame.
-    padded = np.pad(gray, ((11, 10), (11, 10)), mode="edge")
-    padded[0, :] = 0
-    padded[:, 0] = 0
-    integral = padded.cumsum(axis=0, dtype=np.int64).cumsum(axis=1)
-    sums = integral[21:, 21:] - integral[:-21, 21:] - integral[21:, :-21] + integral[:-21, :-21]
+    import cv2
+    sums = cv2.boxFilter(gray.astype(np.uint8),cv2.CV_32S,(21,21),
+                         normalize=False,borderType=cv2.BORDER_REPLICATE)
     return (sums // 441).astype(np.int16)
 
 
@@ -1158,6 +1157,7 @@ class ReportClock:
         self.start = now
         self.elapsed = 0
         self.history = deque(maxlen=4)
+        self.pace = Pace()
         self.minute = ""
         self.active = True
 
@@ -1177,6 +1177,7 @@ class ReportClock:
             self.patterns.reset()
         self.tempo,self.start,self.elapsed = tempo,now,0
         self.history.clear()
+        self.pace.reset()
         self.minute = ""
         self.logger.next_match(now)
 
@@ -1212,7 +1213,9 @@ class ReportClock:
             row["tempo_teks"] = row["tempo"]+(f" {row['indeks_tempo']:.1f}/100" if row["indeks_tempo"]!="" else "")
             if row["jenis_tempo"]=="Visual":
                 row["tempo_teks"] += " (visual)"
-            row.update(tren_tempo="",selisih_tempo="")
+            # Camera movement alone says too little about the tempo of a match.
+            self.pace.add(row["indeks_tempo"] if row["jenis_tempo"]=="Permainan" and row["indeks_tempo"]!="" else None)
+            row.update(tren_tempo="",selisih_tempo="",**self.pace.stats())
             if self.history and row["indeks_tempo"]!="" and self.history[0]["jenis_tempo"]==row["jenis_tempo"]:
                 delta = round(index-self.history[0]["indeks_tempo"],1)
                 trend = "Naik" if delta>=5 else "Turun" if delta<=-5 else "Stabil"
@@ -1252,7 +1255,7 @@ class ReportClock:
                 summary.update(opening)
                 summary.update(entries)
                 self.minute = summary["ringkas"]
-                print(f"{stamp}  {openness_text(opening)}\n",flush=True)
+                print(f"{stamp}  {openness_text(opening)}  |  {pace_text(row)}\n",flush=True)
                 try:
                     self.logger.write_60(summary)
                 except OSError as error:
@@ -2194,8 +2197,11 @@ def main():
                 previous = previous_pitch = None
                 players[0].scene.moved()
             place = now_at
-            current = blurred_gray(screenshot)
-            curr_pitch, scale_x, scale_y = pitch_gray(screenshot)
+            # One packed RGB buffer for analysis, recorder and preview.
+            import cv2
+            rgb = cv2.cvtColor(np.asarray(screenshot),cv2.COLOR_BGR2RGB)
+            current = blurred_gray(rgb,True)
+            curr_pitch, scale_x, scale_y = pitch_gray(rgb,True)
             if previous is not None and previous.shape!=current.shape:
                 # The video area was just moved to the real frame.
                 previous = previous_pitch = None
@@ -2210,17 +2216,17 @@ def main():
                     tempo, analyzer, tempo_label, pattern_label, advice_label,
                     score, pan_px, pan_dx, player_motion, peak,
                     logger=logger, score_tracker=score_tracker, players=players,
-                    rgb=np.asarray(screenshot)[:, :, 2::-1], paced=True,
+                    rgb=rgb, paced=True,
                 )
                 if recorder:
-                    recorder.observe(np.asarray(screenshot)[:, :, 2::-1],frame_time,players[0],logger.match_number,
+                    recorder.observe(rgb,frame_time,players[0],logger.match_number,
                                      score_tracker.clock,"-".join(map(str,score_tracker.score or ())))
                 if score > 18.0 and not was_large:
                     debug_print(f"{time.strftime('%H:%M:%S')} - {label} ({score:.1f}%)", flush=True)
                 was_large = score > 18.0
             previous = current
             previous_pitch = curr_pitch
-            dashboard.draw(np.asarray(screenshot)[:, :, 2::-1], tempo, now=frame_time)
+            dashboard.draw(rgb, tempo, now=frame_time)
             root.after(cadence.delay(started,time.perf_counter()),update)
 
         root.after(0, update)
