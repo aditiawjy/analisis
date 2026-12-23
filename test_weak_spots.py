@@ -197,6 +197,28 @@ class JudgeTests(unittest.TestCase):
         self.s.remember(self.p,113)
         self.assertNotIn("buntu",chance_text(self.p,names,120)[0])
 
+    def test_every_box_entry_counts(self):
+        """NOR-USA: entries without a followed attack were left out, and the signal was wrong."""
+        def cross(t,key="a"):
+            self.p.entries.events.append((t,key))
+            self.p.entries.origins[t] = [((t-1,"ab".index(key)),),None]
+        self.attacks("----")                                        # at 7-10, 12-15, 17-20 and 22-25 seconds
+        self.assertEqual(self.p.reached(100)["a"],(0,4))
+        cross(50.)                                                  # after a corner
+        cross(54.)                                                  # out and in again
+        self.assertEqual(self.p.reached(100)["a"],(1,5))
+        cross(14.)                                                  # the second one did reach the box
+        cross(60.,"b")
+        self.assertEqual(self.p.reached(100),{"a":(2,5),"b":(1,1)})
+        self.s.remember(self.p,100)
+        self.assertEqual((self.s.stuck,self.s.queue),({},[]))
+        self.assertEqual(self.p.reached(40)["a"],(1,4))             # as it was then
+        self.p.entries.origins[14.] = [((13.,1),(13.5,1)),1]        # the defenders' own ball
+        self.assertEqual(self.p.reached(40)["a"],(0,4))
+        self.attacks("x")
+        cross(self.p.attacks.done[-1][0]+3)
+        self.assertEqual(self.p.reached(40)["a"],(1,5))             # one attack, seen both ways
+
     def test_stuck_attack_does_not_come_and_go(self):
         self.attacks("-x--","b")
         self.s.remember(self.p,98)

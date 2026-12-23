@@ -288,7 +288,7 @@ class CountDisplay:
 
 
 # Column titles of the table under the video: in full, and for a narrow window.
-TITLES = {False:("Tim dan arah","Bola masuk kotak","Tembakan","Tanpa bola di kotak","Tangkapan kiper"),
+TITLES = {False:("Tim dan arah","Serangan masuk kotak","Tembakan","Tanpa bola di kotak","Tangkapan kiper"),
           True:("Tim dan arah","Masuk kotak","Tembakan","Tanpa bola","Tangkapan kiper")}
 
 
@@ -619,10 +619,12 @@ class Dashboard:
 
         windows = ("30s",30),("60s",60),("laga",float("inf"))
         found = p.results.stats(now,p.shots.done)
+        reached = p.reached(now)
         for key,cells in zip("ab",self.rows):
+            through,tried = reached[key]
             inside = value("di_kotak",key)
             saved = found[f"tembakan_ditangkap_{'b' if key=='a' else 'a'}_laga"]     # the other team shot
-            texts = (entered(key,*windows[-1]),str(shots[f"tembakan_{key}_laga"]),
+            texts = (f"{through} dari {tried}" if tried else entered(key,*windows[-1]),str(shots[f"tembakan_{key}_laga"]),
                      inside if inside in ("—","0") else f"{free(key)} dari {inside}",str(saved))
             for cell,text in zip(cells[1:],texts):
                 cell.config(text=text)

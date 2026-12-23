@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 
 from ball_tracker import BallEntries
-from defense_tracker import AttackTracker, DefenseTracker
+from defense_tracker import AttackTracker, DefenseTracker, attempts
 from defense_grade import DefenceRecord
 from weak_spots import WeakSpots
 from player_tracker import PlayerTracker, MarkerTracker, PenaltyTracker
@@ -804,6 +804,15 @@ class MatchPatterns:
         scores = {key:round(totals[key]/seconds,1) if seconds>=3 else ""
                   for key,seconds in times.items()}
         return scores,shifts,switches,times["formasi"]
+
+    def reached(self,end):
+        """Per team how many attacks of this match reached the box, and how many there were."""
+        found = {}
+        for key in "ab":
+            attacks = [a for t,k,kind,a in self.attacks.done if k==key and kind=="serangan" and t<=end]
+            found[key] = attempts(attacks,[t for t,k in self.entries.events if k==key and t<=end
+                                           and self.entries.origin(t,k,end)=="serangan"])
+        return found
 
     def report_15(self,end):
         """Attacks and box entries say who attacks when the ball holder is unclear."""

@@ -31,7 +31,7 @@ WIDE = 20.          # metres beside the middle; further out defenders inside sti
 LEFT = 1            # defenders still in front of the ball, without the keeper
 TIMES = 3           # so often in a match is a weakness
 TRIED = 4           # finished attacks before an attack can be called stuck
-STUCK,FREED = .17,.34   # share of them reaching the box, or ending in a shot; half is normal.
+STUCK,FREED = .2,.34    # share of them reaching the box, or ending in a shot; 59% is normal.
                         # 1 of 4 was over with the next attack in most logged matches.
 SPACE,KEEPER,DEFENCE,BEHIND = "ruang kosong","kiper","bek","bek ketinggalan"
 BLOCKED = "serangan buntu"
@@ -177,15 +177,15 @@ class WeakSpots:
     def blocked(self,patterns,now):
         """The attacking teams that hardly ever reach the box, with their figures.
 
-        That is none of four, or one of six. Later attacks of such teams came
+        That is none of four, or one of five. Later attacks of such teams came
         through about as often as those of others, so this is no forecast.
         """
-        totals = {**patterns.attacks.stats(now),**patterns.shots.stats(now)}
+        reached,shots = patterns.reached(now),patterns.shots.stats(now)
         found = {}
         for i,key in enumerate("ab"):
-            tried,entered = totals[f"serangan_dicoba_{key}"],totals[f"serangan_masuk_{key}"]
+            entered,tried = reached[key]
             limit = (FREED if i in self.stuck else STUCK)*tried
-            if tried>=TRIED and entered<=limit and totals[f"tembakan_{key}_laga"]<=limit:
+            if tried>=TRIED and entered<=limit and shots[f"tembakan_{key}_laga"]<=limit:
                 found[i] = entered,tried
         return found
 

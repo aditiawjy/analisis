@@ -364,6 +364,7 @@ class DefenseTracker:
 MIDFIELD = 60.   # metres from the attackers' own goal line
 FINAL = 70.
 MINIMUM = 3      # finished attacks before giving a verdict
+AGAIN = 8.       # seconds; the ball out of the box and in again is still the same attack
 
 
 def inside_box(x,y,side):
@@ -427,6 +428,24 @@ class Attack:
             return None
         near = [n for t,n in self.ahead if self.entered-1.2<=t<=self.entered+.4]
         return median(near) if near else None
+
+
+def attempts(attacks,crossings):
+    """How many attacks reached the box, and how many there were.
+
+    attacks were followed from midfield; crossings are the times the ball was
+    seen going into the box. After a corner, a throw-in or a replay only the
+    crossing is seen, so one without an attack around it is an attack itself.
+    """
+    rows = [[a.began-1,a.ended+(AGAIN if a.result=="masuk" else 1),a.result=="masuk",a.result=="gagal"]
+            for a in attacks]
+    for t in sorted(crossings):
+        row = max((r for r in rows if r[0]<=t<=r[1]),key=lambda r:r[0],default=None)
+        if row is None:
+            row = [t,t,True,False]
+            rows.append(row)
+        row[1],row[2] = max(row[1],t+AGAIN),True
+    return sum(r[2] for r in rows),sum(r[2] or r[3] for r in rows)
 
 
 def verdict(tried,entered,seconds,defenders):

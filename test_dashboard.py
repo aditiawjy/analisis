@@ -67,7 +67,7 @@ class ReportTests(unittest.TestCase):
         from unittest.mock import patch
         with patch.object(p.entries,"origin",return_value="serangan"):
             ours,theirs = self.show(names={"Oranye":"NED","Putih":"ENG"})
-            self.assertEqual(ours[:3],["Oranye (NED) →","3","0"])
+            self.assertEqual(ours[:3],["Oranye (NED) →","3 dari 3","0"])
             self.assertEqual(theirs[:3],["Putih (ENG) ←","0","1"])
             self.assertEqual(self.board.note.cget("text"),"Terakhir masuk kotak: NED, 10 detik lalu (serangan)")
 
