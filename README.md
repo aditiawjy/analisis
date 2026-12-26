@@ -175,6 +175,8 @@ SEDANG mulai dari 1,2 dan TINGGI mulai dari 2,5. Setelah gol, nilainya mulai dar
 
 Perlu paling sedikit 30 gol, sebaiknya 100, sebelum hasilnya bisa disimpulkan.
 
+Lama tiap tim memegang bola dalam 15 detik terakhir (`pegang_bola_a`, `pegang_bola_b`) ikut dicatat dan dibandingkan dengan gol oleh perintah yang sama. Tanda ini belum ditampilkan di layar karena buktinya baru 8 gol.
+
 ## Arah serangan
 
 - Ditentukan dari posisi rata-rata kedua tim selama permainan: tim yang menjaga gawang kiri rata-rata berdiri lebih ke kiri. Butuh sekitar 12 detik permainan yang terbaca.

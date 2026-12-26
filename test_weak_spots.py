@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from cek_peluang import by_weakness, weakness_report
+from cek_peluang import by_possession, by_weakness, possession_report, weakness_report
 from chance_tracker import chance_text
 from defense_tracker import Attack
 from match_memory import restore, snapshot
@@ -283,6 +283,20 @@ class CheckTests(unittest.TestCase):
         self.assertIn("50% (1 dari 2",text)
         self.assertIn("0% (0 dari 1",text)
         self.assertIn("Belum ada data",weakness_report([]))
+
+    def test_holding_the_ball_is_compared_with_goals(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = dict(pola="SERANG",laga="1",pemetaan_tim="Sisi lapangan",warna_a="Merah",warna_b="Putih")
+            self.write(Path(folder)/"x_15s.csv",[
+                dict(base,waktu="10:00:00",pegang_bola_a="6.0",pegang_bola_b="1.0"),
+                dict(base,waktu="10:05:00",pegang_bola_a="1.0",pegang_bola_b="4.0"),
+                dict(base,waktu="10:06:00",pegang_bola_a="0.5",pegang_bola_b="0.0")])     # hardly seen
+            self.write(Path(folder)/"x_gol.csv",[dict(waktu="10:00:40",laga="1",tim="a",detik_sebelum_papan="10",
+                                                     warna_a="Merah",warna_b="Putih")])
+            text = possession_report(by_possession(folder))
+        self.assertIn("lebih banyak    50% (1 dari 2",text)
+        self.assertIn("lebih sedikit   0% (0 dari 2",text)
+        self.assertIn("Belum ada data",possession_report([]))
 
     @staticmethod
     def write(path,rows):

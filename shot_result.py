@@ -218,6 +218,38 @@ def find_keeper(view,rows):
     return feet[0][1]
 
 
+class LastView:
+    """The pitch as last recognised, carried along with the camera for a moment.
+
+    The lines are easily lost just as a shot is saved: players and the goal
+    cover them and the camera turns.
+    """
+    LONGEST = .5
+
+    def __init__(self):
+        self.view = None
+        self.time = float("-inf")
+        self.moved = 0.,0.
+
+    def update(self,now,view,shift):
+        """The present view, or the carried one, or None. shift: camera movement since the last picture."""
+        if view:
+            self.view,self.time,self.moved = view,now,(0.,0.)
+            return view
+        if self.view is None or shift is None or not 0<=now-self.time<=self.LONGEST:
+            self.view = None
+            return None
+        self.moved = self.moved[0]+float(shift[0]),self.moved[1]+float(shift[1])
+        return self
+
+    @property
+    def field_x(self):
+        return self.view.field_x
+
+    def ground(self,x,y):
+        return self.view.ground(x-self.moved[0],y-self.moved[1])
+
+
 def keeper_down(view,lying,rows):
     """The keeper is stretched out near his goal, with nobody behind him.
 

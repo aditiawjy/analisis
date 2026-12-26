@@ -1249,6 +1249,7 @@ class ReportClock:
             entries.update(self.patterns.headers.stats(end))
             entries.update(self.patterns.chances.stats(end))
             entries.update(self.patterns.weak.stats(end))
+            entries.update(self.patterns.possession.held_by(end))
             row.update(entries)
             old = self.patterns.resumed
             row["dilanjutkan_sejak"] = time.strftime("%H:%M",time.localtime(old[0])) if old else ""

@@ -12,7 +12,7 @@ from weak_spots import WeakSpots
 from player_tracker import PlayerTracker, MarkerTracker, PenaltyTracker
 from possession_tracker import BallHolder, PossessionTracker, nearby_team, relative
 from shot_tracker import ShotTracker
-from shot_result import ShotResults, at_body, beside, find_keeper, keeper_down
+from shot_result import LastView, ShotResults, at_body, beside, find_keeper, keeper_down
 from header_tracker import HeaderTracker, at_goal
 from chance_tracker import ChanceTracker
 
@@ -265,6 +265,7 @@ class MatchPatterns:
         self.attacks = AttackTracker()
         self.shots = ShotTracker()
         self.results = ShotResults()
+        self.last_view = LastView()
         self.mistakes = DefenceRecord()
         self.weak = WeakSpots()
         self.headers = HeaderTracker()
@@ -422,8 +423,9 @@ class MatchPatterns:
         self.shots.observe(now,point,touch,self.tracker.direction if sure else None,stop,
                            bool(body) and getattr(body.ball,"discontinuity",False) is True,cut)
         view = getattr(body.pitch,"view",None) if body and not stop else None
-        if view and keeper_down(view,getattr(body,"lying",()),getattr(body,"people",())):
-            self.shots.dived(now,1 if view.field_x>52.5 else -1,self.tracker.direction if sure else None)
+        carried = self.last_view.update(now,view,getattr(body,"shift",None) if not stop else None)
+        if carried and keeper_down(carried,getattr(body,"lying",()),getattr(body,"people",())):
+            self.shots.dived(now,1 if carried.field_x>52.5 else -1,self.tracker.direction if sure else None)
         if view:
             spots = [view.ground(x,y) for x,y,near in getattr(body.ball,"airborne",()) if not near]
             self.shots.flying(now,[(float(q[0]),float(q[1])) for q in spots if q],

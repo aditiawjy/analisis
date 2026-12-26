@@ -37,6 +37,14 @@ class HolderTests(unittest.TestCase):
         self.assertEqual(self.h.during([10.5,11.5,12.5],20),[(1,60.),(1,60.),(1,None)])
 
 
+class HeldTests(unittest.TestCase):
+    def test_seconds_on_the_ball_in_the_last_quarter_minute(self):
+        p = PossessionTracker()
+        for t,owner in ((80,1),(90,0),(91,0),(92,-1),(93,1),(101,0)):
+            p.history.append(Sample(t,.25,seen=True,owner=owner))
+        self.assertEqual(p.held_by(100),{"pegang_bola_a":.5,"pegang_bola_b":.2})
+
+
 class EstimateTests(unittest.TestCase):
     def likely(self,*samples):
         p = PossessionTracker()

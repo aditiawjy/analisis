@@ -10,6 +10,7 @@ FOLDER = Path(__file__).resolve().parent/"rekaman"
 LEVELS = ("RENDAH","SEDANG","TINGGI")
 SOON = 10,70      # the goal has to follow this many seconds after the sign
 FEW,GOOD = 30,100
+HELD = 2          # seconds somebody was seen on the ball, or the shares mean nothing
 
 
 def seconds(clock):
@@ -48,12 +49,11 @@ def collect(folder):
     return signs,goals,logs
 
 
-def by_team(folder):
-    """Every sign of one team, and whether that same team soon scored."""
-    signs = []
+def team_rows(folder,column):
+    """Every report that knows its teams and has this column, with the goals that soon followed."""
     for path in sorted(Path(folder).glob("*_15s.csv")):
         rows = read(path)
-        if not rows or "peluang_a" not in rows[0]:
+        if not rows or column not in rows[0]:
             continue
         other = path.with_name(path.name.replace("_15s.csv","_gol.csv"))
         found = read(other) if other.is_file() else []
@@ -62,31 +62,48 @@ def by_team(folder):
                 continue
             near = [g for g in found if g["laga"]==row["laga"]
                     and SOON[0]<=after(row["waktu"],g["waktu"])-float(g["detik_sebelum_papan"])<=SOON[1]]
-            if any(not g["tim"] for g in near):
-                continue        # nobody knows whose goal it was
-            scorers = {g["warna_"+g["tim"]] for g in near}
-            signs += [(row["peluang_"+k],row["warna_"+k] in scorers) for k in "ab" if row["peluang_"+k]]
+            # Otherwise nobody knows whose goal it was.
+            if all(g["tim"] for g in near):
+                yield row,near
+
+
+def by_team(folder):
+    """Every sign of one team, and whether that same team soon scored."""
+    signs = []
+    for row,near in team_rows(folder,"peluang_a"):
+        scorers = {g["warna_"+g["tim"]] for g in near}
+        signs += [(row["peluang_"+k],row["warna_"+k] in scorers) for k in "ab" if row["peluang_"+k]]
     return signs
+
+
+def by_possession(folder):
+    """Each team's share of the time somebody was seen on the ball, and whether it soon scored."""
+    signs = []
+    for row,near in team_rows(folder,"pegang_bola_a"):
+        held = [float(row["pegang_bola_"+k] or 0) for k in "ab"]
+        if sum(held)<HELD:
+            continue
+        scorers = {g["warna_"+g["tim"]] for g in near}
+        signs += [(seconds/sum(held),row["warna_"+k] in scorers) for k,seconds in zip("ab",held)]
+    return signs
+
+
+def possession_report(signs):
+    lines = ["","Pegang bola: seberapa sering tim itu mencetak gol dalam 1 menit"]
+    if not signs:
+        return "\n".join(lines+["Belum ada data. Terisi setelah laga direkam dengan versi ini."])
+    for name,low,high in (("lebih banyak",.5,2),("lebih sedikit",-1,.5)):
+        hits = [hit for share,hit in signs if low<share<high]
+        lines.append(f"{name:<16}"+(f"{100*sum(hits)/len(hits):.0f}% ({sum(hits)} dari {len(hits)} laporan)" if hits else "-"))
+    return "\n".join(lines)
 
 
 def by_weakness(folder):
     """The weak spots a team showed in each report, and whether it soon conceded."""
     signs = []
-    for path in sorted(Path(folder).glob("*_15s.csv")):
-        rows = read(path)
-        if not rows or "titik_lemah_a" not in rows[0]:
-            continue
-        other = path.with_name(path.name.replace("_15s.csv","_gol.csv"))
-        found = read(other) if other.is_file() else []
-        for row in rows:
-            if row["pola"]=="JEDA" or not row.get("pemetaan_tim"):
-                continue
-            near = [g for g in found if g["laga"]==row["laga"]
-                    and SOON[0]<=after(row["waktu"],g["waktu"])-float(g["detik_sebelum_papan"])<=SOON[1]]
-            if any(not g["tim"] for g in near):
-                continue
-            losers = {g["warna_"+"ba"["ab".index(g["tim"])]] for g in near}
-            signs += [(row["titik_lemah_"+k],row["warna_"+k] in losers) for k in "ab" if row["titik_lemah_"+k]]
+    for row,near in team_rows(folder,"titik_lemah_a"):
+        losers = {g["warna_"+"ba"["ab".index(g["tim"])]] for g in near}
+        signs += [(row["titik_lemah_"+k],row["warna_"+k] in losers) for k in "ab" if row["titik_lemah_"+k]]
     return signs
 
 
@@ -147,6 +164,7 @@ def main():
     print(report(*collect(folder)))
     print(team_report(by_team(folder)))
     print(weakness_report(by_weakness(folder)))
+    print(possession_report(by_possession(folder)))
 
 
 if __name__ == "__main__":

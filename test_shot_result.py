@@ -4,7 +4,7 @@ from types import SimpleNamespace as NS
 from match_patterns import MatchPatterns
 from pitch_mapper import Projection
 from ringkasan import results_seen
-from shot_result import ShotResults, at_body, beside, find_keeper, keeper_down, result_text
+from shot_result import LastView, ShotResults, at_body, beside, find_keeper, keeper_down, result_text
 
 
 class ResultTests(unittest.TestCase):
@@ -128,6 +128,18 @@ class KeeperTests(unittest.TestCase):
         self.assertFalse(keeper_down(self.view,[lying(7,38)],[keeper,defender]))
         self.assertFalse(keeper_down(self.view,[lying(20,34)],[]))
         self.assertFalse(keeper_down(self.view,[],[keeper]))
+
+    def test_pitch_lost_for_a_moment_moves_with_the_camera(self):
+        last = LastView()
+        self.assertIsNone(last.update(1.,None,(0,0)))
+        self.assertIs(last.update(2.,self.view,None),self.view)
+        spot = self.view.ground(300,200)
+        self.assertEqual(last.update(2.2,None,(-12,3)).ground(288,203),spot)
+        self.assertEqual(last.update(2.4,None,(-8,1)).ground(280,204),spot)
+        self.assertIsNone(last.update(2.6,None,(0,0)))              # too long ago
+        last.update(3.,self.view,None)
+        self.assertIsNone(last.update(3.2,None,None))               # a cut
+        self.assertIsNone(last.update(3.3,None,(0,0)))
 
     def test_two_men_on_one_line_are_not_told_apart(self):
         self.assertIsNone(find_keeper(self.view,[self.person(3,31),self.person(3,37)]))

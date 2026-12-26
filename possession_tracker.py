@@ -454,6 +454,11 @@ class PossessionTracker:
                         data[f"pertahanan_{team}"] = label
         return data
 
+    def held_by(self,end,seconds=15):
+        """Seconds each team was seen on the ball, to compare with goals later."""
+        rows = [s for s in self.history if end-seconds<s.time<=end]
+        return {f"pegang_bola_{key}":round(sum(s.dt for s in rows if s.owner==i),1) for i,key in enumerate("ab")}
+
     def metrics(self,seconds,end,teams,valid):
         rows = [s for s in self.history if end-seconds<s.time<=end]
         data = {"status_bola":"Data kurang","penguasa":"Tidak diketahui"}
