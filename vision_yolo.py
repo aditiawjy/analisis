@@ -71,7 +71,27 @@ def end_lines(gray, grass):
     return edges if len(edges)==1 else {}
 
 
-def people(rgb, engine, balls=None, airborne=None):
+def lying_people(output, field):
+    """People stretched out on the grass, such as a keeper who dived for the ball.
+
+    Their boxes are wider than tall, so people() leaves them out.
+    """
+    raw = output[:,:5]
+    raw = raw[(raw[:,4]>.12) & (raw[:,3]>=9) & (raw[:,3]<=36) & (raw[:,2]>=raw[:,3]) & (raw[:,2]<=2.8*raw[:,3])]
+    if not len(raw):
+        return []
+    boxes = raw[:,:4].copy()
+    boxes[:,:2] -= boxes[:,2:]/2
+    found = []
+    for idx in cv2.dnn.NMSBoxes(boxes.tolist(),raw[:,4].tolist(),.12,.3):
+        x,y,w,h,score = map(float,raw[idx])
+        y -= 140
+        if 5<x<635 and 45<y<321 and field[round(y),round(x)]>=130:
+            found.append((x,y,w,h,score))
+    return found
+
+
+def people(rgb, engine, balls=None, airborne=None, lying=None):
     hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
     grass = cv2.inRange(hsv,(24,63,30),(87,255,255))
     if cv2.countNonZero(grass) < .52*grass.size:
@@ -109,6 +129,8 @@ def people(rgb, engine, balls=None, airborne=None):
         rows.append((x,y,w,h,score))
     if balls is not None:
         balls.extend(candidates(rgb,rows,output,airborne))
+    if lying is not None:
+        lying.extend(lying_people(output,field))
     return rows
 
 
@@ -486,7 +508,8 @@ class BodyTracker:
         self.other_kits = {}
         balls = []
         airborne = []
-        rows = people(rgb,self.engine,balls,airborne)
+        self.lying = []
+        rows = people(rgb,self.engine,balls,airborne,self.lying)
         if rows is None:
             self.reset()
             return []

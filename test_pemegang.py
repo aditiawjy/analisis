@@ -1,7 +1,7 @@
 import unittest
 
 from match_patterns import MatchPatterns
-from possession_tracker import BallHolder, Sample
+from possession_tracker import BallHolder, PossessionTracker, Sample
 
 
 class HolderTests(unittest.TestCase):
@@ -35,6 +35,29 @@ class HolderTests(unittest.TestCase):
         self.h.observe(12,1)
         self.h.observe(13,1)
         self.assertEqual(self.h.during([10.5,11.5,12.5],20),[(1,60.),(1,60.),(1,None)])
+
+
+class EstimateTests(unittest.TestCase):
+    def likely(self,*samples):
+        p = PossessionTracker()
+        for t,values in samples:
+            p.record(Sample(t,.25,**values))
+        return [s.likely for s in p.history],[s.owner for s in p.history]
+
+    def test_hidden_ball_stays_with_the_last_team_for_a_second(self):
+        touch = dict(seen=True,pending_team=1)
+        found,owners = self.likely((10,touch),(10.5,{}),(11,{}),(11.25,{}),(11.5,{}))
+        self.assertEqual(found,[1,1,1,-1,-1])
+        self.assertEqual(owners,[-1]*5)             # an estimate is never counted
+
+    def test_loose_ball_duel_or_pause_ends_it(self):
+        touch = dict(seen=True,owner=0)
+        for reason in ("Bola bebas","Diperebutkan"):
+            self.assertEqual(self.likely((10,touch),(10.25,dict(seen=True,reason=reason)),(10.5,{}))[0],[0,-1,-1])
+        p = PossessionTracker()
+        p.record(Sample(10,.25,seen=True,owner=0))
+        p.record(Sample(10.5,0.))
+        self.assertEqual(p.history[-1].likely,-1)
 
 
 class ReportTests(unittest.TestCase):

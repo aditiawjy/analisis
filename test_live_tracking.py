@@ -166,6 +166,17 @@ class LiveTrackingTests(unittest.TestCase):
         image[:110] = (90,90,90)
         self.assertFalse(people(image,engine))
 
+    def test_lying_player_is_reported_apart(self):
+        from vision_yolo import people
+        image = np.full((360,640,3),(54,115,43),np.uint8)
+        engine,lying = Mock(),[]
+        output = np.zeros((1,84,2),np.float32)
+        output[0,:5,0] = (120,340,27,17,.2)
+        output[0,:5,1] = (320,340,14,32,.7)
+        engine.run.return_value = [output]
+        self.assertEqual([round(r[0]) for r in people(image,engine,lying=lying)],[320])
+        self.assertEqual([(round(r[0]),round(r[1])) for r in lying],[(120,200)])
+
     def test_dark_stripes_do_not_merge_blue_opponent_or_white_shirt(self):
         from vision_yolo import striped_kit
         patch = np.full((10,8,3),(29,32,92),np.uint8)

@@ -67,6 +67,7 @@ Bola yang tertutup pemain masih sering tidak terbaca.
 - Bola yang bentuknya sudah jelas tidak lagi ditolak hanya karena diam atau tidak punya bayangan.
 - Kalau belum ada bola yang jelas, aplikasi mencari di sekitar kaki pemain, lalu di seluruh lapangan.
 - Dilatih ulang dengan sekitar 800 contoh dari dua laga SABA (POL-NOR dan PSG-VAL), termasuk titik penalti, bendera sudut, dan sepatu sebagai contoh bukan bola. Diuji silang antar laga, tebakan salah turun lebih dari separuh.
+- Dilatih lagi dengan sekitar 1.500 contoh dari empat laga SABA (NZL-CZE, MEX-SWE, BEL-ESP, MAR-CZE), termasuk mikrofon di pinggir lapangan, botol, dan sepatu terang sebagai contoh bukan bola. Batas nilai bola di kaki turun ke 0,30 karena bola yang menempel di kaki sering dinilai terlalu rendah.
 
 ## Posisi di lapangan
 
@@ -80,6 +81,7 @@ Tulisan besar di atas menjelaskan keadaan sekarang (`situasi.py`):
 - `X MENYERANG` (hijau): bola baru masuk kotak lawan, atau X pegang bola di daerah lawan.
 - `KEMUNGKINAN X MENYERANG` (kuning): baru terlihat dari gerak pemain, atau arah serangan masih perkiraan.
 - `X PEGANG BOLA DI BELAKANG / DI TENGAH`: menguasai bola, belum menyerang.
+- `PERKIRAAN X PEGANG BOLA` (kuning): baru satu sentuhan terlihat, atau bola tertutup kurang dari 1 detik sesudah disentuh X. Hanya untuk tulisan ini, tidak masuk hitungan penguasaan.
 - `PERMAINAN TIDAK TERLIHAT` / `JEDA`: kamera dekat, tayangan ulang, atau di luar lapangan.
 
 Di bawahnya ada kesimpulan 1 menit terakhir (terbuka, sedang, atau tertutup) dan laporan 15 detik.
@@ -99,6 +101,7 @@ Baris kuning bertanda ⚠ muncul kalau pembacaan buruk, beserta cara mengatasiny
 
 - Dicatat kalau bola melaju kencang (sekitar 20 meter per detik atau lebih) ke arah gawang, atau bola terlihat di gawang setelah berada di sekitar kotak.
 - **Tendangan bebas** dikenali dari bola yang diam di rumput lalu melaju ke gawang, juga dari sudut sempit dekat garis gawang. Umpan yang tidak mengarah ke gawang dan sepak pojok tidak dihitung.
+- **Kiper jatuh**: kalau bola baru saja di depan gawang lalu kiper tergeletak, itu dicatat sebagai tembakan walau tendangannya tidak terlihat. Bek yang menekel di depan kipernya dan umpan silang yang ditangkap kiper tidak dihitung.
 - "Dari dekat" berarti jaraknya 16,5 meter atau kurang dari tengah gawang.
 - Angkanya jumlah minimal. Tembakan dari jarak sangat dekat sering tertutup badan kiper sehingga tidak tercatat.
 

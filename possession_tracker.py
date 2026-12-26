@@ -32,6 +32,7 @@ class Sample:
     identity: int | None = None
     pending_team: int = -1
     screen_owner: int = -1
+    likely: int = -1       # estimate for the headline, never counted
     passed: bool = False
     confirmed_at: float | None = None
     foot_offset: tuple | None = None
@@ -122,6 +123,8 @@ class BallHolder:
 
 
 class PossessionTracker:
+    # A ball hidden right after a touch nearly always stays with that team.
+    HIDDEN = 1.
     territory_fields = ("cakupan_wilayah_pct","kiri_pct","tengah_pct","kanan_pct",
                         "wilayah_a_pct","wilayah_b_pct","pertahanan_a","pertahanan_b")
     keys = ("penguasaan_pct","masuk_z3","keluar_z3","waktu_z3_d","masuk_kotak",
@@ -135,6 +138,7 @@ class PossessionTracker:
 
     def __init__(self, our_direction=None):
         self.screen_touch = None
+        self.last_touch = None      # time and team, until the ball is seen elsewhere
         self.our_direction = our_direction
         self.history = deque()
         self.carrier = self.pending = self.last_ball = self.control = None
@@ -357,7 +361,18 @@ class PossessionTracker:
         for r in flight:
             self.credit(r,s,direction,"Operan")
 
+    def estimate(self,s):
+        """One clear touch, or a ball hidden for a moment, names a likely holder."""
+        team = s.owner if s.owner>=0 else s.pending_team
+        if team>=0:
+            self.last_touch = s.time,team
+        elif s.seen or not s.dt or self.last_touch and s.time-self.last_touch[0]>self.HIDDEN:
+            self.last_touch = None
+        if self.last_touch:
+            s.likely = self.last_touch[1]
+
     def record(self,s):
+        self.estimate(s)
         self.history.append(s)
         while self.history[0].time<s.time-185:
             self.history.popleft()

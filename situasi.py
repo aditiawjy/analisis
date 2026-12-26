@@ -138,6 +138,13 @@ def read(patterns,now,names=None):
                                        "tengah")+"."
         return result("serang",push,f"{upper(push)} MENYERANG",
                       f"Pemainnya maju, {names[1-push]} mundur. {where}",False)
+    likely = getattr(latest,"likely",-1) if latest is not None and 0<=now-latest.time<=.55 else -1
+    if likely>=0:
+        where = "" if place is None else (f" Bola di daerah {names[1-likely]}." if depth(likely)>70 else
+                                          " Bola di daerah sendiri." if depth(likely)<35 else " Bola di tengah.")
+        return result("mungkin",likely,f"PERKIRAAN {upper(likely)} PEGANG BOLA",
+                      ("Baru satu sentuhan terlihat." if fresh else
+                       f"Bola tertutup sebentar, terakhir di kaki {names[likely]}.")+where)
     if place is not None:
         first = depth(0)
         where = (f"DAERAH {upper(1)}" if first>70 else f"DAERAH {upper(0)}" if first<35 else "TENGAH")

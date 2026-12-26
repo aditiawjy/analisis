@@ -63,6 +63,16 @@ class SituationTests(unittest.TestCase):
         sample.seen,sample.owner,sample.reason = True,-1,"Diperebutkan"
         self.assertEqual(ui.update(read(self.p,10.2),10.2).title,"BOLA DIPEREBUTKAN")
 
+    def test_one_touch_or_a_hidden_ball_is_an_estimate(self):
+        sample = self.samples[0]
+        sample.likely = 1
+        shown = read(self.p,10.)
+        self.assertEqual((shown.title,shown.level,shown.team),("PERKIRAAN BIRU PEGANG BOLA","mungkin",1))
+        self.assertIn("satu sentuhan",shown.detail)
+        sample.seen = False
+        self.assertIn("tertutup",read(self.p,10.).detail)
+        self.assertNotIn("PEGANG BOLA",read(self.p,11.).title)      # the picture is too old
+
     def test_box_entry_depends_on_origin(self):
         self.events.append((9.,"a"))
         self.assertEqual(read(self.p,10.).title,"MERAH MENYERANG")

@@ -12,7 +12,7 @@ import numpy as np
 
 MODEL = Path(__file__).with_name("models") / "bola.npz"
 SURE = .25      # confident enough to override the boot rule
-AT_FEET = .45   # boots look similar, so ask for more there
+AT_FEET = .30   # boots look similar, so ask for a little more there
 REJECT = -.25   # below this the spot is something else
 
 _hog = cv2.HOGDescriptor((24,24),(12,12),(6,6),(6,6),9)

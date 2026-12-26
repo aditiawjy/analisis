@@ -4,7 +4,7 @@ from types import SimpleNamespace as NS
 from match_patterns import MatchPatterns
 from pitch_mapper import Projection
 from ringkasan import results_seen
-from shot_result import ShotResults, at_body, beside, find_keeper, result_text
+from shot_result import ShotResults, at_body, beside, find_keeper, keeper_down, result_text
 
 
 class ResultTests(unittest.TestCase):
@@ -117,6 +117,17 @@ class KeeperTests(unittest.TestCase):
         self.assertEqual(find_keeper(self.view,[defender,keeper]),keeper)
         self.assertIsNone(find_keeper(self.view,[self.person(30,34)]))
         self.assertIsNone(find_keeper(self.view,[]))
+
+    def test_keeper_down_but_not_a_sliding_defender(self):
+        def lying(depth,across):
+            x,y,_,h,_ = self.person(depth,across)
+            return x,y+.46*h-.4*16,24,16,.3
+        keeper,defender = self.person(2,34),self.person(9,30)
+        self.assertTrue(keeper_down(self.view,[lying(4,33)],[defender]))
+        self.assertTrue(keeper_down(self.view,[lying(4,33)],[self.person(4,33)]))   # found twice
+        self.assertFalse(keeper_down(self.view,[lying(7,38)],[keeper,defender]))
+        self.assertFalse(keeper_down(self.view,[lying(20,34)],[]))
+        self.assertFalse(keeper_down(self.view,[],[keeper]))
 
     def test_two_men_on_one_line_are_not_told_apart(self):
         self.assertIsNone(find_keeper(self.view,[self.person(3,31),self.person(3,37)]))

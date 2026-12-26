@@ -24,6 +24,7 @@ CORNER = 27.        # metres beside the goal; from further out it is a corner or
 MOUTH = 5.          # half the goal, and room for a ball that is not quite placed right
 STILL = .6          # metres; a highlight seen twice this close together is no flying ball
 DART = 6.           # metres; from closer a ball that jumps to the line may be a loose one
+DIVE = 3.           # seconds from the ball in front of goal to the keeper on the ground
 REPLAY = 12.        # after a cut, the same goal this soon is the same shot again
 
 
@@ -55,6 +56,7 @@ class ShotTracker:
         self.seen = float("-inf")
         self.cut = None
         self.goal = {1:[],-1:[]}
+        self.dives = deque()  # time and side: the keeper lies on the ground
         self.last = {1:float("-inf"),-1:float("-inf")}
 
     def observe(self,now,point,touch,direction,stop=False,broken=False,cut=False):
@@ -352,6 +354,33 @@ class ShotTracker:
             return
         self.last[side] = self.shown[side] = t
         self.waiting.append((t,side,distance,None if not direction else 0 if side==direction else 1))
+        if direction:
+            self.observe(now,None,None,direction)
+
+    def dived(self,now,side,direction):
+        """The keeper went to ground right after the ball was in front of his goal.
+
+        A shot he holds or turns away is often never seen flying. Seen twice,
+        because one picture can show him bending down. A ball last seen on the
+        wing was a cross he came for.
+        """
+        while self.dives and now-self.dives[0][0]>.8:
+            self.dives.popleft()
+        self.dives.append((now,side))
+        times = [t for t,s in self.dives if s==side]
+        if len(times)<2:
+            return
+        ball = [(t,x,y) for t,x,y in self.path if 0<=times[0]-t<=DIVE and (x>52.5)==(side==1)]
+        front = [p for p in ball if CLOSEST<=self.depth(p[1],side)<=28 and abs(p[2]-GOAL)<=WIDE]
+        if not front or abs(ball[-1][2]-GOAL)>12 or self.repeated(side,now):
+            return
+        attacker = 0 if side==direction else 1
+        if direction and self.played(front[-1][0]) not in (None,attacker):
+            return
+        t,x,y = front[-1]
+        self.last[side] = self.shown[side] = now
+        self.threat = self.origin = self.cross = None
+        self.waiting.append((t,side,self.distance((t,x,y),side),attacker if direction else None))
         if direction:
             self.observe(now,None,None,direction)
 

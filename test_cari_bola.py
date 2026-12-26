@@ -38,7 +38,7 @@ class SweepTests(unittest.TestCase):
         image = pitch()
         for x in (200,300,400):
             cv2.circle(image,(x,200),3,(235,235,235),-1)
-        check.scores = lambda source,spots: [.9 if at([s],300,200) else .3 for s in spots]
+        check.scores = lambda source,spots: [.9 if at([s],300,200) else ball_check.AT_FEET-.05 for s in spots]
         found = check.sweep(image)
         self.assertEqual(len(found),1)
         self.assertTrue(at([found[0][:2]],300,200))

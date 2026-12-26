@@ -218,6 +218,23 @@ def find_keeper(view,rows):
     return feet[0][1]
 
 
+def keeper_down(view,lying,rows):
+    """The keeper is stretched out near his goal, with nobody behind him.
+
+    A defender who slides in has his keeper standing behind him.
+    """
+    side = 1 if view.field_x>52.5 else -1
+    def place(row,share):
+        foot = view.ground(row[0],row[1]+share*row[3])
+        return foot and (ShotTracker.depth(float(foot[0]),side),float(foot[1]))
+    down = [p for row in lying if (p:=place(row,.4)) and -1.5<=p[0]<=9.5 and abs(p[1]-GOAL)<=10]
+    if not down:
+        return False
+    depth,y = min(down)
+    return not any((p:=place(row,.46)) and -1.5<=p[0]<depth and abs(p[1]-GOAL)<=12
+                   and hypot(p[0]-depth,p[1]-y)>2.5 for row in rows)
+
+
 def beside(ball,row):
     """In front of him or above, where a throw is first seen; not on the ground behind."""
     x,y,w,h = row[:4]

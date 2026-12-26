@@ -35,6 +35,27 @@ class ShotTests(unittest.TestCase):
         self.assertEqual(play(0,header,.21),[])                 # a pass, not a shot
         self.assertEqual(play(0,((95.5,22.9),(98.2,21.2),(100.8,19.5))),[])
 
+    def test_keeper_on_the_ground_after_a_ball_in_front_of_goal(self):
+        # BEL-ESP: one on one, turned away; the shot itself was never seen.
+        def play(ball,dives,touch=None,direction=1,later=None):
+            shots = ShotTracker()
+            for k,p in enumerate(ball):
+                shots.observe(10+k*.25,p,touch,direction)
+            for t in dives:
+                shots.observe(t,None,None,direction)
+                shots.dived(t,1,direction)
+            if later:
+                shots.observe(dives[-1]+1,None,None,later)
+            return [(key,round(t,2)) for t,key,_ in shots.done]
+        front = (86.,30.),(88.,30.),(90.,30.),(91.,30.)
+        self.assertEqual(play(front,(11.5,11.75,12.,12.25)),[("a",10.75)])      # one shot, not four
+        self.assertEqual(play(front,(11.5,)),[])                                # he only bent down
+        self.assertEqual(play(front,(14.5,14.75)),[])                           # long after
+        self.assertEqual(play(front,(11.5,11.75),1),[])                         # his own team had it
+        self.assertEqual(play(((90.,55.),(94.,52.),(97.,50.)),(11.5,11.75)),[]) # a cross he came for
+        self.assertEqual(play(((60.,30.),(62.,30.)),(11.5,11.75)),[])
+        self.assertEqual(play(front,(11.5,11.75),None,None,-1),[("b",10.75)])   # direction known later
+
     def test_cross_seen_only_on_both_wings_needs_a_replay(self):
         # ESP-ARG: volleyed in front of goal while the ball could not be seen.
         def play(first,cut):
