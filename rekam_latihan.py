@@ -23,7 +23,7 @@ class TrainingRecorder:
         self.stamp = time.strftime("%Y%m%d_%H%M%S")
         self.saved = self.dropped = 0
         self.stopped = ""
-        self.last = None
+        self.last = self.place = self.sound = None
         self.used = sum(p.stat().st_size for p in self.folder.rglob("*") if p.is_file())
         self.jobs = queue.Queue(maxsize=12)
         self.thread = threading.Thread(target=self._write,daemon=True)
@@ -50,7 +50,7 @@ class TrainingRecorder:
             self.dropped += 1
 
     def _stop(self,reason):
-        self.stopped = reason
+        self.stopped,self.place = reason,None
         print(f"Perekam latihan berhenti: {reason} Analisis tetap jalan.",flush=True)
 
     def _write(self):
@@ -75,6 +75,7 @@ class TrainingRecorder:
                         fresh = not (place/"daftar.csv").exists()
                         index = (place/"daftar.csv").open("a",newline="",encoding="utf-8")
                         table,current = csv.writer(index),match
+                        self.place = place
                         if fresh:
                             table.writerow(COLUMNS)
                     if self.saved%100==0 and shutil.disk_usage(place).free<self.free:
@@ -96,6 +97,8 @@ class TrainingRecorder:
                 index.close()
 
     def close(self):
+        if self.sound:
+            self.sound.close()
         if self.thread.is_alive():
             self.jobs.put(None)
             self.thread.join(10)

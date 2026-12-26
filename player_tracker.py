@@ -413,6 +413,9 @@ class Recovery:
         self.retry_at = 0.
 
 
+NAVY = "Biru+Gelap"     # frames with one full group of blue and dark shirts together
+
+
 class PlayerTracker:
     def __init__(self):
         self.body = None
@@ -551,6 +554,25 @@ class PlayerTracker:
             if sum(mixed.values())>=.6*total:
                 self.mismatch = absent[0],mixed.most_common(1)[0][0]
 
+    def join_navy(self,eligible,counts):
+        """Count navy shirts as one team; the light makes them look blue or dark.
+
+        Only when a third colour is stronger than one of the two, so a blue team
+        against a dark team stays two teams. Changes `eligible`; returns the
+        players in this frame and the frames with a full group, per colour.
+        """
+        seen,frames = Counter(counts),Counter(self.group_frames)
+        if "Biru" not in eligible or "Gelap" not in eligible:
+            return seen,frames
+        other = max((n for k,n in eligible.items() if k not in ("Biru","Gelap") and "/" not in k),default=0)
+        if other<=min(eligible["Biru"],eligible["Gelap"]):
+            return seen,frames
+        keep,drop = ("Gelap","Biru") if eligible["Gelap"]/.38>=eligible["Biru"] else ("Biru","Gelap")
+        eligible[keep] += eligible.pop(drop)
+        seen[keep] += seen.pop(drop,0)
+        frames[keep] = max(frames[keep],frames[NAVY])
+        return seen,frames
+
     def observe(self, rgb, now):
         # A mirrored view of a screenshot is copied whole by every OpenCV call.
         source = rgb = np.ascontiguousarray(rgb)
@@ -604,9 +626,12 @@ class PlayerTracker:
                 if 2<=n<=11:
                     self.positions[k] += np.median([x for c,x,y in points if c==k])
                     self.frames[k] += 1
+            if 3<=counts["Biru"]+counts["Gelap"]<=11:
+                self.group_frames[NAVY] += 1
             self.votes.update({k:min(n, 9)*{"Gelap":.38, "Putih":.65}.get(k,1) for k,n in counts.items() if 2 <= n <= 13})
             # A lone referee or two assistants cannot form a team.
             eligible = Counter({k:n for k,n in self.votes.items() if self.group_frames[k]>=3})
+            seen,frames = self.join_navy(eligible,counts)
             # Never mix a base shirt with its own shorts variant.
             valid_pairs = []
             for a,n in eligible.items():
@@ -625,9 +650,13 @@ class PlayerTracker:
             if candidate != self.candidate:
                 self.candidate = candidate
                 self.confirmations = 0
-            if len(best)==2 and all(2 <= counts[k] <= 11 for k in candidate):
+            if len(best)==2 and all(2 <= seen[k] <= 11 for k in candidate):
                 self.confirmations += 1
-            if len(best)==2 and best[1][1] >= 36 and all(counts[k]>=2 for k in candidate) and self.confirmations >= 4 and self.on_field(now):
+            # Dark shirts gather votes slowly. Two groups seen again and again,
+            # far more often than any third colour, are just as certain.
+            clear = len(best)==2 and "/" not in candidate[0] and min(frames[k] for k in candidate)>=max(
+                12,3*max((frames[k] for k in eligible if k not in candidate and "/" not in k),default=0))
+            if len(best)==2 and (best[1][1] >= 36 or clear) and all(seen[k]>=2 for k in candidate) and self.confirmations >= 4 and self.on_field(now):
                 self.teams = candidate
                 self.locked_at = now
                 print(f"Tim dikunci otomatis: {candidate[0]} / {candidate[1]}",flush=True)

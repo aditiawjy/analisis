@@ -1979,6 +1979,9 @@ def main():
     with (mss.MSS() as capture, ThreadPoolExecutor(max_workers=1) as executor, AnalysisLogger(args.log) as logger,
           saving as recorder):
         source = VideoSource(capture,area)
+        if recorder:
+            from rekam_suara import SoundRecorder
+            recorder.sound = SoundRecorder(source.program,lambda:recorder.place)
         memory = MatchMemory(logger.path.parent if logger.path else None)
         players[0].remember = lambda:memory.recall(players[0],score_tracker,time.monotonic())
         clock = ReportClock(players[0],tempo,logger,time.monotonic(),score_tracker)

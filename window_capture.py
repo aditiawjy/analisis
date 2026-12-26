@@ -102,10 +102,13 @@ class Desktop:
         found = self.user.WindowFromPoint(wintypes.POINT(int(x),int(y)))
         return self.user.GetAncestor(found,2) if found else None
 
-    def own(self,window):
+    def process(self,window):
         pid = wintypes.DWORD()
         self.user.GetWindowThreadProcessId(window,ctypes.byref(pid))
-        return pid.value==os.getpid()
+        return pid.value
+
+    def own(self,window):
+        return self.process(window)==os.getpid()
 
     def exists(self,window):
         return bool(self.user.IsWindow(window))
@@ -194,6 +197,11 @@ class VideoSource:
             self.desktop = desktop or Desktop()
         except (AttributeError,OSError):
             self.desktop = None
+
+    def program(self):
+        """The process that shows the match, or None while no window is known."""
+        window = self.target
+        return self.desktop.process(window) or None if self.desktop and window else None
 
     def release(self,reason):
         print(f"Jendela video dilepas ({reason}). Mencari lagi.",flush=True)

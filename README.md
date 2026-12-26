@@ -56,6 +56,7 @@ Kalau banyak laporan berstatus `JEDA`, lihat kolom `alasan_jeda` di CSV `_15s`.
 - Kalau jendela video diperkecil (minimize), aplikasi membukanya lagi di belakang jendela lain. Di Chrome biasa atau aplikasi lain, gambarnya bisa hitam sesudah itu. Tab SABA harus tetap aktif di jendelanya.
 - Kalau letak video tetap salah, pilih ulang area dengan `python pilih_area_video.py`.
 - Warna tim otomatis dikenali ulang kalau salah satu warna terkunci hilang dan warna lain terus muncul. Warna dari "Atur tim" tidak pernah diubah.
+- Baju biru tua yang kadang tampak biru dan kadang gelap dihitung sebagai satu tim, kecuali kalau memang tim biru melawan tim gelap.
 
 ## Pemeriksa bola
 
@@ -200,6 +201,8 @@ Perlu paling sedikit 30 gol, sebaiknya 100, sebelum hasilnya bisa disimpulkan.
 
 - Menyimpan setiap gambar yang dianalisis selama permainan ke `rekaman/latihan/<waktu>_laga<nomor>/`. Jeda, tayangan ulang, dan video yang membeku tidak disimpan. Tidak ada yang dikirim ke luar komputer.
 - `daftar.csv` di folder yang sama mencatat waktu, menit, skor, dan perkiraan letak bola. Perkiraan itu belum tentu benar dan harus diperiksa sebelum dipakai melatih.
+- Suara pertandingan ikut disimpan sebagai `suara_1.wav` (`rekam_suara.py`), sekitar 2 MB per menit. Hanya suara jendela videonya yang direkam; musik, telepon, dan notifikasi dari program lain tidak ikut. Tab lain di Chrome yang sama ikut terekam, jadi pakai Chrome khusus dari `buka_saba.py`.
+- `suara.csv` mencatat kapan tiap berkas suara mulai, dengan jam yang sama seperti kolom `detik` di `daftar.csv`. Kalau video dibisukan di halamannya, monitor memberi tahu setelah 1 menit.
 - Sekitar 100 MB per laga. Berhenti sendiri kalau folder `latihan` mencapai 3 GB atau sisa disk kurang dari 5 GB; analisis tetap jalan.
 
 ## Ringkasan pertandingan
