@@ -11,7 +11,7 @@ import numpy as np
 from match_patterns import MatchPatterns
 from monitor_video import AnalysisLogger, ReportClock, ScoreTracker, TempoTracker
 from scoreboard_reader import BoardReader, FIELDS, LAYOUTS, LayoutFinder, alignment, board_crops, load_profile, match_digit, normalized, parse_clock
-from scoreboard_reader import alignment, kit_order, read_clock, text_room
+from scoreboard_reader import alignment, kit_order, kit_reading, read_clock, text_room
 
 
 class BoardTests(unittest.TestCase):
@@ -129,6 +129,10 @@ class BoardTests(unittest.TestCase):
         teams = ("Merah","Putih")
         self.assertEqual(kit_order(board(grey,red),profile,teams),-1)
         self.assertEqual(kit_order(board(red,grey),profile,teams),1)
+        self.assertFalse(kit_reading(board(red,grey),profile,teams)[1])
+        bold = board(red,grey)
+        bold[15:28,110:115],bold[28:42,110:115] = (235,235,235),(200,30,30)
+        self.assertEqual(kit_reading(bold,profile,teams),(-1,True))
         self.assertEqual(kit_order(board(red,blue),profile,("Biru","Merah")),-1)
         for strips in ((grey,grey),(red,red),(grey,blue)):
             self.assertIsNone(kit_order(board(*strips),profile,teams))

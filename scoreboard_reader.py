@@ -134,14 +134,22 @@ def under_order(rgb,profile,teams):
     return found[0] if len(found)>=2 and len(set(found))==1 else None
 
 
-def kit_order(rgb,profile,teams,layout=None):
-    """Read only the two colour strips between stacked names and scores."""
+def kit_reading(rgb,profile,teams,layout=None):
+    """Order from the two colour strips beside the names, and whether they were clear.
+
+    A strip also shows the second colour of a kit. Too pale to name, the white
+    team with some red can look redder than the red team.
+    """
     if not profile or len(teams)!=2:
-        return None
+        return None,False
     if layout=="eropa":
-        return under_order(rgb,profile,teams)
+        return under_order(rgb,profile,teams),True
     order = clear_order(rgb,profile,teams)
-    return faint_order(rgb,profile,teams) if order is None else order
+    return (faint_order(rgb,profile,teams),False) if order is None else (order,True)
+
+
+def kit_order(rgb,profile,teams,layout=None):
+    return kit_reading(rgb,profile,teams,layout)[0]
 
 
 def clear_order(rgb,profile,teams):

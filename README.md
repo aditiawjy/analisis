@@ -234,4 +234,5 @@ Perlu paling sedikit 30 gol, sebaiknya 100, sebelum hasilnya bisa disimpulkan.
 - Angka skor dikenali dari bentuknya memakai `model_angka.npz` (jangan dihapus). Angka yang terpotong atau meragukan tidak dibaca, dan skor terakhir tetap dipakai.
 - Angka yang meragukan dicocokkan dengan skor terakhir: skor hanya bisa tetap atau naik satu. Angka lain yang jelas tetap diterima.
 - Setelah replay, papan dengan dua nama tim yang sama langsung dipercaya walaupun menitnya salah terbaca.
+- Nama tim dicocokkan dengan warna bajunya dari arah serang (tim yang disebut pertama menyerang ke kanan di babak pertama), dari gol, dan dari garis warna di papan. Garis warna yang buram tidak dipercaya sendirian, karena bisa menampilkan warna kedua seragam. Biasanya nama muncul setelah 5 sampai 15 detik arah serang terbaca.
 - Kalau nama negara tidak muncul di samping warna tim, klik **Atur tim** dan pilih posisi tim di papan skor.

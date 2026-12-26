@@ -28,7 +28,7 @@ from weak_spots import signal_text
 from defense_grade import defence_grades
 from match_memory import MatchMemory
 from pace import Pace, pace_text
-from scoreboard_reader import TEAM_CODES, BoardReader, LayoutFinder, board_crops, kit_order, load_profile, misread
+from scoreboard_reader import TEAM_CODES, BoardReader, LayoutFinder, board_crops, kit_reading, load_profile, misread
 
 from window_capture import VideoSource
 from pilih_area_video import AREA_PATH, SCOREBOARD_PATHS, STAT_PATHS, enable_dpi_awareness
@@ -602,6 +602,7 @@ class ScoreTracker:
     # Clock ranges in which the ends are certain, away from added time and the break.
     HALVES = ((60,44*60,1),(52*60,95*60,-1))
     SURE = 15       # seconds of agreement before a colour gets its name
+    HINTED = 5      # enough when pale colours on the board say the same
     MOST = 60       # later evidence must still be able to correct the first
     GOAL = 12       # a goal weighs as much as this many seconds
 
@@ -669,7 +670,9 @@ class ScoreTracker:
         self._chain_time = None
         self._clock_direct = self._clock_repairs = 0
         self._kit_votes = deque(maxlen=3)
+        self._pale_votes = deque(maxlen=3)
         self.auto_mapping = {}
+        self.pale_pair = ()     # like auto_mapping, from strips too pale to trust alone
         self.sides = {}         # (first colour, second colour): seconds of evidence
         self._sides_at = None
         self.rates = deque(maxlen=4)
@@ -730,16 +733,21 @@ class ScoreTracker:
             self.estimated = None
             self._clock_chain = [total]
 
-    def observe_kits(self,teams,order):
+    def observe_kits(self,teams,order,clear=True):
         if not all(self.names):
             self._kit_votes.clear()
+            self._pale_votes.clear()
         if not order or not all(self.names):
             # An unreadable strip is no evidence against the earlier ones.
             return
         pair = tuple(teams[::order])
-        self._kit_votes.append(pair)
-        if len(self._kit_votes)==3 and len(set(self._kit_votes))==1:
-            self.auto_mapping = dict(zip(pair,(0,1)))
+        votes = self._kit_votes if clear else self._pale_votes
+        votes.append(pair)
+        if len(votes)==3 and len(set(votes))==1:
+            if clear:
+                self.auto_mapping = dict(zip(pair,(0,1)))
+            else:
+                self.pale_pair = pair
 
     def observe_sides(self,patterns,now):
         """The team named first attacks to the right before the break, then to the left.
@@ -773,12 +781,18 @@ class ScoreTracker:
         if patterns.board_order is not None:
             return patterns.board_order,"Manual"
         teams = tuple(patterns.tracker.teams)
-        if teams and set(teams)==set(self.auto_mapping):
-            return (1 if self.auto_mapping[teams[0]]==0 else -1),"Warna papan"
-        if len(teams)==2:
-            first,second = self.sides.get(teams,0),self.sides.get(teams[::-1],0)
-            if max(first,second)>=self.SURE and max(first,second)>=4*min(first,second):
-                return (1 if first>second else -1),"Sisi lapangan"
+        if len(teams)!=2:
+            return None,""
+        first,second = self.sides.get(teams,0),self.sides.get(teams[::-1],0)
+        order,most = (1,first) if first>second else (-1,second)
+        agreed = most>=4*min(first,second)
+        if set(teams)==set(self.auto_mapping):
+            shown = 1 if self.auto_mapping[teams[0]]==0 else -1
+            if shown==order or most<self.MOST or not agreed:
+                return shown,"Warna papan"
+        needed = self.HINTED if self.pale_pair==teams[::order] else self.SURE
+        if most>=needed and agreed:
+            return order,"Sisi lapangan"
         return None,""
 
     def observe_board(self,values,now=None):
@@ -2061,7 +2075,7 @@ def main():
                         clock.next_match(tempo,now)
                         print(f"Laga {logger.match_number} terdeteksi: {score_tracker.board_text()}",flush=True)
                     elif not players[0].paused:
-                        score_tracker.observe_kits(kit_teams,order)
+                        score_tracker.observe_kits(kit_teams,*order)
                 except (OSError, subprocess.SubprocessError, ValueError) as error:
                     warn_ocr("papan skor", error)
                 pending_board = None
@@ -2075,13 +2089,13 @@ def main():
             if tesseract and pending_board is None and now-last_clock_ocr>=2 and not dashboard.blocked:
                 last_clock_ocr = now
                 kit_teams = players[0].tracker.teams
-                order = None
+                order = None,False
                 last_seconds,last_score = score_tracker._clock_seconds,score_tracker.score
                 try:
                     frame = np.asarray(source.grab(area))[:,:,2::-1]
                     regions = board_crops(frame,profile) if profile else finder.find(frame)
                     if regions:
-                        order = kit_order(frame,profile or finder.lock,kit_teams,None if profile else finder.name)
+                        order = kit_reading(frame,profile or finder.lock,kit_teams,None if profile else finder.name)
                 except mss.ScreenShotError:
                     regions = {}
                 if "skor" in board_areas:

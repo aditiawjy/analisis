@@ -71,6 +71,26 @@ class NameTests(unittest.TestCase):
         self.p.board_order = 1
         self.assertEqual(self.b.team_source(self.p),(1,"Manual"))
 
+    def test_clear_colours_yield_only_to_a_full_minute(self):
+        self.b.auto_mapping = {"Putih":0,"Merah":1}
+        self.assertEqual(self.watch("20:00",1,50),(-1,"Warna papan"))
+        self.assertEqual(self.watch("21:00",1,15),(1,"Sisi lapangan"))
+
+    def pale(self,order):
+        for _ in range(3):
+            self.b.observe_kits(self.tracker.teams,order,False)
+
+    def test_pale_colours_never_name_a_team_alone(self):
+        # MAR-CZE: the white kit has red in its strip, so white seemed named first.
+        self.pale(-1)
+        self.assertEqual(self.b.team_source(self.p),(None,""))
+        self.assertEqual(self.watch("70:00",-1,10),(None,""))
+        self.assertEqual(self.watch("70:20",-1,10),(1,"Sisi lapangan"))
+
+    def test_pale_colours_shorten_the_wait_when_the_sides_agree(self):
+        self.pale(1)
+        self.assertEqual(self.watch("70:00",-1,7),(1,"Sisi lapangan"))
+
     def test_new_match_and_new_colours_start_again(self):
         self.watch("20:00",1)
         self.tracker.teams = "Merah","Kuning"
