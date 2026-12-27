@@ -413,6 +413,7 @@ class Recovery:
         self.retry_at = 0.
 
 
+HOPELESS = 6        # failures in a row, over a minute, after which the players are not expected back
 PATIENCE = 15.      # longest wait, in seconds, for a third colour to fade
 NAVY = "Biru+Gelap"     # frames with one full group of blue and dark shirts together
 
@@ -643,7 +644,9 @@ class PlayerTracker:
         if self.teams:
             self.check_kits(counts,now)
             self.notice_stripes()
-        if not self.teams and len(points)>=5:
+        # Bare patches of colour name the wrong teams, so wait while the detector is away for a moment.
+        away = self.offline and self.recovery.failures<HOPELESS
+        if not self.teams and len(points)>=5 and not away:
             # Forget colours from before a long interruption, such as a menu.
             if self.voting is None or now-self.voting[1]>10:
                 self.voting = now,now

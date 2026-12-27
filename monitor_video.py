@@ -677,6 +677,7 @@ class ScoreTracker:
         self.sides = {}         # (first colour, second colour): seconds of evidence
         self._sides_at = None
         self.rates = deque(maxlen=4)
+        self.paces = deque(maxlen=60)       # the same over the last minutes
         self.estimated = None
         self._next_match = None
         self._switch_candidate = None
@@ -695,8 +696,11 @@ class ScoreTracker:
         total = int(minutes) * 60 + int(seconds)
         # A consistent sequence may recover from a clipped initial digit,
         # but a single large jump cannot replace a recent clock.
-        def limit(elapsed):
-            speed = float(np.median(self.rates)) if len(self.rates)>=2 else 12.
+        def limit(elapsed,known=True):
+            speed = 12.
+            if known and len(self.rates)>=2:
+                # It crawls in replays and then runs on at its usual pace.
+                speed = max(float(np.median(self.rates)),float(np.percentile(self.paces,90)))
             return min(180,max(15,elapsed*min(20,speed*1.8)+6))
         # An 8 on a small board can read as a 3 for half a minute. The other
         # digits still continue the clock, so take the tens from there. Not
@@ -710,7 +714,7 @@ class ScoreTracker:
                 self._clock_repairs += 1
                 repaired = True
         if (self._clock_chain and 0<=now-self._chain_time<=12
-                and 0<=total-self._clock_chain[-1]<=limit(now-self._chain_time)):
+                and 0<=total-self._clock_chain[-1]<=limit(now-self._chain_time,False)):
             self._clock_chain.append(total)
         else:
             self._clock_chain = [total]
@@ -724,6 +728,7 @@ class ScoreTracker:
                 rate = (total-self._clock_seconds)/elapsed if elapsed>0 else 0
                 if .4<=rate<=20 and 1<=elapsed<=8:
                     self.rates.append(rate)
+                    self.paces.append(rate)
                 else:
                     self.rates.clear()
             if not repaired:

@@ -431,5 +431,25 @@ class RegressionTests(unittest.TestCase):
             reader.close()
 
 
+class ClockPaceTests(unittest.TestCase):
+    def test_clock_runs_on_after_crawling_in_replays(self):
+        from monitor_video import ScoreTracker
+        board = ScoreTracker()
+        # WAL-BEL, 27 December: seconds of watching and the minute on the board.
+        for now,clock in ((0,"79:07"),(2.6,"79:22"),(5.7,"79:38"),(8.8,"79:56"),(29.6,"80:28"),(32.2,"80:42"),(40.8,"80:58"),
+                          (47.1,"81:04"),(49.9,"81:07"),(53.4,"81:20"),(56.4,"81:37"),(59.7,"81:56"),(62,"82:08"),(65.3,"82:27")):
+            board.observe_clock(clock,100+now)
+            if now:
+                self.assertEqual(board.clock,clock)
+
+    def test_lone_wrong_minute_is_still_refused(self):
+        from monitor_video import ScoreTracker
+        board = ScoreTracker()
+        for i in range(8):
+            board.observe_clock(f"60:{i*6:02d}",100+i)
+        board.observe_clock("63:30",108)
+        self.assertEqual(board.clock,"60:42")
+
+
 if __name__ == "__main__":
     unittest.main()

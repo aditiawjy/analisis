@@ -11,6 +11,7 @@ from ball_tracker import BallTracker
 from chance_tracker import chance_text
 from match_patterns import MatchPatterns
 from pitch_mapper import PitchMapper
+from player_tracker import HOPELESS
 
 
 def detector(error=None):
@@ -88,6 +89,16 @@ class RecoveryTests(unittest.TestCase):
             self.assertTrue(self.t.offline)
             self.p.observe(self.frame,7)
             self.assertFalse(self.t.offline)
+
+    def test_no_teams_are_chosen_while_the_detector_is_away(self):
+        spots = [(name,100.+40*i,120.+30*j) for j,name in enumerate(("Gelap","Hijau")) for i in range(5)]
+        for failures,chosen in ((2,()),(HOPELESS,("Gelap","Hijau"))):
+            t = MatchPatterns().tracker
+            t.recovery.enabled,t.recovery.failures,t.recovery.retry_at = True,failures,1000.
+            with patch("player_tracker.shirts",return_value=spots),patch("builtins.print"):
+                for i in range(80):
+                    t.observe(self.frame,10+i*.25)
+            self.assertEqual(t.teams,chosen)
 
     def test_bounded_backoff(self):
         with patch("vision_yolo.BodyTracker",side_effect=RuntimeError("still offline")):

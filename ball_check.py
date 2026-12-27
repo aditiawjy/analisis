@@ -217,6 +217,9 @@ def load():
     """The checker, or None when the model file is missing or unreadable."""
     try:
         return BallCheck()
-    except (OSError,KeyError,ValueError) as error:
+    except FileNotFoundError as error:
         print(f"Pemeriksa bola tidak aktif: {error}",flush=True)
-        return None
+    except Exception as error:      # a damaged file fails in many ways, and players can be found without it
+        print(f"Pemeriksa bola tidak aktif, {MODEL.name} rusak ({error}). "
+              f"Pulihkan dengan: git checkout -- models/{MODEL.name}, lalu buka ulang aplikasi.",flush=True)
+    return None

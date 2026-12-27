@@ -1,5 +1,7 @@
-﻿import unittest
+﻿import tempfile
+import unittest
 import unittest.mock
+from pathlib import Path
 from unittest.mock import patch
 
 import cv2
@@ -52,6 +54,20 @@ class BallCheckTests(unittest.TestCase):
         ball_check.load.cache_clear()
         with patch("ball_check.BallCheck",side_effect=FileNotFoundError("x")),patch("builtins.print"):
             self.assertIsNone(ball_check.load())
+        ball_check.load.cache_clear()
+
+    def test_damaged_model_disables_only_the_checker(self):
+        whole = ball_check.MODEL.read_bytes()
+        checker = ball_check.BallCheck
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/"bola.npz"
+            # The end was never written, or a part in the middle holds something else.
+            for data in (whole[:-len(whole)//6]+bytes(len(whole)//6),whole[:2_000_000]+bytes(4096)+whole[2_004_096:],b""):
+                path.write_bytes(data)
+                ball_check.load.cache_clear()
+                with patch("ball_check.BallCheck",side_effect=lambda:checker(path)),patch("builtins.print") as said:
+                    self.assertIsNone(ball_check.load())
+                self.assertIn("git checkout -- models/bola.npz",said.call_args[0][0])
         ball_check.load.cache_clear()
 
 
