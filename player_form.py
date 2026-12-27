@@ -1,0 +1,406 @@
+"""What the name plates tell: who shot, what the keeper did, and how each player does.
+
+The game puts the keeper's name on the plate the moment a ball comes at him.
+Right after a break it does so for a goal kick, which means the shot before it
+went out. The left plate belongs to the side that attacks to the right, so the
+two squads change places at half-time. The players' marks are an estimate from
+what could be seen; a player seen too little gets none.
+"""
+import difflib
+from collections import deque
+from math import hypot, inf
+from statistics import median
+
+
+KICK = 2.5          # seconds without plates before the keeper's name means a goal kick
+AFTER = 60.         # seconds after a shot in which the restart still belongs to it
+RUNNING = 12.       # seconds of play without a break after which an old shot is history
+STAYS = 1.4         # seconds on the plate that mean the keeper has the ball
+UNREAD = "?"        # a plate is up, but its name has not been read yet
+BLINK = .3          # shorter than this the name says nothing by itself
+NEAR = 19.          # metres; the ball was this close to goal when the keeper's name came up
+MIDDLE = 16.        # metres beside the goal
+TURNED = 30.        # seconds from the keeper's name to the corner or goal kick that follows
+BEFORE,LATER = 3.,1.5   # seconds around the keeper's name in which the shot was made
+SURE = 200          # votes, twenty pictures with a settled direction, before the plates tell it
+SPELL = 4.          # seconds between two touches that still belong together
+ENOUGH = 10         # pictures on the ball before a player gets a mark
+GOOD,POOR = 7.,5.5
+# Keepers who do not wear number 1, as read in earlier matches.
+KEEPERS = {(16,"STANEK"),(39,"S. SIRIGU"),(99,"G. DONNARUMMA"),(23,"SIMON"),(13,"OCHOA"),(22,"COSTA"),(11,"BOUNOU"),(12,"WARD")}
+
+# What each thing adds to the 6 every player starts with.
+WORTH = {"gol":1.2,"tepat":.6,"tembakan":.1,"operan":.06,"rebut":.25,"hilang":-.25,"tahan":.6,"kebobolan":-.4}
+WORDS = {"gol":"gol","tepat":"tembakan tepat","tahan":"penyelamatan","rebut":"rebut bola","operan":"operan sampai",
+         "hilang":"kehilangan bola","kebobolan":"kebobolan"}
+
+
+def same(a,b,alike=.55):
+    """One player, although one of the names was read slightly wrong."""
+    return a[0]==b[0] and difflib.SequenceMatcher(None,a[1],b[1]).ratio()>=alike
+
+
+class PlayerForm:
+    def __init__(self):
+        self.players = []        # name, squad, what he did
+        self.left = 0            # the squad on the left plate
+        self.doubt = 0           # names in a row that say the squads have changed places
+        self.votes = [[0,0],[0,0]]   # per squad: pictures in which it was team a, team b
+        self.goal_kicks = set()  # players whose name came up at a goal kick
+        self.shown = [None,None] # per squad: player on the plate
+        self.unread = [None,None]    # per side: since when a name is up that is not read yet
+        self.changes = deque(maxlen=60)    # time, squad, player: when another name came up
+        self.visible = None      # when a plate was last seen
+        self.running = 0.        # since when there was no break
+        self.trail = deque()     # time, ball in metres
+        self.touch = None        # time, squad, player
+        self.taken = None        # the other squad's first touch, not yet sure
+        self.saves = {}          # (time, team) of a shot: what the plates say about it
+        self.shooters = {}       # (time, team) of a shot: player
+        self.open = None         # the keeper's name is up: time, squad that shoots, shooter, last ball in front of goal
+        self.waiting = None      # a shot whose restart will tell: (time, team), keeper's name came up
+        self.closed = deque(maxlen=8)      # keeper's names whose shot was not known yet
+        self.extra = []          # shots only the plates show: time, team, distance
+        self.struck = deque(maxlen=60)      # shots the ball showed: time, team
+        self.unsure = deque(maxlen=20)      # time, player: named in front of his own goal, perhaps the keeper
+        self.gone = deque(maxlen=60)        # when the plates disappeared
+        self.count = 0
+        self.log = deque(maxlen=200)       # time, text, for checking by hand
+
+    # Who is who
+
+    def index(self,name,squad):
+        for i,p in enumerate(self.players):
+            if p["squad"]==squad and same(p["name"],name):
+                p["names"][name[1]] = p["names"].get(name[1],0)+1
+                return i
+        self.players.append(dict(name=tuple(name),names={name[1]:1},squad=squad,depth=deque(maxlen=200),
+                                 **dict.fromkeys((*WORTH,"sentuhan","times"),0)))
+        return len(self.players)-1
+
+    def settle_sides(self,names):
+        """The squads change places at half-time; known names show it. False while in doubt."""
+        votes = []
+        for side,name in enumerate(names):
+            if not name:
+                continue
+            squads = {p["squad"] for p in self.players if same(p["name"],name)}
+            if len(squads)==1:
+                left = squads.pop()
+                votes.append((left if side==0 else 1-left)==self.left)
+        if votes:
+            self.doubt = 0 if any(votes) else self.doubt+1
+        if self.doubt>=6:
+            self.left,self.doubt = 1-self.left,0
+            self.shown,self.open,self.touch,self.taken = [None,None],None,None,None
+        return self.doubt==0
+
+    def team(self,squad):
+        """0 for team a, 1 for team b, None while it is not known."""
+        lead = [v[0]-v[1] for v in self.votes]
+        lead = lead[squad]-lead[1-squad]
+        return None if lead==0 else int(lead<0)
+
+    def key(self,squad):
+        team = self.team(squad)
+        return None if team is None else "ab"[team]
+
+    def squad(self,key):
+        return next((q for q in (0,1) if self.key(q)==key),None)
+
+    def is_keeper(self,i):
+        """Number 1, else the one whose name comes up at goal kicks or only near his own goal."""
+        p = self.players[i]
+        first = [k for k,q in enumerate(self.players) if q["squad"]==p["squad"] and q["name"][0]==1]
+        if first:
+            return i in first
+        depth = p["depth"]
+        # A defender is shown there as well while a corner is cleared, but not time after time.
+        return (i in self.goal_kicks or any(same(p["name"],k,.75) for k in KEEPERS)
+                or p["times"]>=4 and len(depth)>=5 and median(depth)<=8 and sum(d<=12 for d in depth)>=.8*len(depth))
+
+    def direction(self):
+        """+1 when team a attacks to the right, as the plates tell; None while that is a guess."""
+        lead = [v[0]-v[1] for v in self.votes]
+        lead = lead[self.left]-lead[1-self.left]
+        return None if abs(lead)<SURE else 1 if lead>0 else -1
+
+    def on_plate(self,t,squad):
+        """The outfield player of a squad whose name was up at that moment."""
+        rows = [i for stamp,q,i in self.changes if q==squad and stamp<=t+.1 and not self.is_keeper(i)]
+        return rows[-1] if rows else None
+
+    # What happens
+
+    def observe(self,now,names,direction,ball=None,touch=None,shots=(),stop=False,sure=True):
+        """names: number and name on the left and right plate, UNREAD, or None without a plate.
+
+        direction: +1 when team a attacks to the right, 0 or None while unknown;
+        sure: it is more than a guess. ball: metres; touch: team on the ball.
+        """
+        self.follow(now,shots)
+        if stop or not any(names):
+            if self.open and (stop or now-self.visible>=.6):
+                self.close(self.visible,"putus")
+            if self.visible is not None and (not self.gone or self.gone[-1]!=self.visible):
+                self.gone.append(self.visible)
+            if stop:
+                self.touch = self.taken = None
+            if self.visible is None or now-self.visible>=.6:
+                self.shown,self.unread = [None,None],[None,None]
+            return
+        fresh = [name==UNREAD for name in names]
+        names = [None if new else name for new,name in zip(fresh,names)]
+        settled = self.settle_sides(names)
+        gap = None if self.visible is None else now-self.visible
+        self.visible = now
+        if gap is None or gap>=KICK:
+            self.running = now
+        if self.waiting and now-max(self.running,self.waiting[0][0])>RUNNING:
+            self.waiting = None
+        if not settled:
+            return
+        if direction:
+            right = self.left if direction==1 else 1-self.left        # the squad that is team a
+            for squad in (0,1):
+                self.votes[squad][int(squad!=right)] += 5 if sure else 1
+        while self.trail and now-self.trail[0][0]>3:
+            self.trail.popleft()
+        if ball is not None:
+            self.trail.append((now,*ball))
+        restart = gap is not None and gap>=KICK
+        for side in (0,1):
+            squad = self.left if side==0 else 1-self.left
+            if fresh[side]:
+                self.unread[side] = now if self.unread[side] is None else self.unread[side]
+                if self.open and self.open[1]==1-squad:
+                    self.close(now,"diganti")
+            if not names[side]:
+                continue
+            came,self.unread[side] = self.unread[side] or now,None
+            i = self.index(names[side],squad)
+            depth = None if ball is None else ball[0] if side==0 else 105-ball[0]
+            if depth is not None:
+                self.players[i]["depth"].append(depth)
+            if restart and depth is not None and 3<=depth<=8 and abs(ball[1]-34)<=12:
+                self.goal_kicks.add(i)
+            if i==self.shown[squad] and not restart:
+                continue
+            before,self.shown[squad] = self.shown[squad],i
+            self.changes.append((came,squad,i))
+            self.players[i]["times"] += 1
+            if self.open and self.open[1]==1-squad:
+                self.close(now,"diganti")
+            if not self.is_keeper(i):
+                if before is not None and not restart and depth is not None and depth<=12:
+                    self.unsure.append((came,i))
+                continue
+            if any(k==i for _,k in self.unsure):
+                self.recall(i)
+            if restart:
+                # Further out he takes a free kick or only stands nearest to the ball.
+                if depth is None or depth<=10:
+                    self.goal_kick(now,1-squad)
+            elif before is not None:
+                front = [(d,abs(y-34)) for t,x,y in self.trail if -.2<=came-t<=1.2
+                         and (d:=x if side==0 else 105-x)<=NEAR and abs(y-34)<=MIDDLE]
+                self.open = came,1-squad,self.on_plate(came,1-squad),front[0] if front else None
+        if self.open and now-self.open[0]>=STAYS+.6:
+            self.close(now,"lama")
+        self.follow_touch(now,touch)
+
+    def follow(self,now,shots):
+        """Take in the shots the ball itself showed."""
+        for t,key,_ in shots[self.count:]:
+            self.struck.append((t,key))
+            squad = self.squad(key)
+            shooter = None if squad is None else self.on_plate(t,squad)
+            if shooter is not None:
+                self.shooters.setdefault((t,key),shooter)
+            if any(k==key and abs(t-stamp)<4 for stamp,k,_ in self.extra):
+                continue        # found here first
+            if not self.waiting or t>=self.waiting[0][0]:
+                self.waiting = (t,key),False
+            for event in list(self.closed):
+                if event[1]==squad and -BEFORE<=t-event[0]<=LATER:
+                    self.closed.remove(event)
+                    self.judge((t,key),*event)
+        self.count = len(shots)
+
+    def recall(self,i):
+        """What he did before it was clear that he is the keeper."""
+        squad = self.players[i]["squad"]
+        key = self.key(1-squad)
+        for start,k in [e for e in self.unsure if e[1]==i]:
+            self.unsure.remove((start,k))
+            shots = [s for s in (*self.struck,*((t,q) for t,q,_ in self.extra)) if s[1]==key and -BEFORE<=s[0]-start<=LATER]
+            swapped = min((t for t,q,who in self.changes if q==squad and who!=i and t>start),default=inf)
+            broken = min((t for t in self.gone if t>=start),default=inf)
+            length = min(swapped,broken)-start
+            if not shots or self.saves.get(max(shots)) not in (None,"mental"):
+                continue
+            if length>=STAYS:
+                self.saves[max(shots)] = "ditangkap"
+            elif swapped<broken or self.saves.get(max(shots))=="mental":
+                self.saves[max(shots)] = "ditepis"
+
+    def goal_kick(self,now,squad):
+        """The other side starts again from its goal line: the last shot went out."""
+        self.log.append((now,"tendangan gawang",squad))
+        if self.waiting and self.waiting[0][1]==self.key(squad) and now-self.waiting[0][0]<=AFTER:
+            self.saves[self.waiting[0]] = "melenceng"
+        else:
+            self.unseen(now,squad,"melenceng",[e for e in self.closed if e[3]=="putus" and e[2]>=BLINK])
+        self.waiting = None
+
+    def unseen(self,now,squad,kind,events):
+        """The ball was not seen in front of goal, but the restart tells it was a shot."""
+        near = [e for e in events if e[1]==squad and 0<now-e[0]<=TURNED]
+        if near and self.key(squad):
+            start,_,_,_,shooter,distance = near[-1]
+            self.closed.remove(near[-1])
+            shot = start,self.key(squad)
+            self.extra.append((*shot,distance))
+            self.saves[shot] = kind
+            if shooter is not None:
+                self.shooters[shot] = shooter
+
+    def corner(self,now,key):
+        """A corner after a shot: the keeper or a defender turned the ball away."""
+        self.log.append((now,"sepak pojok",key))
+        if self.waiting and self.waiting[0][1]==key and 0<=now-self.waiting[0][0]<=AFTER:
+            self.saves[self.waiting[0]] = "ditepis" if self.waiting[1] else "mental"
+        else:
+            # When play went on after a mere glimpse of his name, the corner came from something else.
+            self.unseen(now,self.squad(key),"ditepis",[e for e in self.closed if e[3]=="putus" or e[2]>=.5])
+        self.waiting = None
+
+    def close(self,now,how):
+        """The keeper's name is gone, or has been there long enough."""
+        (start,squad,shooter,front),self.open = self.open,None
+        length,key = now-start,self.key(squad)
+        if key is None:
+            return
+        shots = [s for s in (*self.shooters,*((t,k) for t,k,_ in self.extra),*(self.waiting or ())[:1])
+                 if s[1]==key and -BEFORE<=s[0]-start<=LATER]
+        far = [hypot(x if squad!=self.left else 105-x,y-34) for t,x,y in self.trail if t<=start+.2]
+        event = start,squad,length,how,shooter,far[-1] if far else 20.
+        if not shots:
+            if length<BLINK or not front:
+                self.log.append((start,f"kiper {how} {length:.1f} bukan tembakan",squad))
+                self.closed.append(event)
+                return
+            shots = [(start,key)]
+            self.extra.append((start,key,hypot(*front)))
+            if shooter is not None:
+                self.shooters[start,key] = shooter
+        self.judge(max(shots),*event)
+
+    def judge(self,shot,start,squad,length,how,*_):
+        self.log.append((start,f"kiper {how} {length:.1f}",squad))
+        if how=="putus":
+            self.waiting = shot,True        # what comes next tells: a goal, a corner or a goal kick
+            if length>=STAYS:
+                self.saves[shot] = "ditangkap"
+            return
+        self.saves[shot] = "ditangkap" if length>=STAYS else "ditepis"
+        self.waiting = None
+
+    def follow_touch(self,now,team):
+        """Passes that arrived and balls that were lost, from one touch to the next."""
+        squad = None if team is None else self.squad("ab"[team])
+        if squad is None or self.shown[squad] is None:
+            return
+        i = self.shown[squad]
+        self.players[i]["sentuhan"] += 1
+        last = self.touch if self.touch and now-self.touch[0]<=SPELL else None
+        if last and last[1]!=squad:
+            # One touch in a duel is not a ball won yet.
+            if not self.taken or self.taken[1]!=squad or now-self.taken[0]>2:
+                self.taken = now,squad,i
+                return
+            self.players[last[2]]["hilang"] += 1
+            self.players[self.taken[2]]["rebut"] += 1
+        elif last and last[2]!=i:
+            self.players[last[2]]["operan"] += 1
+        self.taken = None
+        self.touch = now,squad,i
+
+    # Kept when the program is closed and opened again
+
+    def dump(self):
+        return dict(left=self.left,votes=self.votes,kicks=sorted(self.goal_kicks),
+                    shooters=[[t,k,i] for (t,k),i in self.shooters.items()],
+                    players=[dict(p,depth=list(p["depth"])[-20:]) for p in self.players])
+
+    def load(self,data,at,key):
+        """Put what was saved before what was seen since. at, key: new time and team of a saved one."""
+        votes = data["votes"] if key("a")=="a" else [v[::-1] for v in data["votes"]]
+        turn = 0
+        if self.players:
+            pairs = [p["squad"]^old["squad"] for p in self.players for old in data["players"] if same(p["name"],old["name"])]
+            lead = lambda v:v[0][0]-v[0][1]-v[1][0]+v[1][1]
+            turn = int(sum(pairs)*2>len(pairs) if pairs else lead(votes)*lead(self.votes)<0)
+        else:
+            self.left = data["left"]
+        place = []
+        for old in data["players"]:
+            i = self.index(tuple(old["name"]),old["squad"]^turn)
+            p = self.players[i]
+            for name,n in old["names"].items():
+                p["names"][name] = p["names"].get(name,0)+n
+            for field in (*WORTH,"sentuhan","times"):
+                p[field] += old[field]
+            p["depth"].extendleft(reversed(old["depth"]))
+            place.append(i)
+        self.votes = [[a+b for a,b in zip(self.votes[q],votes[q^turn])] for q in (0,1)]
+        self.goal_kicks |= {place[i] for i in data["kicks"]}
+        for t,k,i in data["shooters"]:
+            self.shooters.setdefault((at(t),key(k)),place[i])
+
+    # What to show
+
+    def name(self,i):
+        names = self.players[i]["names"]
+        return max(names,key=names.get)
+
+    def marks(self,results):
+        """Mark, team and what he did, best first, for everybody seen enough.
+
+        results: (time, team) of every shot and what became of it.
+        """
+        done = [dict((k,p[k]) for k in (*WORTH,"sentuhan")) for p in self.players]
+        keepers = {q:[i for i,p in enumerate(self.players) if p["squad"]==q and self.is_keeper(i)] for q in (0,1)}
+        for (t,key),kind in results.items():
+            i = self.shooters.get((t,key))
+            if i is not None and i<len(done):
+                done[i]["tembakan"] += 1
+                done[i]["gol"] += kind=="gol"
+                done[i]["tepat"] += kind in ("ditangkap","ditepis")
+            squad = self.squad(key)
+            if squad is not None and kind in ("gol","ditangkap","ditepis"):
+                for k in keepers[1-squad][:1]:
+                    done[k]["kebobolan" if kind=="gol" else "tahan"] += 1
+        rows = []
+        for i,d in enumerate(done):
+            seen = d["sentuhan"]>=ENOUGH or d["gol"] or d["tepat"] or d["tahan"]+d["kebobolan"]>=2
+            key = self.key(self.players[i]["squad"])
+            if not seen or key is None:
+                continue
+            mark = min(10.,max(3.,6+sum(WORTH[k]*d[k] for k in WORTH)))
+            rows.append((round(mark,1),key,self.name(i),d))
+        return sorted(rows,key=lambda r:-r[0])
+
+
+def standouts(rows,most=2):
+    """Per team its best players and those who struggle, the clearest first."""
+    return {key:([r for r in rows if r[1]==key and r[0]>=GOOD][:most],
+                 [r for r in rows[::-1] if r[1]==key and r[0]<=POOR][:most]) for key in "ab"}
+
+
+def player_text(row,short=False):
+    """One player in words: name, mark and the reasons that count most."""
+    mark,_,name,did = row
+    reasons = sorted((k for k in WORDS if did[k] and (WORTH[k]>0)==(mark>=6)),key=lambda k:-abs(WORTH[k])*did[k])[:2]
+    why = ", ".join(f"{did[k]} {WORDS[k]}" for k in reasons)
+    return f"{name} {f'{mark:.1f}'.replace('.',',')}"+(f" ({why})" if why and not short else "")

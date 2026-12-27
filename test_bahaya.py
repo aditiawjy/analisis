@@ -256,8 +256,10 @@ class DangerTests(unittest.TestCase):
 
     def test_shot_from_close_in_that_flew_over(self):
         """CZE-POR: from 7 metres to the line in a third of a second, then a replay."""
-        def dart(start,end,replay,side=-1):
+        def dart(start,end,replay,side=-1,crowd=True):
             shots = ShotTracker()
+            if not crowd:
+                shots.follow_melee = lambda *_:None             # the other rule for a cut
             place = lambda x,y:(x if side==-1 else 105-x,y)
             shots.observe(10.,place(*start),None,side)
             shots.observe(10.17,None,None,side)
@@ -270,8 +272,8 @@ class DangerTests(unittest.TestCase):
         for side in (-1,1):                                     # the left goal and the right one
             self.assertEqual(dart((7.1,37.),(1.7,29.9),2.9,side),["a"])
         self.assertEqual(dart((7.1,37.),(1.7,29.9),None),[])    # play went on
-        self.assertEqual(dart((3.5,31.),(1.5,36.),2.9),[])      # loose on the goal line
-        self.assertEqual(dart((7.1,37.),(6.,29.),2.9),[])       # across the goal, not at it
+        self.assertEqual(dart((3.5,31.),(1.5,36.),2.9,crowd=False),[])      # loose on the goal line
+        self.assertEqual(dart((7.1,37.),(6.,29.),2.9,crowd=False),[])       # across the goal, not at it
 
     def test_shot_pushed_round_the_post(self):
         """USA-NOR: shot from 9 metres, saved, and out beside the goal."""

@@ -65,7 +65,8 @@ class BallCheck:
     def __init__(self,path=MODEL):
         with np.load(path,allow_pickle=False) as data:
             self.mean,self.scale = data["mean"],data["scale"]
-            self.vectors,self.weights = data["vectors"],data["weights"]
+            # Stored in half precision to keep the file small.
+            self.vectors,self.weights = data["vectors"].astype(np.float32),data["weights"]
             self.gamma,self.bias = float(data["gamma"]),float(data["bias"])
         self.squares = (self.vectors**2).sum(axis=1)
 

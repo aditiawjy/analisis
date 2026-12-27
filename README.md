@@ -55,7 +55,9 @@ Kalau banyak laporan berstatus `JEDA`, lihat kolom `alasan_jeda` di CSV `_15s`.
 - Paling andal: buka SABA dengan `python buka_saba.py [alamat]`. Chrome khusus ini tetap menggambar video saat tertutup atau diperkecil.
 - Kalau jendela video diperkecil (minimize), aplikasi membukanya lagi di belakang jendela lain. Di Chrome biasa atau aplikasi lain, gambarnya bisa hitam sesudah itu. Tab SABA harus tetap aktif di jendelanya.
 - Kalau letak video tetap salah, pilih ulang area dengan `python pilih_area_video.py`.
+- Baju dua warna (misalnya Monaco, merah dan putih) tidak dikira dua tim: kalau warna ketiga sama seringnya terlihat, penguncian ditunda dulu.
 - Warna tim otomatis dikenali ulang kalau salah satu warna terkunci hilang dan warna lain terus muncul. Warna dari "Atur tim" tidak pernah diubah.
+- Baju bergaris (misalnya Real Sociedad, biru dan putih) dihitung sebagai satu tim, begitu juga baju merah tua yang kadang tampak gelap (Torino, Milan).
 - Baju biru tua yang kadang tampak biru dan kadang gelap dihitung sebagai satu tim, kecuali kalau memang tim biru melawan tim gelap.
 
 ## Pemeriksa bola
@@ -65,6 +67,7 @@ Setiap bercak terang diperiksa `ball_check.py` sebelum dianggap bola, supaya sep
 Bola yang tertutup pemain masih sering tidak terbaca.
 
 - Dilatih juga dengan cuplikan SABA (Ghana lawan Rumania), termasuk bola yang menempel di kaki.
+- Dilatih juga dengan tiga video EA FC yang punya radar kecil. Radar itu menunjukkan letak bola yang benar, jadi contohnya dikumpulkan otomatis.
 - Bola yang bentuknya sudah jelas tidak lagi ditolak hanya karena diam atau tidak punya bayangan.
 - Kalau belum ada bola yang jelas, aplikasi mencari di sekitar kaki pemain, lalu di seluruh lapangan.
 - Dilatih ulang dengan sekitar 800 contoh dari dua laga SABA (POL-NOR dan PSG-VAL), termasuk titik penalti, bendera sudut, dan sepatu sebagai contoh bukan bola. Diuji silang antar laga, tebakan salah turun lebih dari separuh.
@@ -104,6 +107,7 @@ Baris kuning bertanda ⚠ muncul kalau pembacaan buruk, beserta cara mengatasiny
 - **Tendangan bebas** dikenali dari bola yang diam di rumput lalu melaju ke gawang, juga dari sudut sempit dekat garis gawang. Umpan yang tidak mengarah ke gawang dan sepak pojok tidak dihitung.
 - **Kiper jatuh**: kalau bola baru saja di depan gawang lalu kiper tergeletak, itu dicatat sebagai tembakan walau tendangannya tidak terlihat. Bek yang menekel di depan kipernya dan umpan silang yang ditangkap kiper tidak dihitung.
 - "Dari dekat" berarti jaraknya 16,5 meter atau kurang dari tengah gawang.
+- **Kerumunan di depan gawang**: kalau bola terakhir terlihat bergerak kurang dari 11 meter di depan gawang, lalu hilang dan tayangan berpindah, itu dicatat sebagai tembakan tim yang menyerang. Bola yang diam untuk tendangan gawang tidak dihitung.
 - Angkanya jumlah minimal. Tembakan dari jarak sangat dekat sering tertutup badan kiper sehingga tidak tercatat.
 
 ## Bahaya dan tembakan
@@ -122,7 +126,37 @@ Baris kuning bertanda ⚠ muncul kalau pembacaan buruk, beserta cara mengatasiny
 - **Gol** hanya dari papan skor. **Mental** berarti bola berbalik di depan gawang, tetapi tidak terlihat menyentuh kiper (bisa bek atau tiang).
 - **Belum jelas** sering muncul karena bola mudah hilang di dekat gawang. Bola yang hilang lalu muncul lagi di depan gawang tidak dianggap ditepis, karena bola yang melenceng juga mental dari dinding di belakang gawang.
 - **Ditangkap:** bola di tangan kiper tidak terlihat, jadi tangkapan baru terbaca saat kiper melemparnya keluar, biasanya 2 sampai 5 detik setelah tembakan.
-- Terlihat 10 detik di bawah video, lalu di **Detail**, halaman ringkasan, dan CSV (`tembakan_ditepis_a_laga` dan seterusnya).
+- **Tepat sasaran** adalah gol, ditangkap, dan ditepis. **Melenceng** adalah tembakan yang keluar. Mental dan belum jelas tidak masuk keduanya.
+- Terlihat 10 detik di bawah video, lalu di **Detail**, halaman ringkasan, dan CSV (`tembakan_ditepis_a_laga`, `tembakan_tepat_a_laga`, dan seterusnya).
+
+## Nama pemain dan kiper
+
+- Permainan menampilkan nomor dan nama pemain di kiri dan kanan bawah video. Aplikasi membacanya dengan Tesseract; tiap nama cukup dibaca beberapa kali, lalu dikenali dari gambarnya.
+- Saat bola datang ke gawang, nama di sisi tim bertahan berganti menjadi nama kiper. Bertahan sekitar 1,5 detik atau lebih berarti **ditangkap**; cepat berganti ke teman satu tim berarti **ditepis**.
+- Nama kiper yang muncul tepat setelah jeda, dengan bola di depan gawangnya, berarti tendangan gawang: tembakan sebelumnya **melenceng**. Sepak pojok setelah nama kiper muncul berarti **ditepis**.
+- Tembakan yang bolanya tidak terlihat ikut tercatat kalau nama kiper muncul saat bola di depan gawang. Umpan balik ke kiper tidak dihitung.
+- Kiper dikenali dari nomor 1. Kiper bernomor lain dikenali dari daftar kecil di `player_form.py` (`KEEPERS`), dari tendangan gawang, atau karena namanya berkali-kali muncul hanya di depan gawang sendiri. Penyelamatan sebelum ia dikenali ikut dihitung sesudahnya kalau tembakannya sudah tercatat.
+- Kalau nama di bawah video tidak tampil atau Tesseract tidak ada, hasil tembakan dibaca dari bola saja seperti sebelumnya.
+
+## Rekap laga
+
+- Setiap laga selesai (papan skor berganti) atau aplikasi ditutup, `rekaman/rekap_laga.html` dan `rekaman/rekap_laga.csv` diperbarui: satu baris per laga berisi skor, menit yang ditonton, tembakan, tembakan tepat, penyelamatan, pojok, dan keterbukaan.
+- Laga yang terpotong karena aplikasi dijalankan ulang, atau ditonton bergantian dengan laga lain, digabung menjadi satu baris. Tanda * berarti laga tidak ditonton sampai akhir, jadi skornya belum tentu skor akhir.
+- Hitungan hanya mencakup menit yang ditonton. Buka laga sejak awal supaya barisnya lengkap.
+- Bagian "Tanda mana yang diikuti banyak gol?" membagi laga menjadi dua: tanda dihitung di paruh awal, gol dihitung sesudahnya. Baru diisi setelah 20 laga yang ditonton paling sedikit 30 menit permainan dan sampai akhir. Tanda hanya disebut kalau kemungkinan kebetulannya di bawah 1%.
+- Menyusun ulang semuanya dan membuka halamannya: `python rekap.py`. Tutup dulu CSV-nya di Excel.
+
+## Sepak pojok
+
+- Dihitung setelah jeda, kalau kedua tim sudah menunggu di depan gawang dan sudut lapangan terlihat, atau kamera diam menghadap sisi jauh. Tendangan bebas dan tendangan gawang tidak dihitung.
+- Ada di tabel, halaman ringkasan, dan CSV (`pojok_a_laga`). Pojok yang adegannya terpotong tayangan ulang bisa terlewat.
+
+## Pemain bagus dan kurang
+
+- Tiap pemain mulai dari nilai 6. Naik karena gol, tembakan tepat, rebut bola, dan operan sampai; turun karena kehilangan bola. Kiper naik karena penyelamatan dan turun karena kebobolan.
+- **Bagus** mulai 7,0 dan **kurang** mulai 5,5 ke bawah. Pemain yang jarang terlihat tidak dinilai.
+- Ini perkiraan dari yang terlihat di layar, bukan nilai resmi dari permainan. Permainan ini tidak menampilkan nilai pemain di layar.
+- Di bawah video hanya satu pemain per tim; daftar lengkap di **Detail**, CSV (`pemain_bagus_a`, `pemain_kurang_a`), dan halaman ringkasan.
 
 ## Nilai pertahanan
 
@@ -136,7 +170,9 @@ Baris kuning bertanda ⚠ muncul kalau pembacaan buruk, beserta cara mengatasiny
 ## Tabel di bawah video
 
 - Hanya total satu laga: bola masuk kotak lawan dan tembakan, ditambah pemain tanpa bola di kotak lawan saat ini ("2 dari 3" berarti 2 dari 3 pemain di kotak tidak memegang bola).
-- **Tangkapan kiper**: berapa kali kiper tim itu menangkap tembakan lawan. Bertambah saat kiper melempar bola keluar, dan hanya untuk tembakan yang tercatat, jadi angkanya jumlah minimal.
+- **Tembakan (tepat)**: "7 (4)" berarti 7 tembakan, 4 di antaranya tepat sasaran.
+- **Tangkap / tepis**: berapa kali kiper tim itu menangkap dan menepis tembakan lawan. Hanya untuk tembakan yang tercatat, jadi angkanya jumlah minimal.
+- **Pojok**: jumlah sepak pojok tim itu.
 - Tanda "—" berarti belum terbaca, bukan nol.
 - Klik **Detail** untuk angka lain: 30 detik dan 1 menit, bek dilewati, lari pemain, laporan lama, dan arti penanda.
 

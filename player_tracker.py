@@ -413,6 +413,7 @@ class Recovery:
         self.retry_at = 0.
 
 
+PATIENCE = 15.      # longest wait, in seconds, for a third colour to fade
 NAVY = "Biru+Gelap"     # frames with one full group of blue and dark shirts together
 
 
@@ -427,6 +428,9 @@ class PlayerTracker:
         self.votes = Counter()
         self.shared_kit = SharedKit()
         self.group_frames = Counter()
+        self.polls = 0      # frames that counted towards the choice of teams
+        self.pale = [0,0]   # white shirts so far, and those with blue in them
+        self.backs = deque(maxlen=160)      # the same per picture after the lock
         self.teams = ()
         self.previous = None
         self.tracks = ()
@@ -573,6 +577,37 @@ class PlayerTracker:
         frames[keep] = max(frames[keep],frames[NAVY])
         return seen,frames
 
+    def join_stripes(self,eligible,seen,frames):
+        """Count a blue and white striped shirt as one blue team.
+
+        Its front looks white and its back blue. Only when a third colour fields
+        a team as well, so a blue team against a white team stays two teams.
+        """
+        third = max((n for k,n in frames.items() if k in eligible and k not in ("Biru","Putih") and "/" not in k),default=0)
+        if ("Biru" not in eligible or "Putih" not in eligible or frames["Biru"]<.2*self.polls
+                or third<.4*self.polls or self.pale[1]<.55*self.pale[0]):
+            return False
+        eligible["Biru"] += eligible.pop("Putih")
+        seen["Biru"] += seen.pop("Putih",0)
+        frames["Biru"] = max(frames["Biru"],frames["Putih"])
+        return True
+
+    def notice_stripes(self):
+        """The same shirt when the teams were locked on its white front.
+
+        Two blue backs at once are no referee. Dark shirts also look blue at
+        times, so a dark opponent leaves the question open.
+        """
+        body,others = self.body,getattr(self.body,"other_kits",None)
+        if (not isinstance(others,dict) or getattr(body,"striped",None) is not False or "Putih" not in self.teams
+                or {"Biru","Gelap"}.intersection(self.teams)):
+            return
+        self.backs.append((others.get("Biru",0)>=2,*body.pale))
+        polls,blue,white,mixed = len(self.backs),*map(sum,zip(*self.backs))
+        if polls>=40 and blue>=.2*polls and mixed>=.5*white:
+            body.striped = True
+            print("Baju bergaris biru-putih dihitung satu tim (Putih).",flush=True)
+
     def observe(self, rgb, now):
         # A mirrored view of a screenshot is copied whole by every OpenCV call.
         source = rgb = np.ascontiguousarray(rgb)
@@ -607,6 +642,7 @@ class PlayerTracker:
         self.detected = len(points)
         if self.teams:
             self.check_kits(counts,now)
+            self.notice_stripes()
         if not self.teams and len(points)>=5:
             # Forget colours from before a long interruption, such as a menu.
             if self.voting is None or now-self.voting[1]>10:
@@ -615,8 +651,11 @@ class PlayerTracker:
                 self.positions.clear()
                 self.frames.clear()
                 self.group_frames.clear()
+                self.polls = 0
+                self.pale = [0,0]
                 self.confirmations = 0
             self.voting = self.voting[0],now
+            self.polls += 1
             pitch = getattr(self.body,"pitch",None)
             if pitch and (pitch.view is not None or pitch.outline is not None):
                 self.lines_seen = now
@@ -632,6 +671,8 @@ class PlayerTracker:
             # A lone referee or two assistants cannot form a team.
             eligible = Counter({k:n for k,n in self.votes.items() if self.group_frames[k]>=3})
             seen,frames = self.join_navy(eligible,counts)
+            self.pale = [a+b for a,b in zip(self.pale,getattr(self.body,"pale",(0,0)))]
+            striped = self.join_stripes(eligible,seen,frames)
             # Never mix a base shirt with its own shorts variant.
             valid_pairs = []
             for a,n in eligible.items():
@@ -652,13 +693,21 @@ class PlayerTracker:
                 self.confirmations = 0
             if len(best)==2 and all(2 <= seen[k] <= 11 for k in candidate):
                 self.confirmations += 1
+            third = max((frames[k] for k in eligible if k not in candidate and "/" not in k),default=0)
             # Dark shirts gather votes slowly. Two groups seen again and again,
             # far more often than any third colour, are just as certain.
-            clear = len(best)==2 and "/" not in candidate[0] and min(frames[k] for k in candidate)>=max(
-                12,3*max((frames[k] for k in eligible if k not in candidate and "/" not in k),default=0))
-            if len(best)==2 and (best[1][1] >= 36 or clear) and all(seen[k]>=2 for k in candidate) and self.confirmations >= 4 and self.on_field(now):
+            clear = len(best)==2 and "/" not in candidate[0] and min(frames[k] for k in candidate)>=max(12,3*third)
+            # A two-coloured shirt can outvote dark shirts in a few close-ups.
+            # Wait while a third colour fills as many frames as the weaker team.
+            # One shirt read as two colours in turn fills few of them.
+            rival = (len(best)==2 and "/" not in candidate[0] and now-self.voting[0]<PATIENCE
+                     and third>=max(.4*self.polls,min(frames[k] for k in candidate)))
+            if len(best)==2 and not rival and (best[1][1] >= 36 or clear) and all(seen[k]>=2 for k in candidate) and self.confirmations >= 4 and self.on_field(now):
                 self.teams = candidate
                 self.locked_at = now
+                self.backs.clear()
+                if self.body:
+                    self.body.striped = striped and "Biru" in candidate
                 print(f"Tim dikunci otomatis: {candidate[0]} / {candidate[1]}",flush=True)
                 # Provisional until a keeper and supporting defenders are visible.
                 a,b = [self.positions[k]/max(1,self.frames[k]) for k in self.teams]

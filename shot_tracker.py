@@ -25,6 +25,7 @@ MOUTH = 5.          # half the goal, and room for a ball that is not quite place
 STILL = .6          # metres; a highlight seen twice this close together is no flying ball
 DART = 6.           # metres; from closer a ball that jumps to the line may be a loose one
 DIVE = 3.           # seconds from the ball in front of goal to the keeper on the ground
+MELEE = 11.         # metres to the goal line and to the middle of the goal
 REPLAY = 12.        # after a cut, the same goal this soon is the same shot again
 
 
@@ -53,6 +54,8 @@ class ShotTracker:
         self.kicked = float("-inf")   # when that ball was seen flying at the goal, not yet sure
         self.sweep = None    # a cross that was only seen on both wings, like cross
         self.cross = None    # a cross in the goal mouth or a miss, until a replay: time, side, distance
+        self.melee = None    # the ball last seen close in front of goal: time, side, distance
+        self.astray = 0      # sightings elsewhere since then
         self.seen = float("-inf")
         self.cut = None
         self.goal = {1:[],-1:[]}
@@ -77,28 +80,16 @@ class ShotTracker:
                         self.told = now,key,distance
             self.waiting.clear()
             self.owners.clear()
+        before = self.broke
         if stop and cut:
             self.broke = now
         if stop:
-            last,threat,since,cross = self.last,self.threat,self.cut,self.cross
-            self.clear()
-            self.last = last
-            start = now if since is None else since
-            if cut and cross and not (threat and start-threat[0]<=LATEST):
-                self.cut = start
-                if .5<=self.cut-cross[0]<=CROSS:
-                    self.cross = cross
-                    if now-self.cut>=1:
-                        self.finished(now,direction)
-                return
-            if cut and threat:
-                self.cut = start
-                if self.cut-threat[0]>LATEST:
-                    return
-                self.threat = threat
-                # A flicker is no cut.
-                if now-self.cut>=1:
-                    self.infer(now,direction)
+            melee,since = self.melee,self.cut
+            if melee and melee[0]<before<now-.6:
+                melee = None        # play went on in between
+            self.stopped(now,direction,cut)
+            if cut and melee:
+                self.after_melee(now,direction,melee,now if since is None else since)
             return
         if self.cut is not None:
             self.cut = self.threat = None
@@ -114,6 +105,7 @@ class ShotTracker:
             self.joined = now
         self.path.append((now,*point))
         side = 1 if point[0]>52.5 else -1
+        self.follow_melee(now,point,side)
         self.cross = (self.crossed(side) or self.swept(touch,side) or self.missed(touch,side,direction)
                       or self.over(touch,side,direction) or self.darted(touch,side)
                       or self.parried(touch,side))
@@ -133,6 +125,63 @@ class ShotTracker:
             self.owners[found[0],side] = owner
         if direction:
             self.observe(now,None,None,direction)
+
+    def stopped(self,now,direction,cut):
+        """A break in play; a replay right after an attempt confirms it."""
+        last,threat,since,cross = self.last,self.threat,self.cut,self.cross
+        self.clear()
+        self.last = last
+        start = now if since is None else since
+        if cut and cross and not (threat and start-threat[0]<=LATEST):
+            self.cut = start
+            if .5<=self.cut-cross[0]<=CROSS:
+                self.cross = cross
+                if now-self.cut>=1:
+                    self.finished(now,direction)
+            return
+        if cut and threat:
+            self.cut = start
+            if self.cut-threat[0]>LATEST:
+                return
+            self.threat = threat
+            # A flicker is no cut.
+            if now-self.cut>=1:
+                self.infer(now,direction)
+
+    def follow_melee(self,now,point,side):
+        """Remember the ball close in front of goal, whoever seems to have it.
+
+        Away from the goal line it must have moved: before a goal kick it lies
+        there as well, and the broadcast shows the keeper.
+        """
+        depth,across = self.depth(point[0],side),abs(point[1]-GOAL)
+        if max(depth,across)<=MELEE:
+            moved = any(now-t<=2.5 and hypot(x-point[0],y-point[1])>=2 for t,x,y in self.path)
+            self.melee = (now,side,hypot(depth,across)) if moved or depth<=2.5 else None
+            self.astray = 0
+        elif self.melee:
+            # A spot elsewhere much later may be a boot. The ball itself is seen
+            # leaving at once, or seen again.
+            t,x,y = self.path[-2] if len(self.path)>1 else (now,*point)
+            left = 0<now-t<=1 and t==self.melee[0] and hypot(point[0]-x,point[1]-y)<=FASTEST*(now-t)
+            self.astray += 1
+            if left or self.astray>=2:
+                self.melee = None
+
+    def after_melee(self,now,direction,melee,start):
+        """Close in front of goal, out of sight, and the broadcast cuts away.
+
+        In a crowd nobody can tell who had the ball, but the camera only leaves
+        a ball there after an attempt.
+        """
+        t,side,distance = melee
+        if start-t>LATEST:
+            return
+        self.cut = start
+        if now-start<1:
+            self.melee = melee
+        elif self.shown[side]<t-5:
+            self.add(t,side,distance,direction)
 
     def played(self,now):
         """The team that clearly had the ball before it flew off, or None."""
@@ -170,7 +219,8 @@ class ShotTracker:
         if touch is None and self.struck(now,point,depth):
             self.infer(now,direction)
             return
-        if (threat and touch is None and hidden>=.45 and depth<=4.5 and threat[4]-depth>=3
+        lost = threat and sum(t>threat[0] for t,_,_ in self.path)<=3
+        if (lost and touch is None and hidden>=.45 and depth<=4.5 and threat[4]-depth>=3
                 and GOAL-24<=point[1]<=GOAL+9):
             # Later than this the defender may have passed it back himself.
             self.infer(now,direction,duel=now-threat[0]<=1 and GOAL-8<=point[1]<=GOAL+5)
@@ -371,6 +421,10 @@ class ShotTracker:
         if len(times)<2:
             return
         ball = [(t,x,y) for t,x,y in self.path if 0<=times[0]-t<=DIVE and (x>52.5)==(side==1)]
+        # What he turned away may be on the wing by now.
+        mouth = [k for k,(_,x,y) in enumerate(ball) if max(self.depth(x,side),abs(y-GOAL))<=CLOSEST]
+        if mouth:
+            ball = ball[:mouth[-1]+1]
         front = [p for p in ball if CLOSEST<=self.depth(p[1],side)<=28 and abs(p[2]-GOAL)<=WIDE]
         if not front or abs(ball[-1][2]-GOAL)>12 or self.repeated(side,now):
             return
@@ -487,6 +541,11 @@ class ShotTracker:
 
     def add(self,t,side,distance,direction):
         """A shot recognised elsewhere, such as a header at the goal."""
+        # It proves an attack on that goal, whoever seemed to have the ball before.
+        for i,(stamp,goal,far,_) in enumerate(self.waiting):
+            if goal==side and abs(t-stamp)<4:
+                self.waiting[i] = stamp,goal,far,None
+                self.owners.pop((stamp,side),None)
         if self.repeated(side,t):
             return
         self.last[side] = self.shown[side] = t

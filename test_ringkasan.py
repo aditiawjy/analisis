@@ -37,6 +37,34 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(d["entries"]["serangan_b"],4)
         self.assertEqual(len(d["moments"]),4)
 
+    def test_shots_on_target_saves_corners_and_players(self):
+        """The counters start again once; the keeper of a team saves the shots of the other."""
+        def shots(i,own,rival):
+            columns = {f"tembakan_{kind}_{k}_laga":"0" for kind in ("tepat",*ringkasan.RESULTS) for k in "ab"}
+            columns.update({f"tembakan_{near}{k}_laga":str(own) for near in ("","dekat_") for k in "ab"})
+            columns.update(tembakan_tepat_a_laga=str(own),tembakan_ditangkap_b_laga=str(rival),tembakan_melenceng_a_laga="1",
+                           pojok_a_laga=str(own),pojok_b_laga="0",pemain_bagus_a="SILVA 8,6 (2 gol)" if i else "",
+                           pemain_kurang_a="",pemain_bagus_b="",pemain_kurang_b="")
+            return row(i,**columns)
+        rows = [shots(0,1,0),shots(1,3,2),shots(2,0,0),shots(3,1,1)]
+        d = ringkasan.analyse(rows)
+        self.assertEqual(d["aimed"][0],[4,1,3,0,4])
+        self.assertEqual(d["form"][0],["SILVA 8,6 (2 gol)",""])
+        page = ringkasan.section_html(d,1,False)
+        for text in ("Tembakan tepat sasaran</th><td>4<","Kiper menangkap</th><td>3<","Sepak pojok</th><td>4<",
+                     "SILVA 8,6 (2 gol)","belum ada yang menonjol"):
+            self.assertIn(text,page)
+        self.assertNotIn("Sepak pojok",ringkasan.section_html(ringkasan.analyse([row(i) for i in range(4)]),1,False))
+
+    def test_players_are_kept_when_the_counters_start_again_at_the_end(self):
+        def end(*parts):
+            rows = [row(i,tembakan_a_laga=str(n),tembakan_b_laga="0",tembakan_dekat_a_laga="0",tembakan_dekat_b_laga="0",
+                        pemain_bagus_a=good,pemain_kurang_a="",pemain_bagus_b="",pemain_kurang_b="") for i,(n,good) in enumerate(parts)]
+            return ringkasan.players_seen(rows,"a")
+        self.assertEqual(end((4,""),(5,"SILVA 8,6"),(0,""),(1,"")),["SILVA 8,6",""])
+        self.assertEqual(end((4,"SILVA 7,1"),(5,"SILVA 7,1"),(5,""),(6,"")),["",""])       # he simply fell back
+        self.assertEqual(end((5,"SILVA 7,1"),(0,""),(2,"KANE 7,4")),["KANE 7,4",""])
+
     def test_unread_values_are_not_reported_as_zero_or_a_winner(self):
         rows = [row(i,gelombang_a="",gelombang_b="",gerak_pct="5",skor_keterbukaan_60s="",
                     pemain_masuk_a_30s="") for i in range(8)]

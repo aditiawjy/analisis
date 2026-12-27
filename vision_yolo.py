@@ -411,6 +411,33 @@ def dark_kit_votes(patch):
     return count if count>=max(4,.34*dark.size) else 0
 
 
+def dark_red_votes(patch,share=.5):
+    """Maroon in a small or blurred torso, where it fades to brown.
+
+    The lower part is left out: white shorts would outvote the shirt.
+    share: how much of the shirt has to be maroon. From half on, the opponent
+    may wear dark shirts; then a navy shirt with a red stripe is refused.
+    """
+    h = len(patch)
+    r,g,b = cv2.split(patch[:max(2,round(.7*h))].astype(np.int16))
+    cloth = (g<=r+12)|(g<=b+12)
+    maroon = cloth&(r>=g)&(r>=b+10)&(r<150)
+    count = int(maroon.sum())
+    if count<max(4,share*cloth.sum(),.5*share*maroon.size):
+        return 0
+    if share>=.5:
+        low = patch[round(.65*h):].astype(np.int16)
+        navy = (low[...,2]>=low[...,0]+3)&(low[...,0]<115)&(low[...,1]<=low[...,2]+12)
+        if navy.mean()>=.1 or b[cloth].sum()>=.76*r[cloth].sum():
+            return 0
+    return count
+
+
+def blue_share(patch):
+    r,g,b = cv2.split(patch.astype(np.int16))
+    return float(((b>r+8)&(b>=g-2)&(b>95)).mean())
+
+
 def is_goal_tint(foot,torso,shirt):
     if not foot or min(foot[0],105-foot[0])>9 or abs(foot[1]-34)>12:
         return False
@@ -455,6 +482,8 @@ class BodyTracker:
         self.last_tile = float("-inf")
         self.tile_count = 0
         self.tile_delay = .5
+        self.striped = False    # one team wears blue and white stripes
+        self.pale = [0,0]
         with warnings.catch_warnings():
             # The version is pinned; the notice about a later one is not for users.
             warnings.simplefilter("ignore",FutureWarning)
@@ -506,6 +535,7 @@ class BodyTracker:
         from supervision.detection.core import Detections
         started = time.perf_counter()
         self.other_kits = {}
+        self.pale = [0,0]       # white shirts in this picture, and those with blue in them
         balls = []
         airborne = []
         self.lying = []
@@ -605,10 +635,17 @@ class BodyTracker:
             votes = {name:cv2.countNonZero(mask[roi]) for name,mask in masks.items()}
             if set(teams or ())!={"Merah","Putih"} and is_pink(rgb[roi],masks,roi,votes):
                 votes["Merah"] = max(votes["Merah"],votes["Putih"]+1)
+            if "Merah" in votes and (not teams or "Merah" in teams) and rgb[roi].size:
+                # Less will do once the opponent is known not to wear dark shirts.
+                maroon = dark_red_votes(rgb[roi],.35 if teams and "Gelap" not in teams else .5)
+                if maroon:
+                    votes["Merah"] = max(maroon,1+max(votes.values()))
             # Combine evidence only for known dark kits. Keep blue opponents distinct.
-            if "Gelap" in masks and teams and "Gelap" in teams and "Biru" not in teams:
+            # Slate grey fits no mask at all, so before the teams are known it
+            # counts as dark too, unless the shirt shows another colour.
+            if "Gelap" in masks and (not teams or "Gelap" in teams and "Biru" not in teams):
                 dark = dark_kit_votes(rgb[roi])
-                if dark and not any(votes.get(team,0)>=.55*dark for team in teams if team!="Gelap"):
+                if dark and not any(votes.get(name,0)>=.55*dark for name in teams or votes if name!="Gelap"):
                     votes["Gelap"] = max(votes["Gelap"],dark+1)
             # Tiny shirts often lose saturation after downscaling. Consult the
             # original torso patch, never infer team solely from the shorts.
@@ -643,15 +680,18 @@ class BodyTracker:
             # Pale stripes often win the white mask even on a blue jersey.
             # Only resolve that ambiguity once a white opponent has been ruled out.
             if teams and "Biru" in teams and "Biru" in votes and "Putih" not in teams and votes.get("Putih",0)>=4:
-                r,g,b = cv2.split(rgb[roi].astype(np.int16))
-                blue = (b>r+8) & (b>=g-2) & (b>95)
-                if blue.size and blue.mean()>=.14:
+                if rgb[roi].size and blue_share(rgb[roi])>=(.04 if self.striped else .14):
                     votes["Biru"] = max(votes["Biru"],votes["Putih"]+1)
             if not votes:
                 continue
             color = max(votes,key=votes.get)
             if votes[color]<max(3,.019*w*h):
                 color = None
+            if color=="Putih" and not self.striped:
+                self.pale[0] += 1
+                self.pale[1] += blue_share(rgb[roi])>=.14
+            if self.striped and color=="Biru" and color not in (teams or (color,)) and "Putih" in teams:
+                color = "Putih"
             if teams and "Putih" in teams and (color not in teams or (color=="Putih" and votes["Putih"]<.06*w*h)):
                 old,stamp = self.colors.get(identity,(None,now))
                 torso = rgb[roi]

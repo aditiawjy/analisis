@@ -22,6 +22,7 @@ import numpy as np
 from dashboard import BallOverlay, StableLabel, draw_ball, show_frame
 from match_patterns import ANALYSIS_INTERVAL, MatchPatterns, minute_summary
 from situasi import openness_text, plain
+import rekap
 import ringkasan
 from chance_tracker import GoalWatch, goal_text
 from weak_spots import signal_text
@@ -1244,6 +1245,8 @@ class ReportClock:
             entries.update(self.patterns.attacks.stats(end))
             entries.update(self.patterns.shots.stats(end))
             entries.update(self.patterns.results.stats(end,self.patterns.shots.done))
+            entries.update(self.patterns.corners.stats(end))
+            entries.update(self.patterns.players_stats())
             entries.update(self.patterns.mistakes.stats(end))
             entries.update({f"pertahanan_{key}_laga":word for key,(word,_) in zip("ab",defence_grades(entries))})
             entries.update(self.patterns.headers.stats(end))
@@ -1298,6 +1301,7 @@ class AnalysisLogger:
         self._minute = None
         self._goals = None
         self._deadline = None
+        self._recap = None
         self.path = None
         if not log_arg:
             return
@@ -1359,8 +1363,27 @@ class AnalysisLogger:
             print(f"Ringkasan gagal dibuat: {error}",flush=True)
             return None
 
+    def write_recap(self):
+        """One line per match in rekap_laga.csv, and the page made from it."""
+        if self._short is None:
+            return
+        try:
+            lines = rekap.update(self.path.parent)
+        except PermissionError:
+            print(f"Rekap laga belum diperbarui: tutup dulu {rekap.TABLE} di program lain.",flush=True)
+        except (OSError,ValueError,KeyError) as error:
+            print(f"Rekap laga gagal dibuat: {error}",flush=True)
+        else:
+            mine = [q for q in lines if self.path.stem+"_15s.csv" in q["catatan"]]
+            if mine:
+                q = max(mine,key=lambda q:q["selesai"])
+                print(f"Rekap laga: {q['tim_1']} {q['skor_akhir']} {q['tim_2']} tercatat, {len(lines)} laga di {self.path.parent/rekap.PAGE}",flush=True)
+
     def next_match(self,now):
         self.match_number += 1
+        if self._short is not None and (self._recap is None or not self._recap.is_alive()):
+            self._recap = threading.Thread(target=self.write_recap,daemon=True)     # the window must not wait for it
+            self._recap.start()
         if self._deadline is not None:
             self._deadline,self._elapsed = now+30,0
 
@@ -1434,6 +1457,9 @@ class AnalysisLogger:
         if self._short:
             self._short.close()
             page = self.write_summary()
+            if self._recap is not None:
+                self._recap.join(10)
+            self.write_recap()
             self._short = None
             if page:
                 print(f"Ringkasan pertandingan: {page}",flush=True)
@@ -1991,12 +2017,14 @@ def main():
         print(f"Perekam latihan aktif: {saving.folder}",flush=True)
     else:
         saving = nullcontext()
-    with (mss.MSS() as capture, ThreadPoolExecutor(max_workers=1) as executor, AnalysisLogger(args.log) as logger,
+    with (mss.MSS() as capture, ThreadPoolExecutor(max_workers=1) as executor,
+          ThreadPoolExecutor(max_workers=1) as name_reader, AnalysisLogger(args.log) as logger,
           saving as recorder):
         source = VideoSource(capture,area)
         if recorder:
             from rekam_suara import SoundRecorder
             recorder.sound = SoundRecorder(source.program,lambda:recorder.place)
+        players[0].enable_names(tesseract,name_reader)
         memory = MatchMemory(logger.path.parent if logger.path else None)
         players[0].remember = lambda:memory.recall(players[0],score_tracker,time.monotonic())
         clock = ReportClock(players[0],tempo,logger,time.monotonic(),score_tracker)

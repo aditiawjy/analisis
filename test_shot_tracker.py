@@ -20,6 +20,77 @@ class ShotTests(unittest.TestCase):
     def shots(self):
         return [(k,round(d)) for _,k,d in self.s.done]
 
+    def melee(self,path,after=(),cut=1.2,pause=1.4,step=.22,touch=1):
+        """The ball in a crowd in front of the left goal, then a cut."""
+        s = ShotTracker()
+        t = 10.
+        for p in path:
+            s.observe(t,p,touch,-1)
+            t += step
+        for p in after:
+            s.observe(t,p,None,-1)
+            t += step
+        t += cut
+        for k in range(int(pause/.2)+1):
+            s.observe(t+.2*k,None,None,-1,True,False,True)
+        return [(k,round(d)) for _,k,d in s.done]
+
+    def test_a_ball_lost_in_a_crowd_before_a_cut_was_a_shot(self):
+        # Marseille's goals against Monaco: only defenders seemed near the ball.
+        path = (8.,21.),(6.9,22.5),(8.6,25.6),(10.,28.5),(7.7,29.8)
+        self.assertEqual(self.melee(path),[("a",9)])
+        self.assertEqual(self.melee(path,after=[(24.,33.)]),[("a",9)])   # one stray spot
+        self.assertEqual(self.melee(path,after=[(16.,33.),(24.,33.)]),[])  # cleared
+        self.assertEqual(self.melee(path,cut=4),[])                       # long gone
+        self.assertEqual(self.melee(path,pause=.4),[])                    # a flicker
+        # Seen rolling out beside the goal: a corner, or a cross that was missed.
+        self.assertEqual(self.melee([(8.,25.7),(5.1,34.9),(2.8,41.)],after=[(.4,46.2)]),[])
+
+    def test_the_cut_after_a_melee_may_flicker_once(self):
+        # AS Monaco's third goal: one picture of the pitch between two cuts.
+        def play(gap):
+            s = ShotTracker()
+            for t,p in ((10.,(95.4,19.9)),(10.5,(98.1,28.1))):
+                s.observe(t,p,None,1)
+            for t in (12.4,12.6):
+                s.observe(t,None,None,1,True,False,True)
+            s.observe(12.6+gap/2,None,None,1)
+            for k in range(8):
+                s.observe(12.6+gap+.2*k,None,None,1,True,False,True)
+            return [k for _,k,_ in s.done]
+        self.assertEqual(play(.44),["a"])
+        self.assertEqual(play(.8),[])
+
+    def test_a_ball_seen_drifting_to_the_line_was_not_lost_at_the_kick(self):
+        # POL-NOR 61': poked away, up in the air and brought down by a defender.
+        def play(*between):
+            s = ShotTracker()
+            s.observe(10.,(90.5,28.8),0,1)
+            for t,p in between:
+                s.observe(t,p,None,1)
+            s.observe(11.9,(101.,20.3),None,1)
+            return [k for _,k,_ in s.done]
+        self.assertEqual(play(),["a"])
+        self.assertEqual(play((10.9,(96.,18.2)),(11.1,(97.8,21.4)),(11.4,(97.6,22.9))),[])
+
+    def test_a_save_that_bounces_to_the_wing_is_still_a_shot(self):
+        # PSG-VAL 1245: seen beside the box again before the keeper is seen lying.
+        def play(*path):
+            s = ShotTracker()
+            for t,p in path:
+                s.observe(t,p,None,-1)
+            for t in (12.3,12.5):
+                s.dived(t,-1,-1)
+            return [k for _,k,_ in s.done]
+        front = (10.,(13.,45.6)),(10.3,(12.1,43.8))
+        self.assertEqual(play(*front,(10.5,(6.,39.7)),(11.6,(13.,18.7))),["a"])
+        self.assertEqual(play(*front,(11.6,(13.,18.7))),[])      # crossed to the other wing
+
+    def test_a_goal_kick_shown_from_nearby_is_no_shot(self):
+        # POL-NOR 86': the ball lies still before the broadcast shows the keeper.
+        self.assertEqual(self.melee([(4.9,26.7)]*7),[])
+        self.assertEqual(self.melee([(4.9,26.7)]),[])
+
     def test_header_slower_than_a_kick(self):
         # ESP-ARG: headed on from close in, straight to the diving keeper.
         def play(team,path,step=.17):
@@ -279,6 +350,13 @@ class ShotTests(unittest.TestCase):
         text = attack_text({**AttackTracker().stats(80),**stats},("Putih","Biru"))
         self.assertIn("Putih belum ada serangan  ·  2 tembakan",text)
         self.assertNotIn("tembakan",attack_text(AttackTracker().stats(80),("Putih","Biru")))
+
+    def test_the_keepers_name_corrects_the_team_of_a_waiting_shot(self):
+        self.s.waiting = [(10.,-1,24.,1)]       # guessed while the direction was unknown
+        self.s.last[-1] = self.s.shown[-1] = 10.
+        self.s.add(10.6,-1,18.,None)
+        self.s.observe(17.,None,None,-1)
+        self.assertEqual(self.s.done,[(10.,"a",24.)])
 
     def test_summary_adds_up_after_a_restart(self):
         rows = [dict(tembakan_a_laga=str(n),tembakan_dekat_a_laga=str(min(n,1))) for n in (0,2,3,0,1)]

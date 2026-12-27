@@ -263,6 +263,30 @@ class LocateTests(unittest.TestCase):
         self.assertTrue(early)
         self.assertEqual(self.frame(),(130,80,480,270))
 
+    def test_border_of_the_page_beside_the_video(self):
+        source = self.source()
+        plain = self.desktop.picture
+
+        def bordered(window):
+            image = plain(window)
+            if window==1:
+                x,y,w,h = self.desktop.box
+                video = image[y:y+h,x:x+w].copy()
+                image[:] = 235
+                image[y:y+h+5,x:x+w+9] = 60
+                image[y:y+h,x:x+w] = video
+            return image
+        self.desktop.picture = bordered
+        self.follow(source,0,20)
+        self.assertEqual(self.frame(),(250,110,480,270))
+
+    def test_area_a_little_too_large_is_corrected(self):
+        source = self.source()
+        self.follow(source,0,20)
+        self.area.update(width=489,height=275)
+        self.follow(source,20,60)
+        self.assertEqual(self.frame(),(250,110,480,270))
+
     def test_other_areas_move_along(self):
         source = self.source()
         self.follow(source,0,20)

@@ -2,7 +2,7 @@
 import unittest
 from collections import deque
 
-from dashboard import Dashboard
+from dashboard import Dashboard, form_text
 
 
 class ReportTests(unittest.TestCase):
@@ -57,7 +57,7 @@ class ReportTests(unittest.TestCase):
         return [[cell.cget("text") for cell in cells] for cells in self.board.rows]
 
     def test_short_table_under_the_video(self):
-        self.assertEqual(self.show()[0],["Oranye →","—","0","—","0"])
+        self.assertEqual(self.show()[0],["Oranye →","—","0","—","0 / 0","0"])
         p = self.board.patterns
         for t in (20,60,90):
             p.entries.events.append((t,"a"))
@@ -68,7 +68,7 @@ class ReportTests(unittest.TestCase):
         with patch.object(p.entries,"origin",return_value="serangan"):
             ours,theirs = self.show(names={"Oranye":"NED","Putih":"ENG"})
             self.assertEqual(ours[:3],["Oranye (NED) →","3 dari 3","0"])
-            self.assertEqual(theirs[:3],["Putih (ENG) ←","0","1"])
+            self.assertEqual(theirs[:3],["Putih (ENG) ←","0","1 (0)"])
             self.assertEqual(self.board.note.cget("text"),"Terakhir masuk kotak: NED, 10 detik lalu (serangan)")
 
     def test_catches_belong_to_the_keeper_of_the_other_team(self):
@@ -77,7 +77,18 @@ class ReportTests(unittest.TestCase):
         for t,key,kind in ((80,"b","ditangkap"),(85,"b","ditangkap"),(90,"b","ditepis"),(95,"a","melenceng")):
             p.shots.done.append((t,key,12.))
             p.results.results[t,key] = kind
-        self.assertEqual([row[4] for row in self.show()],["2","0"])
+        self.assertEqual([row[4] for row in self.show()],["2 / 1","0 / 0"])
+        self.assertEqual([row[2] for row in self.show()],["1 (0)","3 (3)"])     # on target in brackets
+
+    def test_players_in_form_stand_under_the_table(self):
+        self.show()
+        self.assertIn("PEMAIN BAGUS:  belum ada yang menonjol",self.board.form.cget("text"))
+        did = dict.fromkeys(("gol","tepat","tembakan","operan","rebut","hilang","tahan","kebobolan"),0)
+        found = {"a":([(8.4,"a","SILVA",{**did,"gol":2})],[]),"b":([],[(5.,"b","KANE",{**did,"hilang":4})])}
+        names = {"a":"NED","b":"ENG"}
+        self.assertEqual(form_text(found,names),"PEMAIN BAGUS:  NED SILVA 8,4 (2 gol)\n"
+                         "PEMAIN KURANG:  ENG KANE 5,0 (4 kehilangan bola)")
+        self.assertEqual(form_text(found,names,True),"PEMAIN BAGUS:  NED SILVA 8,4\nPEMAIN KURANG:  ENG KANE 5,0")
 
     def test_players_without_the_ball_in_the_box(self):
         from unittest.mock import patch
@@ -106,7 +117,7 @@ class ReportTests(unittest.TestCase):
         below = self.root.pack_slaves()
         self.assertEqual(below[-1],self.board.preview)
         bottom = [w for w in below if w.pack_info()["side"]=="bottom"]
-        self.assertEqual(len(bottom),3)             # buttons, one line, the table
+        self.assertEqual(len(bottom),4)             # buttons, one line, players in form, the table
 
     def test_no_short_time_windows_on_the_main_screen(self):
         def texts(widget):

@@ -1,0 +1,138 @@
+import subprocess
+import unittest
+from unittest.mock import patch
+
+import cv2
+import numpy as np
+
+import name_plates
+from name_plates import LAYOUTS, NamePlates, agreed, bar, parse
+
+
+def picture(left="10 SILVA",right="KANE 9",layout="PES",size=(1280,720),noise=0):
+    """A pitch with the two plates of a game drawn on it."""
+    w,h = size
+    rgb = np.full((h,w,3),(75,125,60),np.uint8)
+    rng = np.random.default_rng(noise)
+    boxes,(top,bottom) = LAYOUTS[layout]
+    start,share = {"PES":((.093,.784),.128),"EA":((.055,.777),.163)}[layout]
+    colour = (60,230,60) if layout=="PES" else (60,200,190)
+    for side,text in enumerate((left,right)):
+        if text is None:
+            continue
+        x0,x1,y0,y1 = boxes[side]
+        plate = rgb[round(y0*h):round(y1*h),round(x0*w):round(x1*w)]
+        plate[:] = (22,40,24)
+        plate[:] = np.clip(plate+rng.normal(0,4,plate.shape),0,255)
+        canvas = plate.copy()
+        cv2.putText(canvas,text,(4,plate.shape[0]-4),0,.55,(245,245,245),1,cv2.LINE_AA)
+        plate[:] = canvas
+        rgb[round(top*h):round(bottom*h),round(start[side]*w):round((start[side]+share*.8)*w)] = colour
+    return rgb
+
+
+class Now:
+    """A worker that answers at once."""
+    def submit(self,call,*args):
+        class Job:
+            done = staticmethod(lambda:True)
+            result = staticmethod(lambda:call(*args))
+        return Job()
+
+
+class PlateTests(unittest.TestCase):
+    def test_numbers_and_names(self):
+        self.assertEqual(parse("10 SILVA\n",0),(10,"SILVA"))
+        self.assertEqual(parse("G. DONNARUMMA 99",1),(99,"G. DONNARUMMA"))
+        self.assertEqual(parse("| 7 K. MBAPP\u00c9 .",0),(7,"K. MBAPP\u00c9"))
+        self.assertEqual(parse("l0 S1LVA",0),(10,"SILVA"))
+        self.assertEqual(parse("S A. REBIC 12",1),(12,"A. REBIC"))
+        self.assertEqual(parse("18 A. DI MARIA",0),(18,"A. DI MARIA"))
+        self.assertEqual(parse("SAKA7",1),(7,"SAKA"))
+        self.assertEqual(parse("CROCOMBE |!",1),(1,"CROCOMBE"))
+        self.assertEqual(parse("GREALISH 11",1),(11,"GREALISH"))
+        self.assertEqual(parse("10L. MESSI",0),(10,"L. MESSI"))
+        for text in ("","SILVA","10","100 SILVA","7 --"):
+            self.assertIsNone(parse(text,0))
+
+    def test_the_number_most_readings_agree_on(self):
+        self.assertEqual(agreed([(10,"SILVA"),(10,"SILWA"),(70,"SILVA")]),(10,"SILVA"))
+        self.assertIsNone(agreed([]))
+
+    def test_the_stamina_bar_tells_whether_a_plate_is_shown(self):
+        for layout in LAYOUTS:
+            rgb = picture(layout=layout)
+            self.assertAlmostEqual(bar(rgb,layout,0),.8,delta=.03)
+            self.assertAlmostEqual(bar(rgb,layout,1),.8,delta=.03)
+        self.assertIsNone(bar(picture(left=None),"PES",0))
+        self.assertIsNone(bar(picture(None,None),"EA",1))
+
+    def test_the_game_is_recognised_by_its_plates(self):
+        for layout in LAYOUTS:
+            plates = NamePlates()
+            for k in range(6):
+                plates.observe(picture(layout=layout,noise=k))
+            self.assertEqual(plates.layout,layout)
+
+    def test_a_player_is_known_again(self):
+        plates = NamePlates()
+        for k in range(8):
+            plates.observe(picture(noise=k))
+        first = list(plates.now)
+        plates.observe(picture(left="4 RAMOS",noise=20))
+        self.assertNotEqual(plates.now[0],first[0])
+        self.assertEqual(plates.now[1],first[1])
+        plates.observe(picture(left=None,noise=21))
+        self.assertEqual(plates.now,[None,first[1]])
+        plates.observe(picture(noise=22))
+        self.assertEqual(plates.now,first)
+
+    def test_each_plate_is_read_a_few_times_only(self):
+        plates,calls = NamePlates("tesseract"),[]
+        def read(executable,page):
+            calls.append(page[:2])
+            return "10 SILVA"
+        with patch.object(name_plates,"read_plate",read):
+            for k in range(90):
+                plates.observe(picture(right=None if k>5 else "KANE 9",noise=k))
+                plates.poll(Now())
+        self.assertEqual(plates.player(0),(10,"SILVA"))
+        self.assertLessEqual(len(calls),6)
+        self.assertEqual(set(calls),{b"P5"})
+
+    def test_the_badge_of_some_players_is_not_read(self):
+        plates,pages = NamePlates("tesseract"),[]
+        def read(executable,page):
+            size = page.split(b"\n",3)
+            w,h = map(int,size[1].split())
+            pages.append(np.frombuffer(size[3],np.uint8).reshape(h,w)[40:-40,24:-24])
+            return ""
+        with patch.object(name_plates,"read_plate",read):
+            for k in range(20):
+                rgb = picture(right="KANE 9" if k<6 else None,layout="EA",noise=k)
+                h,w = rgb.shape[:2]
+                rgb[round(.915*h):round(.935*h),round(.213*w):round(.225*w)] = 200
+                plates.observe(rgb)
+                plates.poll(Now())
+        self.assertGreaterEqual(len(pages),2)
+        self.assertGreater(pages[-1][:,-pages[-1].shape[1]//9:].min(),200)
+        self.assertLess(pages[-1][:,:pages[-1].shape[1]//2].min(),60)
+
+    def test_tesseract_may_fail(self):
+        plates = NamePlates("tesseract")
+        with patch.object(name_plates,"read_plate",side_effect=subprocess.TimeoutExpired("tesseract",6)):
+            for k in range(12):
+                plates.observe(picture(noise=k))
+                plates.poll(Now())
+        self.assertIsNone(plates.player(0))
+
+    def test_without_tesseract_nothing_is_read(self):
+        plates = NamePlates()
+        for k in range(12):
+            plates.observe(picture(noise=k))
+            plates.poll(None)
+        self.assertIsNone(plates.player(0))
+
+
+if __name__ == "__main__":
+    unittest.main()

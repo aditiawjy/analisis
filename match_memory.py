@@ -37,7 +37,8 @@ def snapshot(patterns):
         attacks=[[t,k,kind,a.side,a.began,a.start,a.entered,a.ended,a.result,a.best,a.ahead]
                  for t,k,kind,a in p.attacks.done],
         losses=p.mistakes.losses,free=p.mistakes.free,headers=p.headers.done,
-        spaces=p.weak.attacks,conceded=p.weak.goals,beaten=p.weak.beaten)
+        spaces=p.weak.attacks,conceded=p.weak.goals,beaten=p.weak.beaten,
+        corners=p.corners.done,form=p.form.dump())
 
 
 def restore(patterns,data,shift,swapped=False):
@@ -78,6 +79,12 @@ def restore(patterns,data,shift,swapped=False):
     p.weak.attacks[:0] = [(at(t),team(i),room) for t,i,room in data.get("spaces",())]
     p.weak.goals[:0] = [(at(t),team(i)) for t,i in data.get("conceded",())]
     p.weak.beaten[:0] = [(at(t),team(i)) for t,i in data.get("beaten",())]
+    p.corners.done[:0] = [(at(t),key(k)) for t,k in data.get("corners",())]
+    p.form.count += len(done)
+    for seen in p.unnamed:
+        seen[0] += len(done)
+    if "form" in data:
+        p.form.load(data["form"],at,key)
 
 
 def same_match(old,names,score,seconds,seen):

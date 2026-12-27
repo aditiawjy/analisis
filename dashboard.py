@@ -11,6 +11,7 @@ from player_tracker import visible_motion
 from chance_tracker import chance_text
 from pace import pace_text
 from situasi import Situation, openness_text, plain, read as read_situation
+from player_form import player_text
 from shot_result import result_text
 from defense_grade import defence_grades, grade_text
 from weak_spots import weak_detail
@@ -287,9 +288,18 @@ class CountDisplay:
         return motion,False
 
 
+def form_text(standouts,names,short=False):
+    """The players who do well and those who struggle, in two lines. short: without the reasons."""
+    lines = []
+    for word,which in (("PEMAIN BAGUS",0),("PEMAIN KURANG",1)):
+        found = [f"{names[key]} {player_text(row,short)}" for key in "ab" for row in standouts[key][which][:1]]
+        lines.append(f"{word}:  {'   |   '.join(found) or 'belum ada yang menonjol'}")
+    return "\n".join(lines)
+
+
 # Column titles of the table under the video: in full, and for a narrow window.
-TITLES = {False:("Tim dan arah","Serangan masuk kotak","Tembakan","Tanpa bola di kotak","Tangkapan kiper"),
-          True:("Tim dan arah","Masuk kotak","Tembakan","Tanpa bola","Tangkapan kiper")}
+TITLES = {False:("Tim dan arah","Masuk kotak","Tembakan (tepat)","Tanpa bola","Tangkap / tepis","Pojok"),
+          True:("Tim dan arah","Masuk kotak","Tembakan","Tanpa bola","Kiper","Pojok")}
 
 
 class Dashboard:
@@ -299,6 +309,7 @@ class Dashboard:
         self.ball_overlay = BallOverlay()
         self.last_count = -1
         self.last_entry = "belum ada"
+        self.form_at = float("-inf")
         self.count_source = None
         self.count_display = CountDisplay()
         self.situation = Situation()
@@ -373,6 +384,8 @@ class Dashboard:
 
         self.note = label(root,"",13,MUTED,anchor="w")
         self.note.pack(side="bottom",fill="x",padx=16,pady=(5,0))
+        self.form = label(root,"",13,TEXT,anchor="w",justify="left")
+        self.form.pack(side="bottom",fill="x",padx=16,pady=(5,0))
         table = tk.Frame(root, bg=CARD)
         table.pack(side="bottom", fill="x", padx=16, pady=(8,0))
         self.titles = []
@@ -385,7 +398,7 @@ class Dashboard:
         self.rows = []
         for row,color in enumerate(("#50f5eb","#ffcb4a"),1):
             cells = []
-            for j in range(5):
+            for j in range(len(self.titles)):
                 field = label(table,"—",17,color if not j else TEXT,True,anchor="center" if j else "w")
                 field.grid(row=row,column=j,sticky="ew",padx=(12,0) if not j else 0,pady=(0,5))
                 cells.append(field)
@@ -619,15 +632,21 @@ class Dashboard:
 
         windows = ("30s",30),("60s",60),("laga",float("inf"))
         found = p.results.stats(now,p.shots.done)
-        reached = p.reached(now)
+        reached,corners = p.reached(now),p.corners.stats(now)
         for key,cells in zip("ab",self.rows):
             through,tried = reached[key]
             inside = value("di_kotak",key)
-            saved = found[f"tembakan_ditangkap_{'b' if key=='a' else 'a'}_laga"]     # the other team shot
-            texts = (f"{through} dari {tried}" if tried else entered(key,*windows[-1]),str(shots[f"tembakan_{key}_laga"]),
-                     inside if inside in ("—","0") else f"{free(key)} dari {inside}",str(saved))
+            saved = [found[f"tembakan_{kind}_{'b' if key=='a' else 'a'}_laga"] for kind in ("ditangkap","ditepis")]
+            tries = shots[f"tembakan_{key}_laga"]
+            texts = (f"{through} dari {tried}" if tried else entered(key,*windows[-1]),
+                     f"{tries} ({found[f'tembakan_tepat_{key}_laga']})" if tries else "0",
+                     inside if inside in ("—","0") else f"{free(key)} dari {inside}",
+                     " / ".join(map(str,saved)),str(corners[f"pojok_{key}_laga"]))
             for cell,text in zip(cells[1:],texts):
                 cell.config(text=text)
+        if now-self.form_at>=2 or now<self.form_at:
+            self.form_at = now
+            self.form.config(text=form_text(p.standouts(),names,self.root.winfo_width()<660),wraplength=max(490,self.root.winfo_width()-38))
         last = "belum ada"
         if p.entries.events:
             stamp,team = p.entries.events[-1]
@@ -643,6 +662,10 @@ class Dashboard:
         totals = {**p.attacks.stats(now),**shots,**p.headers.stats(now),**p.mistakes.stats(now)}
         attacks = attack_text(totals,names.values())
         attacks += "\n"+"\n".join(f"Hasil tembakan {name}:  {result_text(found,key)}" for key,name in names.items())
+        marks = p.form.marks(p.results.results)
+        for key,name in names.items():
+            rows = [player_text(r) for r in marks if r[1]==key]
+            attacks += f"\nNilai pemain {name} (perkiraan):  {', '.join(rows) or 'belum cukup terlihat'}"
         groups = [name+"  "+" / ".join(entered(key,*w) for w in windows)
                   for key,name in (*names.items(),("total","Gabungan"))]
         origin = "Kotak sendiri (total)  "+", ".join(

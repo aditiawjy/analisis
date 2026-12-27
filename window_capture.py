@@ -52,8 +52,16 @@ def find_video(pictures):
         return found
 
     H,W = mean.shape
+    busy = [(changes[y+h//10:y+h-h//10]>=2).mean(axis=0),(changes[:,x+w//10:x+w-w//10]>=2).mean(axis=1)]
+
+    def still(line,at,inward):
+        """Penalty for an edge of the page itself: just inside it nothing moves, further in it does."""
+        near,deep = sorted((at,at+4*inward)),sorted((at+12*inward,at+60*inward))
+        return 20*bool(line[max(0,near[0]):near[1]].mean()<.3*line[max(0,deep[0]):deep[1]].mean())
+
     # The page may draw its own border close by; broadcasts are 16:9.
-    options = [(abs(r-l-(b-t)*16/9)+rank_l+rank_r+rank_t+rank_b,l,r,t,b)
+    options = [(abs(r-l-(b-t)*16/9)+rank_l+rank_r+rank_t+rank_b
+                +still(busy[0],l,1)+still(busy[0],r,-1)+still(busy[1],t,1)+still(busy[1],b,-1),l,r,t,b)
                for rank_l,l in enumerate(edges(across,x,W)) for rank_r,r in enumerate(edges(across,x+w,W))
                for rank_t,t in enumerate(edges(down,y,H)) for rank_b,b in enumerate(edges(down,y+h,H))]
     if not options:
@@ -246,9 +254,10 @@ class VideoSource:
         x,y = a["left"]+self.offset[0]-left,a["top"]+self.offset[1]-top
         gap = np.abs(np.subtract((found[0],found[1],found[0]+found[2],found[1]+found[3]),
                                  (x,y,x+a["width"],y+a["height"]))).max()
-        if gap<=10:
+        # A few dots too many already cut through the letters of the name plates.
+        if gap<=2:
             self.proposal = self.settle_by = None
-        elif self.proposal and np.abs(np.subtract(found,self.proposal)).max()<=4:
+        elif self.proposal and np.abs(np.subtract(found,self.proposal)).max()<=(1 if gap<=10 else 4):
             self.place(self.target,found)
             self.home,self.offset,self.proposal = (left,top),(0,0),None
             self.settle_by = None

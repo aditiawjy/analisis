@@ -33,6 +33,7 @@ class ShotResults:
         self.active = None   # (time, team), side
         self.checked = False # its first seconds gave no answer; wait for a throw
         self.told = None     # when the last result was known, team, kind
+        self.named = set()   # shots whose result the keeper's name plate gave
         self.count = 0       # how many of the shots were taken in
         self.path = deque()      # time, ball in metres
         self.hands = deque()     # times at which the ball was at the keeper's body
@@ -81,9 +82,20 @@ class ShotResults:
         if self.active:
             shot,side = self.active
             self.active = None
-            if self.results[shot]!="gol":
+            if self.results[shot]!="gol" and shot not in self.named:
                 self.results[shot] = self.judge(shot[0],side)
                 self.told = now,shot[1],self.results[shot]
+
+    def from_plate(self,shot,kind,now):
+        """The game itself showed what the keeper did; only a goal on the board beats that."""
+        if self.results.get(shot)=="gol" or shot in self.named and self.results.get(shot)==kind:
+            return
+        # Seen touching the keeper is more than a corner alone can tell.
+        if kind=="mental" and self.results.get(shot)=="ditepis":
+            return
+        self.results[shot] = kind
+        self.named.add(shot)
+        self.told = now,shot[1],kind
 
     def scored(self,t,key,shots,now):
         """The board shows a goal: it belongs to the latest shot of that team before it."""
@@ -189,7 +201,15 @@ class ShotResults:
         for t,key,_ in shots:
             if t<=end:
                 total[f"tembakan_{self.results.get((t,key),'tak_jelas')}_{key}_laga"] += 1
+        for key in "ab":
+            total[f"tembakan_tepat_{key}_laga"] = on_target(total,key)[0]
         return total
+
+
+def on_target(stats,key):
+    """Shots that would have gone in without the keeper, goals included, and those off target."""
+    count = lambda kind:stats[f"tembakan_{kind}_{key}_laga"]
+    return sum(map(count,("gol","ditangkap","ditepis"))),count("melenceng")
 
 
 def result_text(stats,key):

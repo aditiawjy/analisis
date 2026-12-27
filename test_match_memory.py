@@ -41,11 +41,12 @@ def play(p,t):
     p.mistakes.losses.append((t,1))
     p.mistakes.free.append((t,0))
     p.headers.done += [(t,0),(t,None)]
+    p.corners.done.append((t,"a"))
 
 
 def totals(p,now):
     return {**p.entries.stats(now),**p.shots.stats(now),**p.results.stats(now,p.shots.done),
-            **p.attacks.stats(now),**p.mistakes.stats(now),**p.headers.stats(now)}
+            **p.corners.stats(now),**p.attacks.stats(now),**p.mistakes.stats(now),**p.headers.stats(now)}
 
 
 class MemoryTests(unittest.TestCase):

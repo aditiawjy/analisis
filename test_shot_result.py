@@ -99,7 +99,8 @@ class ResultTests(unittest.TestCase):
         self.assertEqual(result_text(stats,"a"),"1 gol, 1 ditepis kiper")
         self.assertEqual(result_text(stats,"b"),"1 belum jelas")
         self.assertEqual(result_text(self.r.stats(5,shots),"a"),"belum ada tembakan")
-        self.assertEqual(sum(stats.values()),3)
+        self.assertEqual(sum(n for k,n in stats.items() if "tepat" not in k),3)
+        self.assertEqual((stats["tembakan_tepat_a_laga"],stats["tembakan_tepat_b_laga"]),(2,0))
 
 
 class KeeperTests(unittest.TestCase):

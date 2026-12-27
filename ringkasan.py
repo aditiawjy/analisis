@@ -23,6 +23,11 @@ def number(value):
         return None
 
 
+def counted(row):
+    """All events counted so far; it only falls when the counters start again."""
+    return sum(number(v) or 0 for f,v in row.items() if f and f.endswith("_laga") and f.startswith(("tembakan_","bola_masuk_","pojok_")))
+
+
 def sections(rows):
     """Split where the match or the locked team colours change."""
     groups = []
@@ -73,6 +78,7 @@ def analyse(rows):
     shots = [shots_seen(whole,k) for k in "ab"]
     results = [results_seen(whole,k) for k in "ab"]
     grades = [grade_seen(whole,k) for k in "ab"]
+    names_seen = [players_seen(whole,k) for k in "ab"]
 
     players = {}
     for field in ("pemain_masuk","masuk_tanpa_bola"):
@@ -92,7 +98,7 @@ def analyse(rows):
             name,_,seconds = part.rpartition(" ")
             pauses[name] = pauses.get(name,0)+(number(seconds.rstrip("d")) or 0)
     result = dict(resumed=resumed,names=names,start=rows[0]["waktu"],end=rows[-1]["waktu"],seconds=15*len(rows),
-                  runs=runs,entries=entries,attacks=attacks,shots=shots,results=results,grades=grades,moments=moments,players=players,minutes=minutes,scored=scored,
+                  runs=runs,entries=entries,attacks=attacks,shots=shots,results=results,aimed=[aimed_seen(whole,k) for k in "ab"],form=names_seen,grades=grades,moments=moments,players=players,minutes=minutes,scored=scored,
                   motion=sum(motion)/len(motion) if motion else 0,
                   control=sum(control)/len(control) if control else 0,
                   measured=measured,active=len(active),pauses=pauses,
@@ -142,6 +148,35 @@ def results_seen(rows,k):
         int(number(after[f"tembakan_{q}_laga"]) or 0)<int(number(row[f"tembakan_{q}_laga"]) or 0) for q in "ab")]
     return result_text({f"tembakan_{kind}_{k}_laga":sum(int(number(row[f"tembakan_{kind}_{k}_laga"]) or 0)
                                                         for row in ends+rows[-1:]) for kind in RESULTS},k)
+
+
+def aimed_seen(rows,k):
+    """Shots on target, off target, caught and parried by the keeper of team k, corners; None in older logs."""
+    if f"pojok_{k}_laga" not in rows[0]:
+        return None
+    rival = "b" if k=="a" else "a"
+    totals = []
+    for field in (f"tembakan_tepat_{k}",f"tembakan_melenceng_{k}",f"tembakan_ditangkap_{rival}",f"tembakan_ditepis_{rival}",f"pojok_{k}"):
+        values = [int(number(row[field+"_laga"]) or 0) for row in rows]
+        ends = [a for a,b in zip(values,values[1:]) if b==0<a]       # the counters started again
+        totals.append(sum(ends)+values[-1])
+    return totals
+
+
+def players_seen(rows,k):
+    """The players in form and those who struggled at the end, in words."""
+    if f"pemain_bagus_{k}" not in rows[0]:
+        return None
+    fields = [f"pemain_{word}_{team}" for team in "ab" for word in ("bagus","kurang")]
+    sizes = [counted(row) for row in rows]
+    # Counters that started again near the end say nothing about the players yet.
+    end = len(rows)
+    for i in range(len(rows)-1,0,-1):
+        if any(row[f] for row in rows[i:end] for f in fields):
+            break
+        if sizes[i]<sizes[i-1]/2:
+            end = i
+    return [next((row[f"pemain_{word}_{k}"] for row in reversed(rows[:end]) if row["pola"]!="JEDA"),"") for word in ("bagus","kurang")]
 
 
 def breakthrough(rows,k):
@@ -261,6 +296,13 @@ def section_html(d,index,many):
             ("Yang pasti masuk tanpa bola",show(p["masuk_tanpa_bola_a"]),show(p["masuk_tanpa_bola_b"]))]
     if all(d["results"]) and all(d["shots"]) and any(n for n,_ in d["shots"]):
         rows[2:2] = [("Hasil tembakan",*d["results"])]
+    if all(d["aimed"]):
+        x,y = d["aimed"]
+        rows[2:2] = [("Tembakan tepat sasaran",x[0],y[0]),("Tembakan melenceng",x[1],y[1]),
+                     ("Kiper menangkap",x[2],y[2]),("Kiper menepis",x[3],y[3]),("Sepak pojok",x[4],y[4])]
+    if all(d["form"]):
+        rows += [(title,*(escape(f[i]) or "belum ada yang menonjol" for f in d["form"]))
+                 for i,title in enumerate(("Pemain bagus (perkiraan)","Pemain kurang (perkiraan)"))]
     if all(d["shots"]):
         rows[2:2] = [("Tembakan yang terlihat",*(f"{n}{f' ({near} dari dekat)' if near else ''}" for n,near in d["shots"]))]
     if all(d["attacks"]):

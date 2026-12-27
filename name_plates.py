@@ -1,0 +1,228 @@
+"""The two name plates at the bottom of the video: who is on the ball, by name.
+
+The game shows on each side the player of that team who has the ball or is
+nearest to it. A plate looks the same every time that player is shown, so one
+picture of it is kept per player and Tesseract only reads those few pictures.
+The left plate belongs to the team that attacks to the right.
+"""
+import difflib
+import re
+import subprocess
+from collections import Counter
+
+import cv2
+import numpy as np
+
+
+# x0, x1, y0, y1 of number and name on the left and on the right, as shares of
+# the picture; then the rows of the stamina bar above them.
+LAYOUTS = {
+    "PES":(((.0885,.226,.914,.942),(.775,.9135,.914,.942)),(.900,.916)),
+    "EA":(((.0535,.232,.905,.944),(.768,.944,.905,.944)),(.890,.903)),
+}
+BADGE = .12         # share of an EA plate, at its inner end, where some players have a small badge
+SHAPE = 132,14      # size at which two plates are compared
+SAME = .87          # likeness of two pictures of the same plate; BERG 6 and BERGE 8 reach .85
+LIKE = .8           # good enough for a plate that was shown too shortly to be read
+READ = 3,8,20,60    # Tesseract reads the plate after it was seen this often
+
+
+def cut(rgb,box):
+    h,w = rgb.shape[:2]
+    x0,x1,y0,y1 = box
+    return rgb[round(y0*h):round(y1*h),round(x0*w):round(x1*w)]
+
+
+def bar(rgb,layout,side):
+    """Share of the stamina bar that is filled, or None when there is no plate."""
+    boxes,(top,bottom) = LAYOUTS[layout]
+    h,w = rgb.shape[:2]
+    x0,x1 = boxes[side][:2]
+    left = {"PES":(.093,.784),"EA":(.055,.777)}[layout][side]
+    full = {"PES":.128,"EA":.163}[layout]
+    xs = np.arange(round(left*w),round((left+full)*w))
+    r,g,b = np.moveaxis(rgb[round(top*h):max(round(bottom*h),round(top*h)+2),xs].astype(np.int16),2,0)
+    fresh = (g-r>=65)&(g-b>=60) if layout=="PES" else (g-r>=42)&(b-r>=8)&(g>110)
+    column = fresh.any(axis=0)
+    if column[:max(3,round(.12*len(xs)))].mean()<.7:
+        return None
+    # Below the bar the plate darkens the grass.
+    plate = cut(rgb,boxes[side]).max(axis=2)
+    if np.percentile(plate,30)>.86*np.median(rgb[round((top-.03)*h):round((top-.01)*h),xs].max(axis=2)):
+        return None
+    filled = np.flatnonzero(column)
+    return float((filled[-1]+1)/len(xs))
+
+
+def signature(light):
+    """The letters of a plate, comparable between pictures of any size."""
+    small = cv2.resize(light,SHAPE,interpolation=cv2.INTER_AREA if light.shape[1]>SHAPE[0] else cv2.INTER_LINEAR).astype(np.float32)
+    low,high = np.percentile(small,30),np.percentile(small,98)
+    small = np.clip((small-low)/max(high-low,30)-.35,0,.65)
+    small -= small.mean()
+    size = np.linalg.norm(small)
+    return small/size if size>1e-6 else None
+
+
+def likeness(a,b):
+    """Best match of two signatures when one is moved by up to two dots."""
+    best = -1.
+    for dx in (-2,-1,0,1,2):
+        best = max(best,float((a[:,2:-2]*np.roll(b,dx,axis=1)[:,2:-2]).sum()))
+    return best
+
+
+def for_reading(light):
+    """Large black letters on white, as Tesseract likes them (PGM bytes)."""
+    scale = 72/light.shape[0]
+    light = cv2.resize(light,None,fx=scale,fy=scale,interpolation=cv2.INTER_CUBIC)
+    low,high = np.percentile(light,20),np.percentile(light,99.3)
+    ink = np.clip(((light-low)/max(high-low,40)-.35)/.45,0,1)
+    page = cv2.copyMakeBorder((255-255*ink).astype(np.uint8),24,24,24,24,cv2.BORDER_CONSTANT,value=255)
+    return f"P5\n{page.shape[1]} {page.shape[0]}\n255\n".encode()+page.tobytes()
+
+
+DIGITS = str.maketrans("IL|!OQDSBGZ","11110005892")
+LETTERS = str.maketrans("0158!|$#","OISBIISE")
+
+
+def parse(text,side):
+    """Number and name; the number is at the outer end of the plate."""
+    text = re.sub(r"[^\w.'|!$# -]|_"," ",text.upper()).strip(" .'-")
+    # A short name is sometimes read as one word with its number.
+    text = re.sub(r"^(\d{1,2})(?=[^\W\d][\w.])",r"\1 ",text) if side==0 else re.sub(r"(?<=[^\W\d]{2})(\d{1,2})$",r" \1",text)
+    words = text.split()
+    while len(words)>2 and not any(c.isalnum() for c in words[0 if side==0 else -1]):
+        words.pop(0 if side==0 else -1)
+    if len(words)<2:
+        return None
+    number = words.pop(0 if side==0 else -1)
+    number = "1" if number in ("|!","!|") else number.translate(DIGITS)      # one blurred stroke
+    name = " ".join(words).translate(LETTERS)
+    name = re.sub(r"^[^A-ZÀ-Þ]+|[^A-ZÀ-Þ]+$","",name)
+    name = re.sub(r"^[A-Z] (?=[A-Z]\. ?[A-Z])","",name)       # the edge of the plate read as a letter
+    if not re.fullmatch(r"[1-9]\d?",number) or sum(c.isalpha() for c in name)<3:
+        return None
+    return int(number),name
+
+
+def read_plate(executable,page):
+    result = subprocess.run([executable,"stdin","stdout","--psm","6"],input=page,capture_output=True,timeout=6,
+                            check=True,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+    return result.stdout.decode("utf-8",errors="replace")
+
+
+class NamePlates:
+    def __init__(self,executable=None):
+        self.executable = executable
+        self.layout = None
+        self.votes = Counter()
+        self.reset()
+
+    def reset(self):
+        self.known = [[],[]]     # per side: signature, readings, times seen, tries
+        self.now = [None,None]   # index of the plate shown now
+        self.stamina = [None,None]
+        self.job = None
+
+    def find_layout(self,rgb):
+        for name in LAYOUTS:
+            if bar(rgb,name,0) is not None and bar(rgb,name,1) is not None:
+                self.votes[name] += 1
+        if self.votes:
+            (name,count),*rest = self.votes.most_common()
+            if count>=5 and count>=3*sum(c for _,c in rest):
+                self.layout = name
+
+    def observe(self,rgb):
+        """Recognise both plates in this picture."""
+        if self.layout is None:
+            self.find_layout(rgb)
+        self.now = [None,None]
+        self.stamina = [None,None]
+        if self.layout is None:
+            return self.now
+        for side in (0,1):
+            self.stamina[side] = bar(rgb,self.layout,side)
+            if self.stamina[side] is None:
+                continue
+            box = LAYOUTS[self.layout][0][side]
+            light = cut(rgb,box).max(axis=2).astype(np.float32)
+            seen = signature(light)
+            if seen is None:
+                continue
+            plates = self.known[side]
+            scores = [likeness(p["sign"],seen) for p in plates]
+            best = int(np.argmax(scores)) if scores else None
+            if best is None or scores[best]<SAME:
+                plates.append(dict(sign=seen,read=[],seen=0,light=None,page=None))
+                best = len(plates)-1
+            plate = plates[best]
+            plate["seen"] += 1
+            # The grass behind the letters changes; the mean picture shows only the letters.
+            if plate["light"] is None or plate["light"][0].shape!=light.shape:
+                plate["light"] = [light,1]
+            elif plate["light"][1]<READ[-1]:
+                plate["light"][0] += light
+                plate["light"][1] += 1
+                if plate["light"][1] in (3,6,12,24):
+                    plate["sign"] = signature(plate["light"][0]/plate["light"][1])
+            if plate["seen"] in READ:
+                page = plate["light"][0]/plate["light"][1]
+                if self.layout=="EA":       # else the badge is read as a letter or two
+                    n = round(BADGE*page.shape[1])
+                    page[:,slice(-n,None) if side==0 else slice(0,n)] = np.percentile(page,20)
+                plate["page"] = for_reading(page)
+            self.now[side] = best
+        return self.now
+
+    def poll(self,worker):
+        """Let Tesseract read one plate at a time, without waiting for it."""
+        if self.job is not None:
+            plate,side,job = self.job
+            if not job.done():
+                return
+            self.job = None
+            try:
+                found = parse(job.result(),side)
+            except (OSError,subprocess.SubprocessError,ValueError):
+                found = None
+            if found:
+                plate["read"].append(found)
+        if not self.executable:
+            return
+        waiting = [(len(p["read"]),-p["seen"],i,side) for side in (0,1) for i,p in enumerate(self.known[side]) if p["page"]]
+        if waiting:
+            _,_,i,side = min(waiting)
+            plate = self.known[side][i]
+            page,plate["page"] = plate["page"],None
+            self.job = plate,side,worker.submit(read_plate,self.executable,page)
+
+    def player(self,side):
+        """Number and name on the plate shown now, or None while they are not known."""
+        i = self.now[side]
+        return None if i is None else self.name(side,i)
+
+    def name(self,side,i):
+        plate = self.known[side][i]
+        if not plate["read"]:
+            near = [(likeness(p["sign"],plate["sign"]),k) for k,p in enumerate(self.known[side]) if p["read"]]
+            if not near or max(near)[0]<LIKE:
+                return None
+            plate = self.known[side][max(near)[1]]
+        return agreed(plate["read"])
+
+
+def agreed(readings):
+    """What most readings of one plate say; the names may differ by a letter."""
+    if not readings:
+        return None
+    number = Counter(n for n,_ in readings).most_common(1)[0][0]
+    names = [name for _,name in readings]
+    like = lambda a:sum(difflib.SequenceMatcher(None,a,b).ratio() for b in names)
+    return number,max(names,key=like)
+
+
+def same_player(a,b):
+    """Two plates of one player, one of them read slightly wrong."""
+    return a[0]==b[0] and difflib.SequenceMatcher(None,a[1],b[1]).ratio()>=.6

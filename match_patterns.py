@@ -15,6 +15,12 @@ from shot_tracker import ShotTracker
 from shot_result import LastView, ShotResults, at_body, beside, find_keeper, keeper_down
 from header_tracker import HeaderTracker, at_goal
 from chance_tracker import ChanceTracker
+from name_plates import NamePlates
+from player_form import UNREAD, PlayerForm, player_text, standouts
+from corner_tracker import CornerTracker
+
+
+NAMING = 3.         # seconds that a name may take to be read
 
 
 def minute_summary(rows):
@@ -238,10 +244,24 @@ class MatchPatterns:
 
     def __init__(self):
         self.remember = None    # called before the teams are recognised again
+        self.reader = None      # Tesseract and the thread that runs it, for the players' names
         self.reset()
 
     def enable_body_tracking(self):
         self.tracker.start_body()
+
+    def enable_names(self,executable,worker):
+        """Read the players' names at the bottom of the video."""
+        self.reader = (executable,worker) if executable else None
+        self.plates.executable = executable
+
+    def standouts(self):
+        """Per team the players in form and those who struggle."""
+        return standouts(self.form.marks(self.results.results))
+
+    def players_stats(self):
+        return {f"pemain_{word}_{key}":"; ".join(map(player_text,rows))
+                for key,found in self.standouts().items() for word,rows in zip(("bagus","kurang"),found)}
 
     def reset(self, teams=(), keep_tempo=False):
         self.board_order = None
@@ -265,6 +285,11 @@ class MatchPatterns:
         self.attacks = AttackTracker()
         self.shots = ShotTracker()
         self.results = ShotResults()
+        self.plates = NamePlates(self.reader[0] if self.reader else None)
+        self.form = PlayerForm()
+        self.unnamed = deque()  # pictures whose names are still being read
+        self.told = {}          # what the names said about each shot, as passed on
+        self.corners = CornerTracker()
         self.last_view = LastView()
         self.mistakes = DefenceRecord()
         self.weak = WeakSpots()
@@ -377,6 +402,7 @@ class MatchPatterns:
                           pause in ("Di luar lapangan","Dugaan replay","Transisi kamera"))
         self.head_shot(header)
         self.follow_results(now,bool(pause or changed or offline))
+        self.follow_plates(rgb,touch,now,bool(pause))
         self.follow_mistakes(touch,now,bool(pause or changed or offline))
         self.defense.follow_shots(self.shots.done,now)
         self.boxes.observe(self.tracker,self.possession.history[-1],now,pause or offline or unknown)
@@ -404,6 +430,9 @@ class MatchPatterns:
         self.attacks.interrupt(now)
         self.shots.observe(now,None,None,None,True)
         self.results.observe(now,None,False,self.shots.done,None,True)
+        self.tell_form(now,True)
+        self.form.observe(now,(None,None),None,stop=True)
+        self.corners.observe(now,None,(),None,True)
         self.mistakes.clear()
         self.weak.close()
         self.headers.clear()
@@ -430,6 +459,57 @@ class MatchPatterns:
             spots = [view.ground(x,y) for x,y,near in getattr(body.ball,"airborne",()) if not near]
             self.shots.flying(now,[(float(q[0]),float(q[1])) for q in spots if q],
                               self.tracker.direction if sure else None)
+
+    def follow_plates(self,rgb,touch,now,stop):
+        """The players' names show who shoots and when the ball comes at a keeper."""
+        sample,mode,body = self.possession.history[-1],self.tracker.orientation,self.tracker.body
+        sure = bool(self.tracker.teams) and bool(mode.manual or (mode.settled and not mode.conflict))
+        direction = self.tracker.direction if sure else None
+        up = (None,None)
+        if self.reader:
+            if not stop:
+                up = tuple(self.plates.observe(rgb))
+            self.plates.poll(self.reader[1])
+        ball = (sample.absolute,sample.lateral) if sample.seen and sample.absolute is not None else None
+        view = getattr(getattr(body,"pitch",None),"view",None) if not stop else None
+        point = getattr(getattr(body,"ball",None),"point",None)
+        if ball is None and view and isinstance(point,tuple):
+            ball = view.ground(*point)
+        people = [p for x,y,_,h,*_ in getattr(body,"people",()) if (p:=view.ground(x,y+.46*h))] if view else ()
+        corner = self.corners.observe(now,view,people,self.form.direction() or direction,stop)
+        self.unnamed.append([len(self.shots.done),now,up,self.tracker.direction if self.tracker.teams else None,
+                             ball,touch,stop,sure,corner and self.corners.done[-1]])
+        self.tell_form(now)
+
+    def tell_form(self,now,everything=False):
+        """Pass on what was seen, in order, as soon as the names in it are known.
+
+        A keeper is often named for less than a second, and the first time his
+        name takes longer than that to read.
+        """
+        form = self.form
+        extra = len(form.extra)
+        while self.unnamed:
+            shots,t,up,way,ball,touch,stop,sure,corner = self.unnamed[0]
+            names = tuple(None if i is None else self.plates.name(side,i) or UNREAD for side,i in enumerate(up))
+            if UNREAD in names and now-t<NAMING and not everything:
+                break
+            self.unnamed.popleft()
+            form.observe(t,names,way,ball,touch,self.shots.done[:shots],stop,sure)
+            if corner:
+                form.corner(*corner)        # it may have waited for the direction
+        mode = self.tracker.orientation
+        sure = self.tracker.teams and (mode.manual or (mode.settled and not mode.conflict))
+        direction = self.tracker.direction if sure else None
+        for t,key,distance in form.extra[extra:]:
+            self.shots.add(t,1 if form.squad(key)==form.left else -1,distance,direction)
+        for shot,kind in form.saves.items():
+            if self.told.get(shot)!=kind:
+                # A shot is only counted once the direction is sure.
+                near = [s[:2] for s in self.shots.done if s[1]==shot[1] and abs(s[0]-shot[0])<4]
+                if near:
+                    self.told[shot] = kind
+                    self.results.from_plate(min(near,key=lambda s:abs(s[0]-shot[0])),kind,now)
 
     def keeper_has_it(self):
         """The ball is in the keeper's arms or at his feet, and nobody is closer."""
