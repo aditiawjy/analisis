@@ -29,7 +29,7 @@ class RecorderTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.folder = Path(temp.name)/"latihan"
         self.image = np.zeros((90,160,3),np.uint8)
-        self.image[...,0] = 200
+        self.image[::2,:,0],self.image[1::2,:,0] = 190,210       # no part of a video is quite plain
         silent = mock.patch("builtins.print")
         self.print = silent.start()
         self.addCleanup(silent.stop)
@@ -48,6 +48,23 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual(found[0]["bola_y"],"12.5")
         self.assertEqual((found[1]["bola_x"],found[1]["bola_terukur"]),("","0"))
         self.assertEqual(len(list(self.folder.glob("*/*.jpg"))),2)
+
+    def test_a_menu_over_the_video_is_not_kept(self):
+        """Pages of the site opened over the match, and their contents have no place among the pictures."""
+        menu,slip,night = self.image.copy(),self.image.copy(),self.image.copy()
+        menu[:,110:] = 20,30,45
+        slip[60:,40:100] = 20,30,45
+        night[:30] = 0
+        # While it comes up or goes away the match is still seen through it.
+        faint = (.4*self.image+.6*menu).astype(np.uint8)
+        self.assertFalse(rekam_latihan.covered(faint))
+        with TrainingRecorder(self.folder,free_mb=0) as recorder:
+            for now,image in enumerate((self.image,night,faint,menu,slip,faint,night,self.image),1):
+                recorder.observe(image,float(now),patterns(float(now)))
+        self.assertEqual([r["detik"] for r in rows(self.folder)],["1.000","2.000","7.000","8.000"])
+        self.assertEqual((recorder.saved,recorder.hidden),(4,4))
+        self.assertIn("4 dilewati",self.print.call_args[0][0])
+        self.assertFalse(rekam_latihan.covered(np.zeros((9,9,3),np.uint8)))      # too small to tell
 
     def test_colours_survive_and_later_changes_do_not(self):
         view = self.image[:,:,::-1][:,:,::-1]
@@ -73,6 +90,15 @@ class RecorderTests(unittest.TestCase):
         self.assertIn("1 MB",recorder.stopped)
         self.assertEqual(recorder.saved,0)
         self.assertTrue((old/"000001.jpg").exists())
+
+    def test_everything_in_the_folder_counts(self):
+        with TrainingRecorder(self.folder/"belum ada",free_mb=0) as recorder:
+            self.assertEqual(recorder.used,0)
+        for name,length in (("a.jpg",10),("lama/b.jpg",20),("lama/lagi/c.wav",30)):
+            path = self.folder/"ukur"/name
+            path.parent.mkdir(parents=True,exist_ok=True)
+            path.write_bytes(bytes(length))
+        self.assertEqual(rekam_latihan.size(self.folder/"ukur"),60)
 
     def test_stops_when_the_disk_is_nearly_full(self):
         with mock.patch.object(rekam_latihan.shutil,"disk_usage",return_value=NS(free=10)):

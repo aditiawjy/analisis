@@ -15,6 +15,7 @@ from player_form import player_text
 from shot_result import result_text
 from defense_grade import defence_grades, grade_text
 from weak_spots import weak_detail
+from official_stats import SHORT
 
 CAMERA_FILE = Path(__file__).with_name("kamera_saba.txt")
 
@@ -298,8 +299,8 @@ def form_text(standouts,names,short=False):
 
 
 # Column titles of the table under the video: in full, and for a narrow window.
-TITLES = {False:("Tim dan arah","Masuk kotak","Tembakan (tepat)","Tanpa bola","Tangkap / tepis","Pojok"),
-          True:("Tim dan arah","Masuk kotak","Tembakan","Tanpa bola","Kiper","Pojok")}
+TITLES = {False:("Tim dan arah","Masuk kotak","Tembakan (tepat)","Interception","Tangkap / tepis","Pojok"),
+          True:("Tim dan arah","Masuk kotak","Tembakan","Interception","Kiper","Pojok")}
 
 
 class Dashboard:
@@ -314,6 +315,8 @@ class Dashboard:
         self.count_display = CountDisplay()
         self.situation = Situation()
         self.names = {}
+        self.official = None            # what the game itself said, in the order of the names on the scoreboard
+        self.board_names,self.order = ("",""),None
         root.configure(bg=BG)
         root.title("SABA  |  Monitor pertandingan")
         place_monitor(root, area)
@@ -386,6 +389,7 @@ class Dashboard:
         self.note.pack(side="bottom",fill="x",padx=16,pady=(5,0))
         self.form = label(root,"",13,TEXT,anchor="w",justify="left")
         self.form.pack(side="bottom",fill="x",padx=16,pady=(5,0))
+        self.said = label(root,"",13,MINT,anchor="w",justify="left")
         table = tk.Frame(root, bg=CARD)
         table.pack(side="bottom", fill="x", padx=16, pady=(8,0))
         self.titles = []
@@ -603,6 +607,28 @@ class Dashboard:
         code = self.names.get(team)
         return code if code else team
 
+    def official_counts(self):
+        """The game's own numbers for teams a and b with what was seen since; only those it has shown."""
+        p,known = self.patterns,self.official
+        if not known or not self.order:
+            return {}
+        aimed = [(t,k) for t,k,_ in p.shots.done if p.results.results.get((t,k)) in ("gol","ditangkap","ditepis")]
+        # A corner is noticed some seconds after it was given.
+        found = {name:known.counted(name,self.order,events,late) for name,events,late in
+                 (("tembakan",p.shots.done,1.),("tepat",aimed,1.),("pojok",p.corners.done,8.))}
+        return {name:value for name,value in found.items() if value}
+
+    def show_official(self):
+        """This line only takes space once the game has shown something."""
+        text = self.official.text(self.board_names,words=SHORT,when="{}'") if self.official else ""
+        if text!=self.said.cget("text"):
+            self.said.config(text=text)
+            if text:
+                self.said.pack(side="bottom",fill="x",padx=16,pady=(5,0),after=self.form)
+            else:
+                self.said.pack_forget()
+        self.said.config(wraplength=max(490,self.root.winfo_width()-38))
+
     def update_numbers(self,now):
         """The table under the video, and every other number in the detail window."""
         p = self.patterns
@@ -632,16 +658,20 @@ class Dashboard:
 
         windows = ("30s",30),("60s",60),("laga",float("inf"))
         found = p.results.stats(now,p.shots.done)
-        reached,corners = p.reached(now),p.corners.stats(now)
+        reached,corners,cuts = p.reached(now),p.corners.stats(now),p.cuts.stats(now)
+        real = self.official_counts()
+        self.show_official()
         for key,cells in zip("ab",self.rows):
             through,tried = reached[key]
-            inside = value("di_kotak",key)
             saved = [found[f"tembakan_{kind}_{'b' if key=='a' else 'a'}_laga"] for kind in ("ditangkap","ditepis")]
-            tries = shots[f"tembakan_{key}_laga"]
+            tries,aimed,kicks = (real[name][key] if name in real else own for name,own in
+                                 (("tembakan",shots[f"tembakan_{key}_laga"]),("tepat",found[f"tembakan_tepat_{key}_laga"]),
+                                  ("pojok",corners[f"pojok_{key}_laga"])))
+            tries,aimed = (tries,min(tries,aimed)) if "tembakan" in real else (max(tries,aimed),aimed)
             texts = (f"{through} dari {tried}" if tried else entered(key,*windows[-1]),
-                     f"{tries} ({found[f'tembakan_tepat_{key}_laga']})" if tries else "0",
-                     inside if inside in ("—","0") else f"{free(key)} dari {inside}",
-                     " / ".join(map(str,saved)),str(corners[f"pojok_{key}_laga"]))
+                     f"{tries} ({aimed})" if tries else "0",
+                     str(cuts[f"potong_operan_{key}_laga"]),
+                     " / ".join(map(str,saved)),str(kicks))
             for cell,text in zip(cells[1:],texts):
                 cell.config(text=text)
         if now-self.form_at>=2 or now<self.form_at:
@@ -662,6 +692,8 @@ class Dashboard:
         totals = {**p.attacks.stats(now),**shots,**p.headers.stats(now),**p.mistakes.stats(now)}
         attacks = attack_text(totals,names.values())
         attacks += "\n"+"\n".join(f"Hasil tembakan {name}:  {result_text(found,key)}" for key,name in names.items())
+        attacks += "\nInterception, operan lawan yang dipotong (hanya yang terlihat jelas):  "+",  ".join(
+            f"{name} {cuts[f'potong_operan_{key}_laga']}" for key,name in names.items())
         marks = p.form.marks(p.results.results)
         for key,name in names.items():
             rows = [player_text(r) for r in marks if r[1]==key]
@@ -694,7 +726,8 @@ class Dashboard:
                       if m else "—") for i,name in enumerate(names.values()))
         grades = "\n".join((*map(weak_detail,names.values(),p.weak.judge(p,now)),
                             *map(grade_text,names.values(),defence_grades(totals))))
-        self.full.config(text="\n\n".join((grades,attacks+"\n"+defense_text(p.defense,names.values(),now),
+        said = self.official.text(self.board_names) if self.official else ""
+        self.full.config(text=(said+"\n\n" if said else "")+"\n\n".join((grades,attacks+"\n"+defense_text(p.defense,names.values(),now),
                                            players+"\n"+runs,balls)))
 
     def team_title(self,i):

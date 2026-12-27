@@ -1,5 +1,6 @@
 """Simpan gambar permainan saat monitor berjalan, sebagai bahan latihan pengenal bola."""
 import csv
+import os
 import queue
 import shutil
 import threading
@@ -13,18 +14,38 @@ FOLDER = Path(__file__).with_name("rekaman")/"latihan"
 MB = 1024*1024
 COLUMNS = ["gambar","waktu","detik","laga","menit","skor","warna_a","warna_b",
            "bola_x","bola_y","bola_terukur","bola_cara"]
+COVERED = .04       # share of the lower part in one plain colour; at most .02 in a match
+
+
+def size(folder):
+    """Bytes in the folder, from its lists alone: opening ten thousands of files takes minutes on a slow disk."""
+    with os.scandir(folder) as found:
+        return sum(size(e.path) if e.is_dir(follow_symlinks=False) else e.stat(follow_symlinks=False).st_size for e in found)
+
+
+def covered(image):
+    """Whether a menu or another part of the page lies over the video, or beside it.
+
+    Those have large parts in a single colour, which a video never has. Only the
+    lower part counts, as the sky at night is plain too.
+    """
+    low = image[round(.35*len(image)):]
+    h,w = low.shape[0]//16*16,low.shape[1]//16*16
+    block = np.ones((16,16),np.uint8)
+    most,least = (change(low,block,anchor=(0,0))[:h:16,:w:16] for change in (cv2.dilate,cv2.erode))
+    return bool(most.size) and float(((most-least).max(axis=2)<=2).mean())>COVERED
 
 
 class TrainingRecorder:
     """Writes every analysed frame of open play. Saving never delays the analysis."""
-    def __init__(self,folder=FOLDER,limit_mb=3000,free_mb=5000):
+    def __init__(self,folder=FOLDER,limit_mb=6000,free_mb=10000):
         self.folder = Path(folder)
         self.limit,self.free = limit_mb*MB,free_mb*MB
         self.stamp = time.strftime("%Y%m%d_%H%M%S")
-        self.saved = self.dropped = 0
+        self.saved = self.dropped = self.hidden = 0
         self.stopped = ""
         self.last = self.place = self.sound = None
-        self.used = sum(p.stat().st_size for p in self.folder.rglob("*") if p.is_file())
+        self.used = size(self.folder) if self.folder.is_dir() else 0
         self.jobs = queue.Queue(maxsize=12)
         self.thread = threading.Thread(target=self._write,daemon=True)
         self.thread.start()
@@ -53,16 +74,26 @@ class TrainingRecorder:
         self.stopped,self.place = reason,None
         print(f"Perekam latihan berhenti: {reason} Analisis tetap jalan.",flush=True)
 
+    def _clear(self):
+        """The pictures without a menu over them; right before and after one it is half transparent."""
+        held,menu = None,False
+        while (job := self.jobs.get()) is not None:
+            if self.stopped:
+                continue
+            before,menu = menu,covered(job[1])
+            if held and not menu:
+                yield held
+            self.hidden += bool(held and menu)+(before or menu)
+            held = None if before or menu else job
+        if held:
+            yield held
+
     def _write(self):
         index = table = current = None
         try:
-            while True:
-                job = self.jobs.get()
-                if job is None:
-                    return
+            for match,image,row in self._clear():
                 if self.stopped:
                     continue
-                match,image,row = job
                 try:
                     if self.used>=self.limit:
                         self._stop(f"folder latihan sudah {self.limit//MB} MB.")
@@ -103,6 +134,7 @@ class TrainingRecorder:
             self.jobs.put(None)
             self.thread.join(10)
             lost = f", {self.dropped} terlewat" if self.dropped else ""
+            lost += f", {self.hidden} dilewati karena tertutup menu" if self.hidden else ""
             print(f"Bahan latihan: {self.saved} gambar disimpan{lost}. Folder: {self.folder}",flush=True)
 
     def __enter__(self):

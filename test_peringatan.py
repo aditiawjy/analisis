@@ -55,6 +55,19 @@ class WarningTests(unittest.TestCase):
             self.assertEqual(w.update("",4),"A")
             self.assertEqual(w.update("",7.5),"")
 
+    def test_the_terminal_is_not_filled_with_the_same_advice(self):
+        """Seen live: the stream froze and vanished in turn, and the same two lines came every half minute."""
+        from unittest.mock import patch
+        w = Warning()
+        with patch("builtins.print") as told:
+            for now in range(0,300,5):
+                text = "AB"[now//30%2]
+                w.update(text,now)
+                w.update(text,now+2)
+                self.assertEqual(w.text,text)       # the window always shows it
+        lines = [c.args[0] for c in told.call_args_list]
+        self.assertEqual((lines.count("Peringatan: A"),lines.count("Peringatan: B")),(3,3))
+
 
 if __name__ == "__main__":
     unittest.main()

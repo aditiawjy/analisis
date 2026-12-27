@@ -45,9 +45,12 @@ def diagnose(patterns,now,covered=False,width=None):
 
 class Warning:
     """Show advice only when it persists, and keep it long enough to read."""
+    AGAIN = 120.        # seconds until the terminal hears the same advice once more
+
     def __init__(self):
         self.text = self.candidate = ""
         self.since = self.shown = float("-inf")
+        self.told = {}
 
     def update(self,text,now):
         if text==self.text:
@@ -57,6 +60,8 @@ class Warning:
             self.candidate,self.since = text,now
         if now-self.since>=2 and (not self.text or now-self.shown>=5):
             self.text,self.shown = text,now
-            if text:
+            # A bad stream freezes and vanishes in turn; the window shows it anyway.
+            if text and now-self.told.get(text,float("-inf"))>=self.AGAIN:
+                self.told[text] = now
                 print(f"Peringatan: {text}",flush=True)
         return self.text

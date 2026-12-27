@@ -115,6 +115,9 @@ class ChanceTracker:
         for a,b in reversed(self.breaks):
             if a>seen or min(b or seen,seen)-a<3:
                 continue
+            if moment is None and team and b is not None and (later := [t for t in near if b<=t<=seen]):
+                # This break belongs to an earlier chance: the team was back at the goal after it.
+                return max(later)
             # Celebration and replays can last a minute, but must have ended
             # recently. They follow each other closely: an earlier break,
             # before open play or another attack, is not part of them.

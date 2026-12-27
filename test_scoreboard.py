@@ -1,3 +1,4 @@
+import base64
 import csv
 import json
 import tempfile
@@ -55,6 +56,29 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(board.clock,"57:53")
         board.observe_clock("58:42",10)
         self.assertEqual(board.clock,"58:42")
+
+    def test_the_clock_stands_while_the_ball_is_out_of_play(self):
+        """SVK-SVN, 67:17: five seconds of the match go by in one of play, but only one in three before a corner."""
+        board = ScoreTracker()
+        said = {}
+        for k,reading in enumerate(("66:00","66:14","66:28","66:42","66:56","67:10","67:17","67:18","67:20","67:34")):
+            board.observe_clock(reading,2.9*k)
+            said[reading] = board.standing(2.9*k+.1)
+        self.assertEqual([reading for reading,still in said.items() if still],["67:18","67:20"])
+        board.observe_clock("67:35",29.)
+        self.assertTrue(board.standing(32.))
+        self.assertFalse(board.standing(33.5))          # not read for a while: nothing is known
+        self.assertFalse(ScoreTracker().standing(0.))
+
+    def test_a_letter_too_pale_to_be_read_is_filled_in(self):
+        """ITA-UKR: the thin I was lost, and the team was called TA all the time."""
+        crop = np.random.default_rng(1).integers(0,255,(15,27,3),np.uint8)
+        for noisy,name in (("TA |","ITA"),("UK","UKR"),("CH",None),("XY",None)):    # CH may be CHE, CHI or CHN
+            reader = BoardReader("tesseract")
+            with patch("scoreboard_reader.read_text",return_value=noisy), \
+                    patch("scoreboard_reader.read_code",return_value=noisy[:2]):
+                values = [reader.read({"nama_1":crop},t).get("nama_1") for t in (0,2)]
+            self.assertEqual(values,[None,name])
 
     def test_colour_strip_beside_the_name_is_not_a_letter(self):
         # POL-NOR: "POL |" was refused for two minutes.
@@ -307,6 +331,28 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(board.score,(1,0))
         self.assertEqual(board.recent_goals(),1)
 
+    def test_a_goal_that_was_read_once_is_looked_at_again_at_once(self):
+        """ITA-UKR 0-2: the board showed the goal for three seconds, then a replay hid it for 45."""
+        board = ScoreTracker()
+        def read(t,score,names=("ITA","UKR")):
+            board.observe_board(dict(skor_1=score[0],skor_2=score[1],nama_1=names[0],nama_2=names[1]),t)
+        for t in (0.,2.):
+            read(t,(0,1))
+        self.assertFalse(board.goal_seen_once(2.))
+        read(4.,(0,2))
+        self.assertEqual((board.score,board.last_goal_at),((0,1),None))      # one reading is not enough
+        self.assertTrue(board.goal_seen_once(4.5))
+        self.assertFalse(board.goal_seen_once(9.5))         # the board is gone: no hurry any more
+        read(4.6,(0,2))
+        self.assertEqual((board.score,board.last_goal_at),((0,2),4.6))
+        self.assertFalse(board.goal_seen_once(4.7))
+        read(7.,(1,3))                                      # two goals at a time are a misreading
+        self.assertFalse(board.goal_seen_once(7.5))
+        for t,names in ((9.,(None,None)),(11.,("PSG","OSA"))):      # perhaps the board of another match
+            read(t,(0,3),names)
+            self.assertFalse(board.goal_seen_once(t+.5))
+        self.assertEqual(board.score,(0,2))
+
     def test_scoreboard_order_independent_of_field_direction(self):
         board = ScoreTracker()
         board.names = ("ABC","XYZ")
@@ -321,6 +367,74 @@ class BoardTests(unittest.TestCase):
         self.assertEqual((row["tim_a"],row["tim_b"]),("DEF","ABC"))
         self.assertEqual(row["warna_a"],"Merah")
         self.assertEqual(p.tracker.teams,("Merah","Putih"))
+
+
+# The board with the letters BBC in CHE-LEI, on a 744x418 video.
+ENGLISH = 744,418,38,28,"""
+/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAQDAwMDAgQDAwMEBAQFBgoGBgUFBgwICQcKDgwPDg4MDQ0PERYTDxAVEQ0NExoTFRcYGRkZDxIbHRsYHRYY
+GRj/2wBDAQQEBAYFBgsGBgsYEA0QGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBj/wAARCAAeALQDASIAAhEB
+AxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS
+0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKz
+tLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgEC
+BAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpj
+ZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6
+/9oADAMBAAIRAxEAPwDybwX4P8deI/D13rWgfDew1CFpWijz5gjB2rxt84d8/pXT2Xwi8fapIx8RfC+1hMMYjgSMZQZOWIHmEjnv1rsPh54l1X4cfs+6
+dLaS/a5dQ8Rpp4LEIYxJwWPDA9vy7V2ei/FTxDP8V9K8L3toJIr+O6YSySbShhQN08vJByMHPrxxXx2NzjH0684UYJxT/Q76UIvU8cuvgZ4mjAMfw1ty
+hBDAq/JOPR/asmy+BXxDdzZj4TWCxMCBIjsD04z++r1y1+N/iu58ATeKYbFFEcVxKYfNA3JFI64DCI5Y7M4x0PWo/EP7Qt94etotR1rbZ2xhgaJ1cyvI
+WhikbCiLC481RnPPPpXNSz7NVJw5F+A6lKK1jueOz/DLxT4OB1HVfhQkdtE22SZyZQO+cGYj9KdH/ZnzOnhHTcMcsI7XDH9cV76vjNviJ+zDd+MHBDSP
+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"""
+
+
+class EnglishBoardTests(unittest.TestCase):
+    def setUp(self):
+        width,height,x,y,text = ENGLISH
+        part = cv2.imdecode(np.frombuffer(base64.b64decode(text),np.uint8),cv2.IMREAD_COLOR)[:,:,::-1]
+        self.frame = np.full((height,width,3),(60,110,40),np.uint8)
+        self.frame[y:y+part.shape[0],x:x+part.shape[1]] = part
+
+    @patch("scoreboard_reader.load_profile",return_value=None)
+    @patch("scoreboard_reader.read_text",return_value="")
+    @patch("scoreboard_reader.read_code",return_value="")
+    @patch("scoreboard_reader.read_clock",return_value=None)
+    def test_it_is_found_and_read_wherever_it_sits(self,*_):
+        for down,right in ((0,0),(3,-4)):
+            finder,reader = LayoutFinder(),BoardReader("tesseract")
+            frame = np.roll(self.frame,(down,right),(0,1))
+            for now in (10.,13.,16.):
+                found = finder.probe(frame,finder.find(frame),reader.read_time)
+                values = finder.accept(reader.read(found,now))
+            self.assertEqual(finder.name,"inggris")
+            self.assertEqual([values[k] for k in ("menit","skor_1","skor_2")],["63:55",0,0])
+            self.assertTrue(text_room(found["nama_1"]) and text_room(found["nama_2"]))
+            for teams,order in ((("Biru","Putih"),1),(("Putih","Biru"),-1),(("Merah","Putih"),None)):
+                self.assertEqual(kit_reading(frame,finder.lock,teams,"inggris"),(order,True))
 
 
 class LayoutTrustTests(unittest.TestCase):

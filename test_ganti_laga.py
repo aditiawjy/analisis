@@ -48,11 +48,12 @@ class SwitchTests(unittest.TestCase):
         self.assertTrue(self.b.observe_board(row("GER","ITA","12:10"),122))
 
     def test_unlisted_clubs_need_the_clock(self):
+        clubs = "XYA","XYB"         # made up, so that they never come into the list
         for t in (120,122,124,126):
-            self.assertFalse(self.b.observe_board(row("BAR","RMA",None,(0,1)),t))
-        self.assertFalse(self.b.observe_board(row("BAR","RMA","12:00"),128))
-        self.assertTrue(self.b.observe_board(row("BAR","RMA","12:10"),130))
-        self.assertEqual(self.b.names,("BAR","RMA"))
+            self.assertFalse(self.b.observe_board(row(*clubs,None,(0,1)),t))
+        self.assertFalse(self.b.observe_board(row(*clubs,"12:00"),128))
+        self.assertTrue(self.b.observe_board(row(*clubs,"12:10"),130))
+        self.assertEqual(self.b.names,clubs)
 
     def test_misread_club_is_corrected_without_a_new_match(self):
         self.b.names = "PSS","VAL"

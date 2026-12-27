@@ -27,7 +27,8 @@ SPELL = 4.          # seconds between two touches that still belong together
 ENOUGH = 10         # pictures on the ball before a player gets a mark
 GOOD,POOR = 7.,5.5
 # Keepers who do not wear number 1, as read in earlier matches.
-KEEPERS = {(16,"STANEK"),(39,"S. SIRIGU"),(99,"G. DONNARUMMA"),(23,"SIMON"),(13,"OCHOA"),(22,"COSTA"),(11,"BOUNOU"),(12,"WARD")}
+KEEPERS = {(11,"BOUNOU"),(12,"S. GONDA"),(12,"TRUBIN"),(12,"WARD"),(13,"OCHOA"),(16,"M. MAIGNAN"),(16,"STANEK"),
+           (21,"CHO HYUN WOO"),(22,"COSTA"),(23,"MARTINEZ"),(23,"SIMON"),(39,"S. SIRIGU"),(40,"B. LECOMTE"),(99,"G. DONNARUMMA")}
 
 # What each thing adds to the 6 every player starts with.
 WORTH = {"gol":1.2,"tepat":.6,"tembakan":.1,"operan":.06,"rebut":.25,"hilang":-.25,"tahan":.6,"kebobolan":-.4}
@@ -50,6 +51,7 @@ class PlayerForm:
         self.shown = [None,None] # per squad: player on the plate
         self.unread = [None,None]    # per side: since when a name is up that is not read yet
         self.changes = deque(maxlen=60)    # time, squad, player: when another name came up
+        self.last = None         # time of the last picture
         self.visible = None      # when a plate was last seen
         self.running = 0.        # since when there was no break
         self.trail = deque()     # time, ball in metres
@@ -62,7 +64,7 @@ class PlayerForm:
         self.closed = deque(maxlen=8)      # keeper's names whose shot was not known yet
         self.extra = []          # shots only the plates show: time, team, distance
         self.struck = deque(maxlen=60)      # shots the ball showed: time, team
-        self.unsure = deque(maxlen=20)      # time, player: named in front of his own goal, perhaps the keeper
+        self.unsure = deque(maxlen=20)      # named in front of his own goal, perhaps the keeper: time, player, last ball there, shooter
         self.gone = deque(maxlen=60)        # when the plates disappeared
         self.count = 0
         self.log = deque(maxlen=200)       # time, text, for checking by hand
@@ -132,13 +134,20 @@ class PlayerForm:
 
     # What happens
 
-    def observe(self,now,names,direction,ball=None,touch=None,shots=(),stop=False,sure=True):
+    def observe(self,now,names,direction,ball=None,touch=None,shots=(),stop=False,sure=True,frozen=False):
         """names: number and name on the left and right plate, UNREAD, or None without a plate.
 
         direction: +1 when team a attacks to the right, 0 or None while unknown;
         sure: it is more than a guess. ball: metres; touch: team on the ball.
+        frozen: the video itself stands still, so this is no break in the match.
         """
         self.follow(now,shots)
+        gap,self.last = 0. if self.last is None else now-self.last,now
+        if frozen:
+            self.wait(gap)
+            if not stop:
+                return
+            self.shown,self.unread = [None,None],[None,None]
         if stop or not any(names):
             if self.open and (stop or now-self.visible>=.6):
                 self.close(self.visible,"putus")
@@ -193,21 +202,36 @@ class PlayerForm:
                 self.close(now,"diganti")
             if not self.is_keeper(i):
                 if before is not None and not restart and depth is not None and depth<=12:
-                    self.unsure.append((came,i))
+                    self.unsure.append((came,i,self.before_goal(side,came),self.on_plate(came,1-squad)))
                 continue
-            if any(k==i for _,k in self.unsure):
+            if any(e[1]==i for e in self.unsure):
                 self.recall(i)
             if restart:
                 # Further out he takes a free kick or only stands nearest to the ball.
                 if depth is None or depth<=10:
                     self.goal_kick(now,1-squad)
             elif before is not None:
-                front = [(d,abs(y-34)) for t,x,y in self.trail if -.2<=came-t<=1.2
-                         and (d:=x if side==0 else 105-x)<=NEAR and abs(y-34)<=MIDDLE]
-                self.open = came,1-squad,self.on_plate(came,1-squad),front[0] if front else None
+                self.open = came,1-squad,self.on_plate(came,1-squad),self.before_goal(side,came)
         if self.open and now-self.open[0]>=STAYS+.6:
             self.close(now,"lama")
         self.follow_touch(now,touch)
+
+    def before_goal(self,side,came):
+        """How far the ball was from the goal line and the middle when the name came up, or None."""
+        return next(((d,abs(y-34)) for t,x,y in self.trail if -.2<=came-t<=1.2
+                     and (d:=x if side==0 else 105-x)<=NEAR and abs(y-34)<=MIDDLE),None)
+
+    def wait(self,gap):
+        """No time passes in the match while the video stands still."""
+        if self.visible is None:
+            return
+        if self.gone and self.gone[-1]==self.visible:
+            self.gone[-1] += gap
+        self.visible += gap
+        self.running += gap
+        self.unread = [None if t is None else t+gap for t in self.unread]
+        self.trail = deque((t+gap,*place) for t,*place in self.trail)
+        self.open,self.touch,self.taken = (e and (e[0]+gap,*e[1:]) for e in (self.open,self.touch,self.taken))
 
     def follow(self,now,shots):
         """Take in the shots the ball itself showed."""
@@ -231,12 +255,18 @@ class PlayerForm:
         """What he did before it was clear that he is the keeper."""
         squad = self.players[i]["squad"]
         key = self.key(1-squad)
-        for start,k in [e for e in self.unsure if e[1]==i]:
-            self.unsure.remove((start,k))
+        for event in [e for e in self.unsure if e[1]==i]:
+            self.unsure.remove(event)
+            start,_,front,shooter = event
             shots = [s for s in (*self.struck,*((t,q) for t,q,_ in self.extra)) if s[1]==key and -BEFORE<=s[0]-start<=LATER]
             swapped = min((t for t,q,who in self.changes if q==squad and who!=i and t>start),default=inf)
             broken = min((t for t in self.gone if t>=start),default=inf)
             length = min(swapped,broken)-start
+            if not shots and front and key and length>=BLINK:
+                shots = [(start,key)]
+                self.extra.append((start,key,hypot(*front)))
+                if shooter is not None:
+                    self.shooters[start,key] = shooter
             if not shots or self.saves.get(max(shots)) not in (None,"mental"):
                 continue
             if length>=STAYS:

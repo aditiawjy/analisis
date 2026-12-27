@@ -8,7 +8,7 @@ The left plate belongs to the team that attacks to the right.
 import difflib
 import re
 import subprocess
-from collections import Counter
+from collections import Counter, deque
 
 import cv2
 import numpy as np
@@ -17,13 +17,16 @@ import numpy as np
 # x0, x1, y0, y1 of number and name on the left and on the right, as shares of
 # the picture; then the rows of the stamina bar above them.
 LAYOUTS = {
-    "PES":(((.0885,.226,.914,.942),(.775,.9135,.914,.942)),(.900,.916)),
+    "PES":(((.0877,.226,.914,.942),(.775,.9135,.914,.942)),(.900,.916)),
     "EA":(((.0535,.232,.905,.944),(.768,.944,.905,.944)),(.890,.903)),
 }
+FRAME = .944,.956   # shares of the width between which the white line at the right end of an EA plate stands
 BADGE = .12         # share of an EA plate, at its inner end, where some players have a small badge
 SHAPE = 132,14      # size at which two plates are compared
 SAME = .87          # likeness of two pictures of the same plate; BERG 6 and BERGE 8 reach .85
+NUMBER,FITS = .11,.92   # share of a plate that holds the number, and its likeness; 22 and 23 MARTINEZ reach .91
 LIKE = .8           # good enough for a plate that was shown too shortly to be read
+CLOSE = .85         # likeness of the number then, once it is clear that the plate does not come back
 READ = 3,8,20,60    # Tesseract reads the plate after it was seen this often
 
 
@@ -31,6 +34,17 @@ def cut(rgb,box):
     h,w = rgb.shape[:2]
     x0,x1,y0,y1 = box
     return rgb[round(y0*h):round(y1*h),round(x0*w):round(x1*w)]
+
+
+def frame(rgb):
+    """Column of the white line at the right end of an EA plate, or None. The last digit stands right before it."""
+    h,w = rgb.shape[:2]
+    left,right = (round(share*w) for share in FRAME)
+    part = rgb[round(.9*h):round(.945*h),left-4:right].max(axis=2).astype(np.float32)
+    # A digit does not reach from the top to the bottom of the plate.
+    dark = np.sort(part,axis=0)[:max(1,len(part)//5)].mean(axis=0)
+    column = int(dark[4:].argmax())
+    return left+column if dark[4+column]-np.median(part[:,:4])>=30 else None
 
 
 def bar(rgb,layout,side):
@@ -72,6 +86,25 @@ def likeness(a,b):
     return best
 
 
+def number(light,side):
+    """The number on a plate, comparable like signature(), or None. Two players may have the same name."""
+    n = round(NUMBER*light.shape[1])
+    small = cv2.resize(light[:,:n] if side==0 else light[:,-n:],(16,16),interpolation=cv2.INTER_LINEAR).astype(np.float32)
+    low,high = np.percentile(small,30),np.percentile(small,98)
+    if high-low<30:
+        return None
+    small = np.clip((small-low)/(high-low)-.2,0,.8)
+    small -= small.mean()
+    return small/np.linalg.norm(small)
+
+
+def same_number(a,b):
+    """Best match of two numbers when one is moved by up to one dot; 1 when one cannot be seen."""
+    if a is None or b is None:
+        return 1.
+    return max(float((a*np.roll(b,(dy,dx),(0,1))).sum()) for dy in (-1,0,1) for dx in (-1,0,1))
+
+
 def for_reading(light):
     """Large black letters on white, as Tesseract likes them (PGM bytes)."""
     scale = 72/light.shape[0]
@@ -84,20 +117,27 @@ def for_reading(light):
 
 DIGITS = str.maketrans("IL|!OQDSBGZ","11110005892")
 LETTERS = str.maketrans("0158!|$#","OISBIISE")
+STROKES = "|","!","|!","!|"     # a 1 is often read as one of these
 
 
 def parse(text,side):
     """Number and name; the number is at the outer end of the plate."""
-    text = re.sub(r"[^\w.'|!$# -]|_"," ",text.upper()).strip(" .'-")
+    text = re.sub(r"(?<=\d)\?","9",text.upper())        # 19 is often read as 1?, which must not become a keeper's 1
+    if re.match(r"\W*\d[&%@]",text) if side==0 else re.search(r"\d[&%@]\W*$",text):
+        return None                                     # a digit nobody can tell
+    text = re.sub(r"[^\w.'|!$# -]|_"," ",text).strip(" .'-")
     # A short name is sometimes read as one word with its number.
     text = re.sub(r"^(\d{1,2})(?=[^\W\d][\w.])",r"\1 ",text) if side==0 else re.sub(r"(?<=[^\W\d]{2})(\d{1,2})$",r" \1",text)
     words = text.split()
-    while len(words)>2 and not any(c.isalnum() for c in words[0 if side==0 else -1]):
-        words.pop(0 if side==0 else -1)
+    outer,inner = (0,1) if side==0 else (-1,-2)
+    while len(words)>2 and not any(c.isalnum() for c in words[outer]):
+        if words[outer] in STROKES and not any(c.isdigit() for c in words[inner]):
+            break               # not the edge of the plate beside the number, but the number itself
+        words.pop(outer)
     if len(words)<2:
         return None
-    number = words.pop(0 if side==0 else -1)
-    number = "1" if number in ("|!","!|") else number.translate(DIGITS)      # one blurred stroke
+    number = words.pop(outer)
+    number = "1" if number in STROKES else number.translate(DIGITS)
     name = " ".join(words).translate(LETTERS)
     name = re.sub(r"^[^A-ZÀ-Þ]+|[^A-ZÀ-Þ]+$","",name)
     name = re.sub(r"^[A-Z] (?=[A-Z]\. ?[A-Z])","",name)       # the edge of the plate read as a letter
@@ -123,6 +163,7 @@ class NamePlates:
         self.known = [[],[]]     # per side: signature, readings, times seen, tries
         self.now = [None,None]   # index of the plate shown now
         self.stamina = [None,None]
+        self.frames = deque(maxlen=15)      # where the right plate of EA ended in the last pictures
         self.job = None
 
     def find_layout(self,rgb):
@@ -147,16 +188,23 @@ class NamePlates:
             if self.stamina[side] is None:
                 continue
             box = LAYOUTS[self.layout][0][side]
+            if self.layout=="EA" and side==1:       # a video found a few dots off would lose part of the number
+                self.frames.extend(x for x in (frame(rgb),) if x is not None)
+                if self.frames:
+                    w = rgb.shape[1]
+                    box = box[0],(sorted(self.frames)[len(self.frames)//2]-max(2,round(.0025*w)))/w,*box[2:]
             light = cut(rgb,box).max(axis=2).astype(np.float32)
             seen = signature(light)
             if seen is None:
                 continue
-            plates = self.known[side]
-            scores = [likeness(p["sign"],seen) for p in plates]
-            best = int(np.argmax(scores)) if scores else None
-            if best is None or scores[best]<SAME:
-                plates.append(dict(sign=seen,read=[],seen=0,light=None,page=None))
-                best = len(plates)-1
+            digits,plates,fits = number(light,side),self.known[side],[]
+            for k,p in enumerate(plates):
+                score = likeness(p["sign"],seen)
+                if score>=SAME and (fit := same_number(p["digits"],digits))>=FITS:
+                    fits.append((score+fit,k))
+            if not fits:
+                plates.append(dict(sign=seen,digits=digits,read=[],seen=0,light=None,page=None))
+            best = max(fits)[1] if fits else len(plates)-1
             plate = plates[best]
             plate["seen"] += 1
             # The grass behind the letters changes; the mean picture shows only the letters.
@@ -166,7 +214,8 @@ class NamePlates:
                 plate["light"][0] += light
                 plate["light"][1] += 1
                 if plate["light"][1] in (3,6,12,24):
-                    plate["sign"] = signature(plate["light"][0]/plate["light"][1])
+                    mean = plate["light"][0]/plate["light"][1]
+                    plate["sign"],plate["digits"] = signature(mean),number(mean,side)
             if plate["seen"] in READ:
                 page = plate["light"][0]/plate["light"][1]
                 if self.layout=="EA":       # else the badge is read as a letter or two
@@ -203,10 +252,13 @@ class NamePlates:
         i = self.now[side]
         return None if i is None else self.name(side,i)
 
-    def name(self,side,i):
+    def name(self,side,i,late=False):
+        """late: the plate had time enough to be read, but was only up for a moment."""
         plate = self.known[side][i]
         if not plate["read"]:
-            near = [(likeness(p["sign"],plate["sign"]),k) for k,p in enumerate(self.known[side]) if p["read"]]
+            fits = CLOSE if late and plate["seen"]<READ[0] else FITS
+            near = [(likeness(p["sign"],plate["sign"]),k) for k,p in enumerate(self.known[side])
+                    if p["read"] and same_number(p["digits"],plate["digits"])>=fits]
             if not near or max(near)[0]<LIKE:
                 return None
             plate = self.known[side][max(near)[1]]

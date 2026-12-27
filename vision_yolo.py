@@ -91,7 +91,8 @@ def lying_people(output, field):
     return found
 
 
-def people(rgb, engine, balls=None, airborne=None, lying=None):
+def people(rgb, engine, balls=None, airborne=None, lying=None, low=None):
+    """Everybody on the pitch. low: gets everyone surely seen at the bottom of the picture, also beside the pitch."""
     hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
     grass = cv2.inRange(hsv,(24,63,30),(87,255,255))
     if cv2.countNonZero(grass) < .52*grass.size:
@@ -111,6 +112,8 @@ def people(rgb, engine, balls=None, airborne=None, lying=None):
     for idx in cv2.dnn.NMSBoxes(boxes.tolist(),raw[:,4].tolist(),.1,.38):
         x,y,w,h,score = map(float,raw[idx])
         y -= 140
+        if low is not None and score>=.3 and 5<x<635 and 240<y<350 and .16<w/h<1.26:
+            low.append((x,y,w,h,score))
         if not (5<x<635 and 45<y<321 and .16<w/h<1.26):
             continue
         # Far touchline players can have advertising behind their heads.
@@ -291,6 +294,20 @@ def red_or_orange(torso):
     shirt = (full>=60)&(bright>=42)
     return (int(np.count_nonzero(shirt&((hue<=10)|(hue>=165)))),
             int(np.count_nonzero(shirt&(bright>=170)&(hue>=13)&(hue<=23))))
+
+
+def yellow_or_maroon(torso):
+    """Pixels of a yellow shirt, and of dark cloth that is not turf.
+
+    A small yellow shirt has a rim of brown where it melts into the grass, which
+    passes for maroon. Only bright yellow counts: around a dark shirt the rim of
+    the lighter turf is yellowish too.
+    """
+    if not torso.size:
+        return 0,0
+    r,g,b = cv2.split(torso.astype(np.int16))
+    yellow = (r>=150)&(r>=g-10)&(np.minimum(r,g)-b>=50)
+    return int(np.count_nonzero(yellow)),int(np.count_nonzero(~yellow&(g<=r+12)&(r<150)))
 
 
 class OfficialFilter:
@@ -504,6 +521,7 @@ class BodyTracker:
         self.keeper_ids = {}
         self.keeper = None
         self.people = []
+        self.low = []           # whoever stands at the bottom, such as the taker of a corner behind the line
         self.ball = BallTracker()
         previous_pitch = getattr(self,"pitch",None)
         self.pitch = PitchMapper()
@@ -538,8 +556,8 @@ class BodyTracker:
         self.pale = [0,0]       # white shirts in this picture, and those with blue in them
         balls = []
         airborne = []
-        self.lying = []
-        rows = people(rgb,self.engine,balls,airborne,self.lying)
+        self.lying,self.low = [],[]
+        rows = people(rgb,self.engine,balls,airborne,self.lying,self.low)
         if rows is None:
             self.reset()
             return []
@@ -677,6 +695,11 @@ class BodyTracker:
                 if red+orange>=4:
                     name = "Oranye" if orange>3*red else "Merah"
                     votes[name] = max(votes["Merah"],votes["Oranye"])+1
+            if {"Merah","Kuning"}==set(teams or ()) and votes:
+                yellow,maroon = yellow_or_maroon(rgb[roi])
+                if yellow>maroon and yellow>=max(4,.12*rgb[roi].shape[0]*rgb[roi].shape[1]):
+                    # Two players in one box keep their earlier colour; a rim alone does not count.
+                    votes["Kuning"],votes["Merah"] = max(votes.values())+1,maroon if yellow<1.4*maroon else 0
             # Pale stripes often win the white mask even on a blue jersey.
             # Only resolve that ambiguity once a white opponent has been ruled out.
             if teams and "Biru" in teams and "Biru" in votes and "Putih" not in teams and votes.get("Putih",0)>=4:

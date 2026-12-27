@@ -43,7 +43,7 @@ class SummaryTests(unittest.TestCase):
             columns = {f"tembakan_{kind}_{k}_laga":"0" for kind in ("tepat",*ringkasan.RESULTS) for k in "ab"}
             columns.update({f"tembakan_{near}{k}_laga":str(own) for near in ("","dekat_") for k in "ab"})
             columns.update(tembakan_tepat_a_laga=str(own),tembakan_ditangkap_b_laga=str(rival),tembakan_melenceng_a_laga="1",
-                           pojok_a_laga=str(own),pojok_b_laga="0",pemain_bagus_a="SILVA 8,6 (2 gol)" if i else "",
+                           pojok_a_laga=str(own),pojok_b_laga="0",potong_operan_a_laga="0",potong_operan_b_laga=str(own),pemain_bagus_a="SILVA 8,6 (2 gol)" if i else "",
                            pemain_kurang_a="",pemain_bagus_b="",pemain_kurang_b="")
             return row(i,**columns)
         rows = [shots(0,1,0),shots(1,3,2),shots(2,0,0),shots(3,1,1)]
@@ -51,10 +51,23 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(d["aimed"][0],[4,1,3,0,4])
         self.assertEqual(d["form"][0],["SILVA 8,6 (2 gol)",""])
         page = ringkasan.section_html(d,1,False)
-        for text in ("Tembakan tepat sasaran</th><td>4<","Kiper menangkap</th><td>3<","Sepak pojok</th><td>4<",
+        for text in ("Tembakan tepat sasaran</th><td>4<","Kiper menangkap</th><td>3<","Sepak pojok</th><td>4<","Interception, operan lawan yang dipotong</th><td>0</td><td>4<",
                      "SILVA 8,6 (2 gol)","belum ada yang menonjol"):
             self.assertIn(text,page)
+        self.assertNotIn("Interception",ringkasan.section_html(ringkasan.analyse([row(i) for i in range(4)]),1,False))
         self.assertNotIn("Sepak pojok",ringkasan.section_html(ringkasan.analyse([row(i) for i in range(4)]),1,False))
+
+    def test_numbers_the_game_showed_stand_first(self):
+        said = {f"resmi_{name}_{part}":"" for name in ringkasan.SHOWN for part in (1,2,"menit")}
+        rows = [row(i,nama_1="NED",nama_2="POL",tim_a="POL",tim_b="NED",**said) for i in range(4)]
+        self.assertEqual(ringkasan.said_by_game(rows),[])
+        rows[-1].update(resmi_penguasaan_1="54",resmi_penguasaan_2="46",resmi_penguasaan_menit="82",resmi_pojok_1="0",resmi_pojok_2="3")
+        self.assertEqual(ringkasan.said_by_game(rows),[("Penguasaan bola, angka resmi gim di menit 82","46%","54%"),
+                                                       ("Sepak pojok, angka resmi gim","3","0")])
+        self.assertIn("angka resmi gim di menit 82</th><td>46%</td><td>54%<",ringkasan.page(rows))
+        rows[-1].update(tim_a="Biru",tim_b="Putih")         # nobody knows which team is which
+        self.assertEqual(ringkasan.said_by_game(rows[-1:]),[])
+        self.assertEqual(ringkasan.said_by_game([row(0)]),[])
 
     def test_players_are_kept_when_the_counters_start_again_at_the_end(self):
         def end(*parts):

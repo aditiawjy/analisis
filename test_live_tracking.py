@@ -8,7 +8,7 @@ import numpy as np
 from ball_check import BallCheck
 from ball_tracker import BallTracker
 from dashboard import yolo_status
-from vision_yolo import dark_kit_votes, is_pink, red_or_orange
+from vision_yolo import dark_kit_votes, dark_red_votes, is_pink, red_or_orange, yellow_or_maroon
 
 
 class LiveTrackingTests(unittest.TestCase):
@@ -33,6 +33,20 @@ class LiveTrackingTests(unittest.TestCase):
             self.assertEqual(found>3*red,orange,color)
         self.assertEqual(red_or_orange(np.full((8,6,3),(54,115,43),np.uint8)),(0,0))
         self.assertEqual(red_or_orange(np.zeros((0,6,3),np.uint8)),(0,0))
+
+    def test_a_small_yellow_shirt_with_a_brown_rim_is_not_maroon(self):
+        """AUS-QAT: far yellow shirts passed for maroon, as their rim melts into the turf."""
+        shirt = np.full((8,8,3),(212,165,40),np.uint8)
+        shirt[:,:1] = shirt[:,6:] = (128,104,46)
+        self.assertGreater(dark_red_votes(shirt,.35),0)         # the rule for maroon alone takes it
+        yellow,maroon = yellow_or_maroon(shirt)
+        self.assertGreater(yellow,maroon)
+        dark = np.full((8,8,3),(92,48,44),np.uint8)
+        dark[:,:1] = dark[:,7:] = (128,126,40)                  # lighter turf shines through at the edge
+        yellow,maroon = yellow_or_maroon(dark)
+        self.assertGreater(maroon,yellow)
+        self.assertEqual(yellow_or_maroon(np.full((8,6,3),(120,142,32),np.uint8)),(0,0))
+        self.assertEqual(yellow_or_maroon(np.zeros((0,6,3),np.uint8)),(0,0))
 
     def test_highlight_needs_classifier_and_proximity(self):
         image = np.full((360,640,3),(54,115,43),np.uint8)
@@ -176,6 +190,20 @@ class LiveTrackingTests(unittest.TestCase):
         engine.run.return_value = [output]
         self.assertEqual([round(r[0]) for r in people(image,engine,lying=lying)],[320])
         self.assertEqual([(round(r[0]),round(r[1])) for r in lying],[(120,200)])
+
+    def test_the_taker_of_a_corner_behind_the_line_is_reported_apart(self):
+        """CHE-LEI, 55:52: he waits on the blue track, half behind the name plate."""
+        from vision_yolo import people
+        image = np.full((360,640,3),(54,115,43),np.uint8)
+        image[318:] = (75,105,175)
+        engine,low = Mock(),[]
+        output = np.zeros((1,84,3),np.float32)
+        output[0,:5,0] = (148,471,17,48,.6)
+        output[0,:5,1] = (320,340,14,32,.7)
+        output[0,:5,2] = (500,471,17,48,.2)
+        engine.run.return_value = [output]
+        self.assertEqual([round(r[0]) for r in people(image,engine,low=low)],[320])
+        self.assertEqual([(round(r[0]),round(r[1])) for r in low],[(148,331)])
 
     def test_dark_stripes_do_not_merge_blue_opponent_or_white_shirt(self):
         from vision_yolo import striped_kit

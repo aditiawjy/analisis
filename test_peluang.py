@@ -191,6 +191,23 @@ class GoalTests(unittest.TestCase):
         row = self.score((0,1),103)
         self.assertEqual((row["tim"],row["detik_sebelum_papan"]),("b",65))
 
+    def test_break_after_an_earlier_shot_does_not_claim_the_goal(self):
+        # CRO-NOR, 23rd minute: a shot wide, the goal kick, then Haaland scored 52 s later.
+        play(self.p,0,55)
+        self.p.shots.done.append((55,"a",14.))
+        self.p.paused = "Dugaan replay"
+        play(self.p,57,69,False)
+        self.p.paused = ""
+        play(self.p,70,107)
+        self.p.shots.done.append((108,"a",12.))
+        self.p.results.results.update({(55,"a"):"melenceng",(108,"a"):"tak_jelas"})
+        play(self.p,108,112)
+        self.p.paused = "Di luar lapangan"
+        play(self.p,113,113,False)
+        self.p.board_order = -1
+        self.assertEqual(self.score((0,1),113)["detik_sebelum_papan"],7)
+        self.assertEqual(self.p.results.results,{(55,"a"):"melenceng",(108,"a"):"gol"})
+
     def test_each_goal_once_and_order_of_the_board(self):
         play(self.p,0,40)
         self.p.board_order = -1

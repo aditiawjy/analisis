@@ -553,6 +553,11 @@ class ShotTracker:
         if direction:
             self.observe(t,None,None,direction)
 
+    def remember(self,t,key,distance):
+        """A shot that only became clear long after it was made."""
+        if all(k!=key or abs(t-stamp)>=4 for stamp,k,_ in self.done):
+            self.done.append((t,key,distance))
+
     @staticmethod
     def depth(x,side):
         return 105-x if side==1 else x

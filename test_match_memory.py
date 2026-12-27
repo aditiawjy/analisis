@@ -8,9 +8,10 @@ from types import SimpleNamespace as NS
 import numpy as np
 
 from defense_tracker import Attack
-from match_memory import FILE, MatchMemory, same_match
+from match_memory import FILE, SPARE, MatchMemory, same_match
 import ringkasan
 from match_patterns import MatchPatterns
+from official_stats import OfficialStats, Said
 from test_ringkasan import row
 
 
@@ -42,11 +43,12 @@ def play(p,t):
     p.mistakes.free.append((t,0))
     p.headers.done += [(t,0),(t,None)]
     p.corners.done.append((t,"a"))
+    p.cuts.done.append((t,1))
 
 
 def totals(p,now):
     return {**p.entries.stats(now),**p.shots.stats(now),**p.results.stats(now,p.shots.done),
-            **p.corners.stats(now),**p.attacks.stats(now),**p.mistakes.stats(now),**p.headers.stats(now)}
+            **p.corners.stats(now),**p.cuts.stats(now),**p.attacks.stats(now),**p.mistakes.stats(now),**p.headers.stats(now)}
 
 
 class MemoryTests(unittest.TestCase):
@@ -79,6 +81,17 @@ class MemoryTests(unittest.TestCase):
         # 60 s later on the wall, so 160 on the old clock is 20 on the new one.
         self.assertEqual(totals(p,20.),totals(self.first,160.))
         self.assertEqual(p.entries.events[0][0],50-140)
+
+    def test_official_numbers_come_back_too(self):
+        first = board()
+        first.official = OfficialStats()
+        first.official.accept("pojok",Said(3,1,90.,"61"))
+        self.memory().poll(self.first,first,100.)
+        self.time = 5060.
+        again = board(clock=3288,seen=20.)
+        again.official = OfficialStats()
+        self.assertTrue(self.memory().poll(patterns(),again,20.))
+        self.assertEqual(again.official.said,{"pojok":Said(3,1,-50.,"61")})
 
     def test_recent_windows_keep_their_real_age(self):
         p,_,_ = self.restart(later=10.)
@@ -141,6 +154,22 @@ class MemoryTests(unittest.TestCase):
         p,memory,_ = self.restart(names=("",""))
         memory.save(p,board(),30.)
         self.assertEqual((self.folder/FILE).read_text(),before)
+
+    def test_spare_takes_over_after_a_power_failure(self):
+        """27 December, 15:47: the computer went off and the file held only zeros."""
+        memory = self.memory()
+        memory.poll(self.first,board(seen=160.),160.)
+        self.assertTrue((self.folder/SPARE).exists())
+        size = (self.folder/FILE).stat().st_size
+        (self.folder/FILE).write_bytes(bytes(size))
+        p,again,text = self.restart()
+        self.assertIn("1 tembakan",text)
+        self.assertEqual(len(p.shots.done),1)
+        # The damaged file did not replace the good spare.
+        self.assertEqual(json.loads((self.folder/SPARE).read_text())["version"],1)
+        self.assertEqual(json.loads((self.folder/FILE).read_text())["version"],1)
+        again.forget()
+        self.assertEqual(list(self.folder.iterdir()),[])
 
     def test_a_second_restart_and_an_unlucky_file(self):
         p,memory,_ = self.restart()

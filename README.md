@@ -90,7 +90,7 @@ Tulisan besar di atas menjelaskan keadaan sekarang (`situasi.py`):
 
 Di bawahnya ada kesimpulan 1 menit terakhir (terbuka, sedang, atau tertutup) dan laporan 15 detik.
 
-Baris kuning bertanda ⚠ muncul kalau pembacaan buruk, beserta cara mengatasinya (`peringatan.py`): video membeku, lapangan tidak terlihat, pemain atau salah satu tim jarang terbaca, atau arah serangan meragukan.
+Baris kuning bertanda ⚠ muncul kalau pembacaan buruk, beserta cara mengatasinya (`peringatan.py`): video membeku, lapangan tidak terlihat, pemain atau salah satu tim jarang terbaca, atau arah serangan meragukan. Di terminal, peringatan yang sama ditulis paling sering sekali dalam 2 menit.
 
 ## Tembus ke kotak lawan
 
@@ -135,7 +135,7 @@ Baris kuning bertanda ⚠ muncul kalau pembacaan buruk, beserta cara mengatasiny
 - Saat bola datang ke gawang, nama di sisi tim bertahan berganti menjadi nama kiper. Bertahan sekitar 1,5 detik atau lebih berarti **ditangkap**; cepat berganti ke teman satu tim berarti **ditepis**.
 - Nama kiper yang muncul tepat setelah jeda, dengan bola di depan gawangnya, berarti tendangan gawang: tembakan sebelumnya **melenceng**. Sepak pojok setelah nama kiper muncul berarti **ditepis**.
 - Tembakan yang bolanya tidak terlihat ikut tercatat kalau nama kiper muncul saat bola di depan gawang. Umpan balik ke kiper tidak dihitung.
-- Kiper dikenali dari nomor 1. Kiper bernomor lain dikenali dari daftar kecil di `player_form.py` (`KEEPERS`), dari tendangan gawang, atau karena namanya berkali-kali muncul hanya di depan gawang sendiri. Penyelamatan sebelum ia dikenali ikut dihitung sesudahnya kalau tembakannya sudah tercatat.
+- Kiper dikenali dari nomor 1. Kiper bernomor lain dikenali dari daftar kecil di `player_form.py` (`KEEPERS`), dari tendangan gawang, atau karena namanya berkali-kali muncul hanya di depan gawang sendiri. Tembakan dan penyelamatan sebelum ia dikenali ikut dihitung sesudahnya. Dua pemain bernama sama di satu tim dibedakan dari nomornya.
 - Kalau nama di bawah video tidak tampil atau Tesseract tidak ada, hasil tembakan dibaca dari bola saja seperti sebelumnya.
 
 ## Rekap laga
@@ -148,8 +148,25 @@ Baris kuning bertanda ⚠ muncul kalau pembacaan buruk, beserta cara mengatasiny
 
 ## Sepak pojok
 
-- Dihitung setelah jeda, kalau kedua tim sudah menunggu di depan gawang dan sudut lapangan terlihat, atau kamera diam menghadap sisi jauh. Tendangan bebas dan tendangan gawang tidak dihitung.
+- **Sisi dekat**: gim memakai kamera khusus, sudut lapangan terlihat jauh dari tepi gambar. Kalau ada pemain di sudut itu (boleh di luar garis) dan ada yang menunggu di depan gawang, pojoknya dihitung, juga tanpa jeda sebelumnya.
+- **Sisi jauh**: dihitung setelah jeda atau saat jam pertandingan berhenti, kalau kamera diam, kedua tim menunggu di depan gawang, dan ada pemain bertahan di garis gawang di samping kiper. Bola yang diam di tempat lain berarti bukan pojok.
+- Tendangan bebas di dekat bendera, lemparan ke dalam, tendangan gawang, dan bola yang masih dimainkan di sudut tidak dihitung.
 - Ada di tabel, halaman ringkasan, dan CSV (`pojok_a_laga`). Pojok yang adegannya terpotong tayangan ulang bisa terlewat.
+
+## Interception
+
+- Dihitung untuk tim yang memotong operan lawan: bola lepas dari satu tim, bergerak bebas, lalu dikuasai tim lain. Tekel, tembakan yang ditahan, dan operan yang sempat sampai ke kawan tidak dihitung.
+- Hanya yang terlihat jelas yang masuk, jadi angkanya lebih kecil daripada jumlah sebenarnya.
+- Ada di tabel, halaman ringkasan, rekap laga, dan CSV (`potong_operan_a_laga`).
+
+## Angka resmi gim
+
+- Gim sesekali menampilkan panel statistik di dekat papan skor: penguasaan bola, tembakan, tembakan tepat sasaran, sepak pojok, jumlah dan ketepatan operan, serta pelanggaran. Aplikasi membacanya sendiri (`official_stats.py`), untuk EA FC dan PES. Tulisan PES seperti `6 (5)` berarti 6 tembakan, 5 di antaranya tepat sasaran. Panel yang membandingkan dua pemain tidak dibaca.
+- Muncul sebagai baris "Angka resmi gim" di bawah tabel, dengan menitnya. Baris itu hanya ada kalau panelnya pernah muncul selama ditonton. Yang lengkap ada di jendela Detail.
+- Tembakan, tembakan tepat, dan pojok di tabel memakai angka resmi, ditambah yang terlihat sesudah panel itu. Dengan begitu yang terjadi sebelum aplikasi dibuka juga ikut terhitung. Panel pojok PES muncul saat pojok berikutnya akan diambil dan belum memasukkannya; di tabel pojok itu sudah ditambahkan.
+- Angka yang kurang jelas dibiarkan kosong, tidak ditebak. Angka operan EA FC paling sering kosong karena hurufnya kecil sekali. Panel yang muncul tepat saat pindah laga dicatat untuk laga yang baru.
+- Di CSV ada di kolom `resmi_..._1` dan `resmi_..._2` (urutan nama di papan skor) serta `resmi_..._menit`. Kolom hitungan aplikasi sendiri (`tembakan_a_laga`, `pojok_a_laga`) tidak diubah, jadi keduanya bisa dibandingkan. Halaman ringkasan dan rekap laga juga memuatnya.
+- `model_panel.npz` berisi bentuk angka dan judul panelnya. Tanpa berkas itu aplikasi tetap jalan, hanya tanpa angka resmi.
 
 ## Pemain bagus dan kurang
 
@@ -169,7 +186,7 @@ Baris kuning bertanda ⚠ muncul kalau pembacaan buruk, beserta cara mengatasiny
 
 ## Tabel di bawah video
 
-- Hanya total satu laga: bola masuk kotak lawan dan tembakan, ditambah pemain tanpa bola di kotak lawan saat ini ("2 dari 3" berarti 2 dari 3 pemain di kotak tidak memegang bola).
+- Hanya total satu laga: bola masuk kotak lawan, tembakan, interception, tangkapan dan tepisan kiper, serta pojok. Pemain tanpa bola di kotak lawan ada di jendela rincian.
 - **Tembakan (tepat)**: "7 (4)" berarti 7 tembakan, 4 di antaranya tepat sasaran.
 - **Tangkap / tepis**: berapa kali kiper tim itu menangkap dan menepis tembakan lawan. Hanya untuk tembakan yang tercatat, jadi angkanya jumlah minimal.
 - **Pojok**: jumlah sepak pojok tim itu.
@@ -224,6 +241,7 @@ Lama tiap tim memegang bola dalam 15 detik terakhir (`pegang_bola_a`, `pegang_bo
 - Tim yang menyerang ditentukan dari serangan yang tercatat dan bola yang masuk kotak, misalnya "Putih menyerang, bola masuk kotak 2 kali". Pemegang bola tidak harus terlihat terus.
 - "Belum ada serangan. Bola lebih banyak di tengah." berarti bolanya terbaca, tetapi tidak ada tim yang sampai ke daerah lawan.
 - Tanda "(belum yakin)" muncul kalau buktinya baru sedikit, atau arah serangan belum pasti.
+- Kalau jeda berlangsung lama, misalnya videonya berhenti, baris yang sama ditulis dua kali lalu cukup sekali "Masih jeda" sampai ada perubahan. CSV tetap mencatat semuanya.
 
 ## Tayangan ulang
 
@@ -237,11 +255,11 @@ Lama tiap tim memegang bola dalam 15 detik terakhir (`pegang_bola_a`, `pegang_bo
 .venv\Scripts\python.exe monitor_video.py --log auto --rekam
 ```
 
-- Menyimpan setiap gambar yang dianalisis selama permainan ke `rekaman/latihan/<waktu>_laga<nomor>/`. Jeda, tayangan ulang, dan video yang membeku tidak disimpan. Tidak ada yang dikirim ke luar komputer.
+- Menyimpan setiap gambar yang dianalisis selama permainan ke `rekaman/latihan/<waktu>_laga<nomor>/`. Jeda, tayangan ulang, video yang membeku, dan gambar yang tertutup menu situs tidak disimpan. Tidak ada yang dikirim ke luar komputer.
 - `daftar.csv` di folder yang sama mencatat waktu, menit, skor, dan perkiraan letak bola. Perkiraan itu belum tentu benar dan harus diperiksa sebelum dipakai melatih.
 - Suara pertandingan ikut disimpan sebagai `suara_1.wav` (`rekam_suara.py`), sekitar 2 MB per menit. Hanya suara jendela videonya yang direkam; musik, telepon, dan notifikasi dari program lain tidak ikut. Tab lain di Chrome yang sama ikut terekam, jadi pakai Chrome khusus dari `buka_saba.py`.
 - `suara.csv` mencatat kapan tiap berkas suara mulai, dengan jam yang sama seperti kolom `detik` di `daftar.csv`. Kalau video dibisukan di halamannya, monitor memberi tahu setelah 1 menit.
-- Sekitar 100 MB per laga. Berhenti sendiri kalau folder `latihan` mencapai 3 GB atau sisa disk kurang dari 5 GB; analisis tetap jalan.
+- Sekitar 100 MB per laga. Berhenti sendiri kalau folder `latihan` mencapai 6 GB atau sisa disk kurang dari 10 GB; analisis tetap jalan.
 
 ## Ringkasan pertandingan
 
@@ -259,7 +277,7 @@ Lama tiap tim memegang bola dalam 15 detik terakhir (`pegang_bola_a`, `pegang_bo
 
 ## Menutup lalu membuka lagi aplikasi
 
-- Hitungan laga disimpan tiap 5 detik di `rekaman/laga_terakhir.json`. Kalau aplikasi dibuka lagi pada laga yang sama, hitungannya diteruskan dan terminal menulis "Laga ... dilanjutkan". Hanya untuk mode layar dengan `--log`.
+- Hitungan laga disimpan tiap 5 detik di `rekaman/laga_terakhir.json`. Kalau aplikasi dibuka lagi pada laga yang sama, hitungannya diteruskan dan terminal menulis "Laga ... dilanjutkan". Hanya untuk mode layar dengan `--log`. Salinan yang sedikit lebih lama ada di `laga_terakhir_cadangan.json`, dipakai kalau komputer mati mendadak dan berkas utamanya rusak.
 - Laga dianggap sama kalau nama kedua tim sama, skornya tidak berkurang, dan menitnya cocok dengan lama aplikasi ditutup (paling lama 30 menit). Kalau tidak cocok, hitungan mulai dari nol.
 - Yang terjadi selama aplikasi tertutup tidak ikut terhitung.
 - Tombol **Reset (R)** di Detail dan **Atur tim** tetap memulai hitungan dari nol.
@@ -267,6 +285,7 @@ Lama tiap tim memegang bola dalam 15 detik terakhir (`pegang_bola_a`, `pegang_bo
 ## Papan skor
 
 - Posisinya dicari otomatis, termasuk kalau area video sedikit bergeser. Posisi yang cocok diingat selama aplikasi berjalan.
+- Ada 6 bentuk papan yang dikenal (`LAYOUTS` di `scoreboard_reader.py`). Kalau siaran memakai bentuk lain, skor, menit, dan nama tim tetap kosong.
 - Menit dibaca dengan beberapa cara, dan yang dipakai adalah yang saling cocok. Lompatan menit yang tidak masuk akal diabaikan.
 - Menit pertandingan dikenali dari bentuk angkanya memakai `model_jam.npz` (jangan dihapus), sekitar 0,03 detik per bacaan. Tesseract hanya dipakai untuk papan yang bentuk angkanya belum dikenal, dan untuk menit 100 ke atas.
 - Angka skor dikenali dari bentuknya memakai `model_angka.npz` (jangan dihapus). Angka yang terpotong atau meragukan tidak dibaca, dan skor terakhir tetap dipakai.

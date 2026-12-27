@@ -11,8 +11,9 @@ from html import escape
 from pathlib import Path
 from statistics import mean, median
 
+from official_stats import KINDS as SHOWN, spoken
 from ringkasan import FOLDER, STYLE, counted, number
-from scoreboard_reader import misread
+from scoreboard_reader import misread, whole
 
 
 TABLE,PAGE = "rekap_laga.csv","rekap_laga.html"
@@ -21,12 +22,15 @@ ENOUGH = 20                         # matches before anything is said about sign
 # Per team: name in the table, field in the log; {k} is the team, {r} its rival.
 COUNTS = {"tembakan":"tembakan_{k}_laga","tepat":"tembakan_tepat_{k}_laga","dekat":"tembakan_dekat_{k}_laga",
           "melenceng":"tembakan_melenceng_{k}_laga","kiper_tangkap":"tembakan_ditangkap_{r}_laga",
-          "kiper_tepis":"tembakan_ditepis_{r}_laga","pojok":"pojok_{k}_laga","masuk_kotak":"bola_masuk_serangan_{k}_laga"}
+          "kiper_tepis":"tembakan_ditepis_{r}_laga","pojok":"pojok_{k}_laga","masuk_kotak":"bola_masuk_serangan_{k}_laga",
+          "potong_operan":"potong_operan_{k}_laga"}
 SIGNS = {"tepat":"Tembakan tepat","dekat":"Tembakan dari dekat","pojok":"Sepak pojok","masuk_kotak":"Serangan masuk kotak",
+         "potong_operan":"Interception",
          "terbuka":"Permainan terbuka","tempo":"Tempo"}
 FIELDS = ["tanggal","mulai","selesai","tim_1","tim_2","skor_awal","skor_akhir","total_gol","menit_awal","menit_akhir","pantauan",
           *(f"{name}_{i}" for name in COUNTS for i in (1,2)),"terbuka","tempo","terbaca_pct",
-          *(f"{name}_paruh_awal" for name in SIGNS),"gol_sesudahnya","catatan"]
+          *(f"{name}_paruh_awal" for name in SIGNS),"gol_sesudahnya","catatan",
+          *(f"resmi_{name}_{part}" for name in SHOWN for part in (1,2,"menit"))]
 
 
 def minute(text):
@@ -57,7 +61,7 @@ def parts_of(log):
         groups.setdefault(row["laga"],[]).append(row)
     found = []
     for part in groups.values():
-        named = [(r["nama_1"],r["nama_2"]) for r in part if r["nama_1"] and r["nama_2"]]
+        named = [(whole(r["nama_1"]),whole(r["nama_2"])) for r in part if r["nama_1"] and r["nama_2"]]
         scored = [g for g in map(goals,part) if g]
         clocks = [m for m in (minute(r["menit"]) for r in part) if m is not None]
         if named and scored and clocks:
@@ -148,12 +152,17 @@ def line(match):
     for name in COUNTS:
         for i in (0,1):
             result[f"{name}_{i+1}"] = count(marked,name,i) if known(name) and shirts else ""
+    for name in SHOWN:          # what the game itself showed last, in the order of the names already
+        last = next((row for row in reversed(rows) if row.get(f"resmi_{name}_1")),{})
+        result.update({f"resmi_{name}_{part}":last.get(f"resmi_{name}_{part}","") for part in (1,2,"menit")})
     # What the first half of the part watched looked like, and the goals after it.
     middle = next((n for n,row in enumerate(rows) if (m:=minute(row["menit"])) is not None and m>=(start+end)/2),None)
     if end>=88 and end-start>=30 and middle and known("pojok"):
         early = marked[:middle]
         score = next((g for g in map(goals,reversed(rows[:middle])) if g),match["first"])
         for name in SIGNS:
+            if name in COUNTS and any(COUNTS[name].format(k="a",r="b") not in row for row in rows[:middle]):
+                continue        # an older version did not count it
             field = {"terbuka":"skor_keterbukaan_60s","tempo":"indeks_tempo"}.get(name)
             result[name+"_paruh_awal"] = average(rows[:middle],field) if field else both(early,name)
         result["gol_sesudahnya"] = sum(match["last"])-sum(score)
@@ -187,11 +196,13 @@ def signs(lines):
 
 def page(lines):
     cell = lambda q,name:f"{q[name+'_1']} - {q[name+'_2']}" if q[name+"_1"]!="" else "·"
+    said = lambda q:"<br>".join(escape(spoken(name,*(q[f"resmi_{name}_{part}"] for part in (1,2,"menit"))))
+                                for name in SHOWN if q[f"resmi_{name}_1"]!="") or "·"
     saves = lambda q:" - ".join(str(int(q[f"kiper_tangkap_{i}"])+int(q[f"kiper_tepis_{i}"])) for i in (1,2)) if q["kiper_tepis_1"]!="" else "·"
     body = "".join(
         f"<tr><td>{escape(q['tanggal'][:5])} {escape(q['mulai'][:5])}</td><td class='name'>{escape(q['tim_1'])} - {escape(q['tim_2'])}</td><td><b>{escape(q['skor_akhir'])}</b></td>"
         f"<td>{q['menit_awal']} - {q['menit_akhir']}{'*' if q['pantauan']=='terpotong' else ''}</td><td>{cell(q,'tembakan')}</td><td>{cell(q,'tepat')}</td><td>{cell(q,'dekat')}</td>"
-        f"<td>{saves(q)}</td><td>{cell(q,'pojok')}</td><td>{q['terbuka'] if q['terbuka']!='' else '·'}</td></tr>" for q in reversed(lines))
+        f"<td>{saves(q)}</td><td>{cell(q,'pojok')}</td><td>{cell(q,'potong_operan')}</td><td>{q['terbuka'] if q['terbuka']!='' else '·'}</td><td class='name'>{said(q)}</td></tr>" for q in reversed(lines))
     done = [q for q in lines if q["pantauan"]!="terpotong"]
     usable = sum(q["gol_sesudahnya"]!="" for q in lines)
     head = f"{len(lines)} laga tercatat, {len(done)} di antaranya ditonton sampai akhir"
@@ -211,8 +222,8 @@ def page(lines):
     return (f'<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             f"<title>Rekap laga</title><style>{STYLE}main{{max-width:980px}}td{{white-space:nowrap}}.name{{text-align:left}}</style></head><body><main><h1>Rekap laga</h1>"
             f"<p class='verdict'>{head}.</p><div class='chart'><table><thead><tr><th>Waktu</th><th class='name'>Laga</th><th>Skor</th><th>Menit ditonton</th><th>Tembakan</th><th>Tepat</th>"
-            f"<th>Dari dekat</th><th>Penyelamatan</th><th>Pojok</th><th>Terbuka</th></tr></thead><tbody>{body}</tbody></table></div>"
-            "<p class='soft'>Angka kiri untuk tim pertama, kanan untuk tim kedua, dihitung hanya selama laga ditonton. Tanda * berarti laga tidak ditonton sampai akhir, jadi skornya belum tentu skor akhir. Titik berarti tidak terukur.</p>"
+            f"<th>Dari dekat</th><th>Penyelamatan</th><th>Pojok</th><th>Interception</th><th>Terbuka</th><th class='name'>Angka resmi gim</th></tr></thead><tbody>{body}</tbody></table></div>"
+            "<p class='soft'>Angka kiri untuk tim pertama, kanan untuk tim kedua, dihitung hanya selama laga ditonton. Tanda * berarti laga tidak ditonton sampai akhir, jadi skornya belum tentu skor akhir. Titik berarti tidak terukur. Angka resmi gim dibaca dari panel statistik yang sesekali muncul di video dan berlaku sampai menit itu.</p>"
             f"<h3>Tanda mana yang diikuti banyak gol?</h3><p class='verdict'>{verdict}</p>{table}"
             "<p class='soft'>Setiap laga dibagi dua: tanda dihitung di paruh awal yang ditonton, gol dihitung sesudahnya. Hanya laga yang ditonton paling sedikit 30 menit permainan dan sampai akhir yang dipakai. Ini gambaran dari laga yang sudah lewat, bukan ramalan.</p>"
             "</main></body></html>")

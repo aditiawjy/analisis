@@ -9,4 +9,6 @@
 - Mode layar: pilih area skor/menit dengan `python pilih_area_video.py --papan skor` / `--papan menit`.
 - Rekaman contoh (EA FC, 950x534): skor bertumpuk vertikal di sekitar `0.169,0.039,0.1875,0.108`, menit di `0.053,0.039,0.103,0.072`; pada 640x360 angkanya hanya 4-8 px sehingga OCR belum terbaca.
 - Stream twitch.tv/ai_rivals_1 (EA FC, gaya Premier League, skor kiri-kanan): `--area-skor 0.109,0.092,0.161,0.128 --area-menit 0.109,0.131,0.161,0.164`.
+- Panel statistik gim (`official_stats.py`, `model_panel.npz`): letak dalam satuan 950x534 yang berlaku untuk semua ukuran video; angka resmi disimpan di `ScoreTracker.official` menurut urutan nama di papan skor.
+- Bentuk papan skor yang dikenal ada di `LAYOUTS` (`scoreboard_reader.py`, satuan 950x534). Siaran dengan bentuk baru: tambahkan kotaknya di sana, dan kode timnya di `TEAM_CODES` hanya kalau sudah pernah terlihat. Kiper yang tidak bernomor 1 ditambahkan ke `KEEPERS` (`player_form.py`).
 - Skor dideteksi dari perubahan gambar (`ScoreChangeDetector`), bukan OCR; isi `--skor-awal` sesuai skor saat mulai.

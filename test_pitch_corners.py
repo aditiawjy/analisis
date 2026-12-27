@@ -117,6 +117,23 @@ class WiderMapTests(unittest.TestCase):
         pm,image,gray = self.halfway(True)
         self.assertIsNone(pm.anchor(gray,None,image))
 
+    def test_the_foot_of_the_boards_is_no_box_front(self):
+        """MEX-ARG, 59:41: ARG's corner was missed, because the boards behind the goal were taken for the box."""
+        import cv2
+        import numpy as np
+        import pitch_mapper as pm
+        view = pm.Projection(330,70,.45,pm.BASE+pm.ROW*70,88.5,13.84)
+        near,far = [(round(view.column(88.5,y)),y) for y in (359,70)]
+        for boards in (False,True):
+            image = np.full((360,640,3),(62,124,52),np.uint8)
+            if boards:
+                cv2.fillPoly(image,[np.int32([far,(640,70),(640,359),near])],(150,84,76))
+            cv2.line(image,far,near,(235,235,235),2)
+            cv2.line(image,far,(639,70),(235,235,235),2)
+            for line,picture in ((88.5,image),(16.5,image[:,::-1].copy())):
+                found = pm.anchor(cv2.cvtColor(picture,cv2.COLOR_RGB2GRAY),None,picture)
+                self.assertEqual(found and found.field_x,None if boards else line)
+
     def test_box_front_gives_the_map(self):
         import numpy as np
         import pitch_mapper as pm

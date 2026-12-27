@@ -11,19 +11,26 @@ SURE = .55          # share of the chances that the best time needs, with the ti
 CLOSE = 9           # seconds; a last digit that may be a 3 or an 8 does no harm
 CLOCK = -3.         # the four digits together are at least this likely, or it is no clock
 UNLIKELY = .05      # weight of a time that does not follow the known one
+SHORT = 2.55        # 4:29 is no wider than this, in heights
+OPEN,HALF,BETTER = .5,.75,.35   # ink between 4 and 2: surely a colon, or maybe when three digits also fit this much better
+ALONE = -1.5        # its three digits together are at least this likely
+GAPS = .55,.95      # widest empty stretch within the text, in heights: the longer one only when a faint colon was not seen
 
 
-def _plans():
+def _plans(digits):
     """Ways to share the width of the text: a 1 and the colon are narrower, by an amount that differs per font."""
-    for ones in product((0,1),repeat=4):
+    first = digits-2
+    for ones in product((0,1),repeat=digits):
         for narrow,colon in product((.45,.62,.8,1.) if any(ones) else (1.,),(.35,.5,.68)):
-            a,b,c,d = (narrow if one else 1. for one in ones)
-            edge = np.cumsum([0,a,b,colon,c,d])
-            yield ones,[(edge[k]+edge[k+1])/2/edge[-1] for k in (0,1,3,4)],1/edge[-1]
+            wide = [narrow if one else 1. for one in ones]
+            edge = np.cumsum([0,*wide[:first],colon,*wide[first:]])
+            yield (ones,[(edge[k]+edge[k+1])/2/edge[-1] for k in range(digits+1) if k!=first],1/edge[-1],
+                   edge[first:first+2]/edge[-1])
 
 
-ONES,CENTRE,PITCH = (np.array(part) for part in zip(*_plans()))
+ONES,CENTRE,PITCH,_ = (np.array(part) for part in zip(*_plans(4)))
 TIMES = np.array([(m//10,m%10,s//10,s%10) for m in range(100) for s in range(60)])
+EARLY = [np.array(part) for part in zip(*_plans(3))]    # the first ten minutes on a board without a leading 0
 
 
 def clock_ink(rgb):
@@ -50,7 +57,7 @@ def _run(line,start,step,gap):
     return last
 
 
-def clock_box(ink):
+def clock_box(ink,gap=GAPS[0]):
     """Left, right, top and bottom of the text, or None when it cannot be a clock."""
     on = cv2.resize(ink,None,fx=4,fy=4,interpolation=cv2.INTER_CUBIC)>.42
     height,width = on.shape
@@ -65,7 +72,7 @@ def clock_box(ink):
     if not .3*height<=tall<=.97*height:
         return None
     cols = on[top:bottom].mean(axis=0)>.1
-    left,right = _run(cols,width//2,-1,.55*tall),_run(cols,width//2,1,.55*tall)+1
+    left,right = _run(cols,width//2,-1,gap*tall),_run(cols,width//2,1,gap*tall)+1
     # A strip of the picture beside the board is not a part of the text.
     for side in (0,1):
         if (left==0,right==width)[side]:
@@ -75,21 +82,32 @@ def clock_box(ink):
                 inked = np.flatnonzero(line[empty[0]:])
                 start = int(empty[0]+inked[0]) if len(inked) else width
                 left,right = (left,width-start) if side else (start,right)
-    if not 2.2*tall<=right-left<=7*tall:
+    if not 1.5*tall<=right-left<=7*tall:
         return None
     return left/4,right/4,top/4,bottom/4
 
 
-def clock_windows(ink,box):
-    """The four digits cut out under every plan, one row per window."""
+def clock_windows(ink,box,centre=CENTRE,pitch=PITCH):
+    """The digits cut out under every plan, one row per window."""
     left,right,top,bottom = box
     across = (np.arange(COLS)+.5)/COLS-.5
-    xs = left+(right-left)*(CENTRE[:,:,None]+1.2*PITCH[:,None,None]*across)-.5
+    xs = left+(right-left)*(centre[:,:,None]+1.2*pitch[:,None,None]*across)-.5
     ys = top+(bottom-top)*((np.arange(ROWS)+.5)/ROWS*1.1-.05)-.5
     xs = np.repeat(xs.reshape(1,-1),ROWS,axis=0).astype(np.float32)
     ys = np.repeat(ys[:,None],xs.shape[1],axis=1).astype(np.float32)
     cut = cv2.remap(ink.astype(np.float32),xs,ys,cv2.INTER_LINEAR,borderMode=cv2.BORDER_CONSTANT,borderValue=0)
-    return cut.reshape(ROWS,len(PITCH),4,COLS).transpose(1,2,0,3).reshape(len(PITCH)*4,-1)
+    digits = centre.shape[1]
+    return cut.reshape(ROWS,len(pitch),digits,COLS).transpose(1,2,0,3).reshape(len(pitch)*digits,-1)
+
+
+def stroke(ink,box,gap):
+    """How much ink the fullest column has halfway up between two digits: a colon leaves that open, a 1 does not."""
+    left,right,top,bottom = box
+    big = cv2.resize(ink,None,fx=4,fy=4,interpolation=cv2.INTER_CUBIC)
+    a,b = ((left+(right-left)*x)*4 for x in gap)
+    tall = 4*(bottom-top)
+    middle = big[round(4*top+.38*tall):round(4*top+.62*tall),max(0,round(a-2)):round(b+2)]
+    return float(middle.mean(axis=0).max()) if middle.size else 1.
 
 
 def digit_table(windows,model):
@@ -109,12 +127,35 @@ class ClockReader:
         if self.model is None or min(rgb.shape[:2])<6:
             return None
         ink = clock_ink(rgb)
-        box = clock_box(ink) if ink is not None else None
-        if box is None:
-            return None
-        chances = np.log(digit_table(clock_windows(ink,box),self.model)[:,:10]+1e-5).reshape(len(PITCH),4,10)
-        chances[ONES[:,:,None].astype(bool)!=(np.arange(10)==1)] = -1e3
-        return sum(chances[:,k][:,TIMES[:,k]] for k in range(4)).max(axis=0)
+        table = tried = None
+        for gap in GAPS if ink is not None else ():
+            box = clock_box(ink,gap)
+            if box and box!=tried:
+                table,tried = self._read(ink,box),box
+                if table is not None and table.max()>=CLOCK:
+                    break
+        return table
+
+    def _read(self,ink,box):
+        wide = (box[1]-box[0])/(box[3]-box[2])
+        full = self._chances(ink,box,ONES,CENTRE,PITCH,TIMES).max(axis=0)
+        if wide<=SHORT:
+            ones,centre,pitch,gap = EARLY
+            found = self._chances(ink,box,ones,centre,pitch,TIMES[:600,1:])
+            best = int(found.max(axis=1).argmax())
+            fits,inked = found[best].max(),stroke(ink,box,gap[best])
+            if fits>=ALONE and (inked<OPEN or inked<HALF and fits>=full.max()+BETTER):
+                table = np.full(len(TIMES),-30.)
+                table[:600] = found.max(axis=0)
+                return table
+        return full if wide>=2.2 else None
+
+    def _chances(self,ink,box,ones,centre,pitch,times):
+        """Log-chance of each time under each plan."""
+        windows = clock_windows(ink,box,centre,pitch)
+        chances = np.log(digit_table(windows,self.model)[:,:10]+1e-5).reshape(len(pitch),-1,10)
+        chances[ones[:,:,None].astype(bool)!=(np.arange(10)==1)] = -1e3
+        return sum(chances[:,k][:,times[:,k]] for k in range(times.shape[1]))
 
     def read(self,rgb,last_seconds=None):
         """(seconds, whether that is sure, table). Seconds is None when it is no clock."""

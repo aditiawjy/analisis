@@ -111,6 +111,44 @@ class FormTests(unittest.TestCase):
         self.play(HOME,OTHER,3,ball=(85.,34.))
         self.assertEqual(self.f.saves,{})
 
+    def stall(self,seconds):
+        """The video stands still; after 1.5 s the app calls that a pause."""
+        for k in range(round(seconds*10)):
+            self.f.observe(self.now,(None,None),None,shots=self.shots,stop=k>=15,frozen=True)
+            self.now = round(self.now+.1,3)
+
+    def test_a_stalled_video_is_no_goal_kick(self):
+        """NED-GER 33:09: four seconds of standing video in front of goal made Kimmich a keeper."""
+        for seconds in (1.2,4,30):
+            self.setUp()
+            self.play(HOME,AWAY,3)
+            self.shots.append((self.now,"a",15.))
+            self.play(HOME,AWAY,1)
+            self.stall(seconds)
+            self.play(HOME,AWAY,1,ball=(99.,34.))
+            self.assertEqual((self.f.saves,self.f.goal_kicks),({},set()))
+            self.f.corner(self.now,"a")             # what comes next still tells
+            self.assertEqual(self.result(),"mental")
+
+    def test_a_break_is_seen_although_the_video_stalls_in_it(self):
+        self.play(HOME,AWAY,3)
+        self.shots.append((self.now,"a",15.))
+        self.play(HOME,AWAY,1)
+        self.away(2)
+        self.stall(3)
+        self.away(2)
+        self.play(HOME,OTHER,3,ball=(100.,34.))
+        self.assertEqual(self.result(),"melenceng")
+
+    def test_a_stall_makes_no_save_longer(self):
+        self.play(HOME,AWAY,3)
+        self.shots.append((self.now,"a",15.))
+        self.play(HOME,OTHER,.4,ball=(95.,34.))
+        self.stall(1.4)
+        self.play(HOME,OTHER,.3,ball=(97.,34.))
+        self.play(HOME,(4,"MAGUIRE"),1,ball=(90.,30.))
+        self.assertEqual(self.result(),"ditepis")
+
     def test_the_first_save_counts_once_it_is_clear_who_the_keeper_is(self):
         keeper = 12,"MEIER"
         self.play(HOME,AWAY,3)
@@ -125,6 +163,22 @@ class FormTests(unittest.TestCase):
         self.away(KICK+3)
         self.play(HOME,keeper,2,ball=(100.,34.))         # his goal kick
         self.assertEqual(self.f.saves,{(start,"a"):"ditepis"})
+
+    def test_a_shot_is_counted_once_it_is_clear_who_the_keeper_is(self):
+        """MEX-ARG, 65:55: a header was saved by a keeper with number 23, ten minutes before his first goal kick."""
+        keeper = 12,"MEIER"
+        starts = []
+        for holds,ball in ((.8,(97.,34.)),(2.5,(97.,30.)),(2.5,(97.,60.))):     # saved, caught, and picked up at the side
+            self.play(HOME,(4,"MAGUIRE"),3)
+            starts.append(self.now)
+            self.play(HOME,keeper,holds,ball=ball)
+            self.play(HOME,(4,"MAGUIRE"),8)
+        self.assertEqual((self.f.extra,self.f.saves),([],{}))
+        self.away(KICK+3)
+        self.play(HOME,keeper,2,ball=(100.,34.))         # his goal kick
+        self.assertEqual(self.f.saves,{(starts[0],"a"):"ditepis",(starts[1],"a"):"ditangkap"})
+        self.assertEqual([(t,key) for t,key,_ in self.f.extra],[(t,"a") for t in starts[:2]])
+        self.assertEqual({self.f.name(i) for i in self.f.shooters.values()},{"SILVA"})
 
     def test_a_defender_named_in_front_of_goal_saves_nothing(self):
         self.play(HOME,AWAY,3)
@@ -262,7 +316,7 @@ class MatchTests(unittest.TestCase):
         p.tracker.direction = 1
         self.up = [HOME,AWAY]
         p.plates = NS(observe=lambda rgb:[None if name is None else i for i,name in enumerate(self.up)],
-                      poll=lambda worker:None,name=lambda side,i:self.up[side])
+                      poll=lambda worker:None,name=lambda side,i,_=False:self.up[side])
         self.now = 0.
 
     def play(self,seconds,x=60.,touch=0,stop=False,**up):
@@ -316,6 +370,21 @@ class MatchTests(unittest.TestCase):
         self.assertEqual(row["pemain_bagus_a"],"SILVA 8,6 (2 gol)")
         self.assertEqual(row["pemain_kurang_b"],"")
 
+    def test_a_video_that_stands_still_is_no_goal_kick(self):
+        self.play(3)
+        for hidden in (False,True):
+            for _ in range(25):
+                if hidden:
+                    self.p.observe_blocked(self.now)
+                else:
+                    self.p.follow_plates(None,None,self.now,True,True)
+                self.now = round(self.now+.2,3)
+            self.play(1,x=99.)
+            self.assertEqual(self.p.form.goal_kicks,set())
+        self.play(5,stop=True)
+        self.play(1,x=99.)
+        self.assertEqual(len(self.p.form.goal_kicks),1)
+
     def test_a_name_that_is_read_late_still_counts(self):
         """The keeper is named for .6 s, and his name is read a second after that."""
         self.play(3)
@@ -323,7 +392,7 @@ class MatchTests(unittest.TestCase):
         late = {0:HOME,1:AWAY,2:OTHER,3:(4,"MAGUIRE")}
         shown,read = [0,1],{0,1}
         self.p.plates.observe = lambda rgb:shown
-        self.p.plates.name = lambda side,i:late[i] if i in read else None
+        self.p.plates.name = lambda side,i,_:late[i] if i in read else None
         shown[1] = 2
         self.play(.6,x=95.)
         shown = [0,3]
@@ -337,7 +406,7 @@ class MatchTests(unittest.TestCase):
 
     def test_a_name_nobody_can_read_does_not_hold_up_the_rest(self):
         self.play(3)
-        self.p.plates.name = lambda side,i:None
+        self.p.plates.name = lambda side,i,_:None
         self.play(8)
         self.assertLess(len(self.p.unnamed),17)
 

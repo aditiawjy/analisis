@@ -26,19 +26,32 @@ LAYOUTS = {
                                   (219,49,266,68),(186,49,203,68)))),
     "eropa": dict(zip(FIELDS,((51,42,92,60),(111,42,154,60),(160,42,181,60),
                               (216,42,256,60),(188,42,208,60)))),
+    "inggris": dict(zip(FIELDS,((99,45,139,64),(142,45,184,62),(187,45,203,64),
+                                (231,45,271,62),(210,45,228,64)))),
 }
 TEAM_CODES = set("ALB ALG ARG AUS AUT BEL BIH BOL BRA BUL CAN CHI CHN CIV CMR COL CRC CRO CZE DEN "
                  "ECU EGY ENG ESP FIN FRA GEO GER GHA GRE HUN IRL IRN IRQ ISL ISR ITA JPN KOR KSA "
                  "MAR MEX NED NGA NIR NOR NZL PAN PAR PER POL POR QAT ROU RSA RUS SCO SEN SRB SUI "
                  "SVK SVN SWE THA TUN TUR UAE UKR URU USA VEN WAL "
-                 # Clubs seen on a real board. Add a code only once it was seen.
-                 "ATM OSA PSG VAL".split())
+                 # Clubs, and countries by another code, seen on a real board. Add a code only once it was seen.
+                 "ARS ASM ATM BAR CHE INT KOL LEI LEV LIL MIL MUN NAP OSA PSG RMA ROM RSO TOR UDI URY VAL".split())
 
 
 def misread(text,code):
     """An unknown name one letter away from a known one, like PSS for PSG."""
     return (text not in TEAM_CODES and code in TEAM_CODES and len(text)==len(code)
             and sum(a!=b for a,b in zip(text,code))==1)
+
+
+def whole(text):
+    """The only known code that two letters can belong to, like ITA for TA.
+
+    A thin I is often too pale to be read, and the first or last letter may be
+    cut off; a wide letter in the middle does not get lost.
+    """
+    codes = [code for code in TEAM_CODES if len(text)==2 and any(
+        code[:i]+code[i+1:]==text and (i!=1 or code[i]=="I") for i in range(3))]
+    return codes[0] if len(codes)==1 else text
 
 
 def profile_path(layout):
@@ -134,6 +147,18 @@ def under_order(rgb,profile,teams):
     return found[0] if len(found)>=2 and len(set(found))==1 else None
 
 
+def beneath_order(rgb,profile,teams):
+    """Order from the strip below each name on the English board, which shows the kits."""
+    h,w = rgb.shape[:2]
+    edge = round(h*profile["nama_1"][3])
+    found = []
+    for y in range(edge,min(h,edge+round(.012*h))):
+        colors = [strip_color(rgb[y,round(w*profile[key][0]):round(w*profile[key][2])]) for key in ("nama_1","nama_2")]
+        if colors[0]!=colors[1] and set(colors)==set(teams):
+            found.append(1 if colors[0]==teams[0] else -1)
+    return found[0] if len(found)>=2 and len(set(found))==1 else None
+
+
 def kit_reading(rgb,profile,teams,layout=None):
     """Order from the two colour strips beside the names, and whether they were clear.
 
@@ -142,14 +167,34 @@ def kit_reading(rgb,profile,teams,layout=None):
     """
     if not profile or len(teams)!=2:
         return None,False
-    if layout=="eropa":
-        return under_order(rgb,profile,teams),True
+    if layout in ("eropa","inggris"):
+        return (under_order if layout=="eropa" else beneath_order)(rgb,profile,teams),True
     order = clear_order(rgb,profile,teams)
     return (faint_order(rgb,profile,teams),False) if order is None else (order,True)
 
 
 def kit_order(rgb,profile,teams,layout=None):
     return kit_reading(rgb,profile,teams,layout)[0]
+
+
+def strip_color(strip):
+    """The kit colour of these pixels, or None when they have no clear one."""
+    r,g,b = np.median(strip.reshape(-1,3),axis=0)
+    if max(r,g,b)<78:
+        return "Gelap"
+    if min(r,g,b)>190 and max(r,g,b)-min(r,g,b)<28:
+        return "Putih"
+    if g>max(r,b)+10:
+        return "Hijau"
+    if b>max(r,g)+20:
+        return "Biru"
+    if min(r,g)>b+28 and abs(r-g)<22:
+        return "Kuning"
+    if r>g+22 and g>b+23:
+        return "Oranye"
+    if r>max(g,b)+32:
+        return "Merah"
+    return None
 
 
 def clear_order(rgb,profile,teams):
@@ -163,24 +208,8 @@ def clear_order(rgb,profile,teams):
         gap = right-left
         strip = rgb[round(h*(top+.2*(bottom-top))):round(h*(bottom-.2*(bottom-top))),
                     round(w*(left+.14*gap)):round(w*(right-.24*gap))]
-        if not strip.size:
-            return None
-        r,g,b = np.median(strip,axis=(0,1))
-        if max(r,g,b)<78:
-            color = "Gelap"
-        elif min(r,g,b)>190 and max(r,g,b)-min(r,g,b)<28:
-            color = "Putih"
-        elif g>max(r,b)+10:
-            color = "Hijau"
-        elif b>max(r,g)+20:
-            color = "Biru"
-        elif min(r,g)>b+28 and abs(r-g)<22:
-            color = "Kuning"
-        elif r>g+22 and g>b+23:
-            color = "Oranye"
-        elif r>max(g,b)+32:
-            color = "Merah"
-        else:
+        color = strip_color(strip) if strip.size else None
+        if color is None:
             return None
         colors.append(color)
     if set(colors)==set(teams) and colors[0]!=colors[1]:
@@ -742,6 +771,7 @@ class BoardReader:
                         code = read_code(self.executable,crop)
                         if code in TEAM_CODES or (not text and len(code)>=3):
                             text = code
+                    text = whole(text)
                 if digit and not re.fullmatch(r"\d{1,2}",text):
                     text = read_text(self.executable,crop,key,150)
             except (OSError,subprocess.SubprocessError,cv2.error):

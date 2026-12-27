@@ -280,6 +280,31 @@ class LocateTests(unittest.TestCase):
         self.follow(source,0,20)
         self.assertEqual(self.frame(),(250,110,480,270))
 
+    def test_quiet_stands_at_the_top_belong_to_the_video(self):
+        """CRO-NOR, 27 December: plain grey stands above the boards, and the box lost seven rows."""
+        source = self.source()
+        plain = self.desktop.picture
+        noise = np.random.default_rng(3)
+
+        def stands(window):
+            image = plain(window)
+            if window==1:
+                x,y,w,h = self.desktop.box
+                image[y:y+7,x:x+w] = 150
+                few = noise.random((7,w))<.05
+                image[y:y+7,x:x+w][few] = 120
+            return image
+        self.desktop.picture = stands
+        self.follow(source,0,60)
+        self.assertEqual(self.frame(),(250,110,480,270))
+
+    def test_one_side_cut_off_is_no_new_frame(self):
+        cut = VideoSource.cut_off
+        self.assertTrue(cut((200,157,681,376),(200,150,681,383)))
+        self.assertFalse(cut((200,150,681,383),(200,150,690,388)))      # a border on two sides
+        self.assertFalse(cut((200,150,681,383),(200,150,681,390)))      # the present one was wrong
+        self.assertFalse(cut((200,250,681,383),(200,150,681,383)))      # scrolled
+
     def test_area_a_little_too_large_is_corrected(self):
         source = self.source()
         self.follow(source,0,20)

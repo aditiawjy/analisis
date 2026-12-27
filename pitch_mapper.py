@@ -160,7 +160,12 @@ def anchor(gray,segments=None,rgb=None,base=BASE):
             # A six-yard box is narrower and starts closer to the near sideline.
             if abs(slope)>.9 or (side*slope>.38 and y>132):
                 continue
-            return Projection(x,y,slope,base+ROW*y,52.5+36*side,13.84)
+            view = Projection(x,y,slope,base+ROW*y,52.5+36*side,13.84)
+            if rgb is not None:
+                turf = grass(rgb) if turf is None else turf
+                if not grass_inside(view,turf):
+                    continue
+            return view
         # A halfway line near the image edge leans as much as a goal line.
         # Its circle lies on grass; behind a goal line there are boards.
         if abs(slope)>(.52 if rgb is None else .8):
@@ -188,6 +193,23 @@ def anchor(gray,segments=None,rgb=None,base=BASE):
                 continue
             best,mapping = scores[i],view
     return mapping
+
+
+def grass_inside(view,turf):
+    """Grass deep inside the box, as in front of it.
+
+    The six-yard line and the foot of the advertising boards pass for the front
+    of the box, but then the goal, the boards and the crowd are inside.
+    """
+    side = 1 if view.field_x>52.5 else -1
+    shares = []
+    for depths in ((8,10,12,14),(-2,-5,-8,-11)):
+        spots = [(view.column(view.field_x+side*d,y),y) for y in map(view.row,range(15,53,3)) for d in depths]
+        # Leave out what is off the picture or under the scoreboard.
+        spots = [turf[int(y)//4,int(x)//4] for x,y in spots if 4<x<636 and 4<y<356 and not (y<56 and x<230)]
+        shares.append(np.mean(spots) if len(spots)>=6 else None)
+    inside,front = shares
+    return inside is None or inside>=.82*(1 if front is None else front)
 
 
 def reaches_touchline(view,turf):

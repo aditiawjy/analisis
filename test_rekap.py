@@ -44,6 +44,11 @@ class RecapTests(unittest.TestCase):
         self.assertEqual((q["tembakan_1"],q["tembakan_2"],q["kiper_tepis_1"],q["kiper_tepis_2"]),(2,4,2,0))
         self.assertEqual((q["mulai"],q["selesai"],q["tanggal"]),("11:00:15","11:10:00","27/12/2026"))
 
+    def test_a_name_that_lost_its_thin_letter_is_filled_in(self):
+        self.log("20261227_195453",row("19:55:53","44:24",names=("TA","UKR")),row("20:10:53","94:32","0-2",names=("TA","UKR")))
+        (q,) = rekap.update(self.folder)
+        self.assertEqual((q["tim_1"],q["skor_akhir"],q["tim_2"]),("ITA","0-2","UKR"))
+
     def test_counters_that_started_again_are_added_once(self):
         self.log("20261227_110000",row("11:00:15","50:00",tembakan_a_laga=3),
                  row("11:01:00","55:00",tembakan_a_laga=4,angka_tempo_laga=""),         # the tempo falls away in a pause
@@ -58,6 +63,19 @@ class RecapTests(unittest.TestCase):
         (q,) = rekap.update(self.folder)
         self.assertEqual((q["tembakan_1"],q["tembakan_2"],q["pojok_1"],q["pojok_2"]),(0,3,2,0))
 
+    def test_numbers_the_game_showed_are_kept_with_their_minute(self):
+        said = {f"resmi_{name}_{part}":"" for name in rekap.SHOWN for part in (1,2,"menit")}
+        self.log("20261227_110000",row("11:00:15","50:00",**said),
+                 row("11:01:00","55:00",**{**said,"resmi_pojok_1":0,"resmi_pojok_2":4,"resmi_pojok_menit":54}),
+                 row("11:02:00","60:00",**said))                # the program was started again
+        (q,) = rekap.update(self.folder)
+        self.assertEqual([q[f"resmi_pojok_{part}"] for part in (1,2,"menit")],["0","4","54"])
+        self.assertEqual(q["resmi_tembakan_1"],"")
+        self.assertIn("sepak pojok 0 - 4 (menit 54)",(self.folder/rekap.PAGE).read_text(encoding="utf-8"))
+        # An older log knows nothing of them.
+        self.log("20261227_150000",row("15:00:15","50:00",names=("MEX","SCO")),row("15:01:00","55:00",names=("MEX","SCO")))
+        self.assertEqual(rekap.update(self.folder,True)[-1]["resmi_pojok_1"],"")
+
     def test_two_matches_watched_by_turns(self):
         self.log("20261227_110000",row("11:00:15","50:00",tembakan_a_laga=1),
                  row("11:01:00","20:00","1-0",("POR","GHA"),2,tembakan_a_laga=2),
@@ -67,6 +85,22 @@ class RecapTests(unittest.TestCase):
         found = rekap.update(self.folder)
         self.assertEqual([(q["tim_1"],q["menit_awal"],q["menit_akhir"],q["tembakan_1"]) for q in found],
                          [("WAL",50,59,3),("POR",20,28,2),("WAL",5,5,0)])
+
+    def test_passes_cut_off_are_a_sign_only_when_always_counted(self):
+        def watched(first,last,counted=True):
+            rows = [row(f"11:{i:02}:00",f"{40+i*5}:00") for i in range(first,last)]
+            for i,r in zip(range(first,last),rows):
+                if counted:
+                    r.update(potong_operan_a_laga=min(i,3),potong_operan_b_laga=1)
+            return rows
+        self.log("20261227_110000",*watched(0,12))
+        (q,) = rekap.update(self.folder)
+        self.assertEqual((q["potong_operan_1"],q["potong_operan_2"],q["potong_operan_paruh_awal"]),(3,1,4))
+        self.assertIn("<td>3 - 1</td>",rekap.page([q]))
+        self.log("20261227_110000",*watched(0,3,False))         # the program was updated during the match
+        self.log("20261227_110300",*watched(3,12))
+        (q,) = rekap.update(self.folder)
+        self.assertEqual((q["potong_operan_1"],q["potong_operan_paruh_awal"],q["pojok_paruh_awal"]),(3,"",0))
 
     def test_what_was_not_measured_stays_empty(self):
         old = row("11:00:15","50:00")

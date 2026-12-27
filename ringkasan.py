@@ -11,6 +11,7 @@ from pathlib import Path
 from defense_tracker import verdict
 from shot_result import KINDS as RESULTS, result_text
 from defense_grade import grade
+from official_stats import KINDS as SHOWN, WORDS
 
 FOLDER = Path(__file__).with_name("rekaman")
 KINDS = ("serangan","tak_pasti","sendiri")
@@ -98,7 +99,7 @@ def analyse(rows):
             name,_,seconds = part.rpartition(" ")
             pauses[name] = pauses.get(name,0)+(number(seconds.rstrip("d")) or 0)
     result = dict(resumed=resumed,names=names,start=rows[0]["waktu"],end=rows[-1]["waktu"],seconds=15*len(rows),
-                  runs=runs,entries=entries,attacks=attacks,shots=shots,results=results,aimed=[aimed_seen(whole,k) for k in "ab"],form=names_seen,grades=grades,moments=moments,players=players,minutes=minutes,scored=scored,
+                  runs=runs,entries=entries,attacks=attacks,shots=shots,results=results,aimed=[aimed_seen(whole,k) for k in "ab"],cuts=[cuts_seen(whole,k) for k in "ab"],said=said_by_game(whole),form=names_seen,grades=grades,moments=moments,players=players,minutes=minutes,scored=scored,
                   motion=sum(motion)/len(motion) if motion else 0,
                   control=sum(control)/len(control) if control else 0,
                   measured=measured,active=len(active),pauses=pauses,
@@ -161,6 +162,30 @@ def aimed_seen(rows,k):
         ends = [a for a,b in zip(values,values[1:]) if b==0<a]       # the counters started again
         totals.append(sum(ends)+values[-1])
     return totals
+
+
+def cuts_seen(rows,k):
+    """How many passes of the rival team k cut off, or None in older logs."""
+    if f"potong_operan_{k}_laga" not in rows[0]:
+        return None
+    values = [int(number(row[f"potong_operan_{k}_laga"]) or 0) for row in rows]
+    return sum(a for a,b in zip(values,values[1:]) if b==0<a)+values[-1]
+
+
+def said_by_game(rows):
+    """What the game itself showed last: title, number of team a, number of team b. Empty in older logs."""
+    last = next((r for r in reversed(rows) if r["nama_1"] and r["tim_a"] in (r["nama_1"],r["nama_2"])),None)
+    if last is None or "resmi_pojok_1" not in last:
+        return []
+    sides = (1,2) if last["tim_a"]==last["nama_1"] else (2,1)
+    found = []
+    for name in SHOWN:
+        values = [last[f"resmi_{name}_{i}"] for i in sides]
+        if all(values):
+            minute = last[f"resmi_{name}_menit"]
+            found.append((f"{WORDS[name].capitalize()}, angka resmi gim"+(f" di menit {escape(minute)}" if minute else ""),
+                          *(escape(v)+"%"*SHOWN[name][1] for v in values)))
+    return found
 
 
 def players_seen(rows,k):
@@ -300,6 +325,8 @@ def section_html(d,index,many):
         x,y = d["aimed"]
         rows[2:2] = [("Tembakan tepat sasaran",x[0],y[0]),("Tembakan melenceng",x[1],y[1]),
                      ("Kiper menangkap",x[2],y[2]),("Kiper menepis",x[3],y[3]),("Sepak pojok",x[4],y[4])]
+    if None not in d["cuts"]:
+        rows += [("Interception, operan lawan yang dipotong",*d["cuts"])]
     if all(d["form"]):
         rows += [(title,*(escape(f[i]) or "belum ada yang menonjol" for f in d["form"]))
                  for i,title in enumerate(("Pemain bagus (perkiraan)","Pemain kurang (perkiraan)"))]
@@ -312,7 +339,7 @@ def section_html(d,index,many):
                      ("Lama dari tengah sampai kotak",*("tidak terbaca" if v[2] is None else f"{v[2]:.0f} detik" for v in (x,y))),
                      ("Bek lawan yang masih menghadang",*("tidak terbaca" if v[3] is None else f"{v[3]:.0f}" for v in (x,y))),
                      ("Menembus pertahanan lawan",*(words[verdict(*v)] for v in (x,y)))]
-    table = "".join(f"<tr><th scope='row'>{t}</th><td>{x}</td><td>{y}</td></tr>" for t,x,y in rows)
+    table = "".join(f"<tr><th scope='row'>{t}</th><td>{x}</td><td>{y}</td></tr>" for t,x,y in d["said"]+rows)
     paused = sum(d["pauses"].values())
     reasons = ", ".join(f"{escape(k.lower())} {length(v)}" for k,v in
                         sorted(d["pauses"].items(),key=lambda i:-i[1])[:3] if v>=5)

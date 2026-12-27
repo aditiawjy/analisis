@@ -28,6 +28,7 @@ from chance_tracker import GoalWatch, goal_text
 from weak_spots import signal_text
 from defense_grade import defence_grades
 from match_memory import MatchMemory
+from official_stats import OfficialStats, fields as official_fields
 from pace import Pace, pace_text
 from scoreboard_reader import TEAM_CODES, BoardReader, LayoutFinder, board_crops, kit_reading, load_profile, misread
 
@@ -608,6 +609,7 @@ class ScoreTracker:
     GOAL = 12       # a goal weighs as much as this many seconds
 
     def __init__(self):
+        self.official = OfficialStats()     # in the order of these names; only another match ends it
         self.reset()
 
     def release(self):
@@ -632,7 +634,12 @@ class ScoreTracker:
 
     def _leave(self,seen):
         self.reset()
+        self.official.leave(seen)
         self.left_at = seen
+
+    def official_said(self):
+        """The game's own numbers, without those that may belong to another match already on screen."""
+        return self.official.known(self._released[4] if self._released and not any(self.names) else self.names_seen)
 
     def other_match(self,names,total,now):
         """Both names stay different from this match."""
@@ -678,11 +685,13 @@ class ScoreTracker:
         self._sides_at = None
         self.rates = deque(maxlen=4)
         self.paces = deque(maxlen=60)       # the same over the last minutes
+        self.ticks = deque(maxlen=8)        # when it was read, and seconds of the match
         self.estimated = None
         self._next_match = None
         self._switch_candidate = None
         self._last_transition = None
         self._candidate = None
+        self._candidate_at = None
         self._repeats = 0
         self._goals = deque()
         self.last_goal_at = None
@@ -734,6 +743,9 @@ class ScoreTracker:
             if not repaired:
                 self._clock_direct = self._clock_direct+1 if trusted else 1
                 self._clock_repairs = 0
+            if not trusted:
+                self.ticks.clear()
+            self.ticks.append((now,total))
             self.clock, self._clock_seconds = clock, total
             self.clock_seen = now
             self.estimated = None
@@ -894,6 +906,15 @@ class ScoreTracker:
                 if not any(self._clock_seconds<edge<=total for edge in (2700,5400,6300,7200,7860)):
                     self.estimated = f"~{total//60:02d}:{total%60:02d}"
 
+    def standing(self,now):
+        """Whether the clock all but stands: both games stop it while the ball is out of play."""
+        if not self.ticks or not 0<=now-self.ticks[-1][0]<=4:
+            return False
+        t,total = self.ticks[-1]
+        before = next(((u,seconds) for u,seconds in reversed(self.ticks) if t-u>=2),None)
+        usual = float(np.median(self.paces)) if len(self.paces)>=5 else 5.
+        return before is not None and t-before[0]<=8 and total-before[1]<=.22*usual*(t-before[0])
+
     def shown_clock(self):
         return self.estimated or self.clock or ""
 
@@ -916,7 +937,7 @@ class ScoreTracker:
             is_decrease = self.score is not None and (score[0] < self.score[0] or score[1] < self.score[1])
             required = 3 if is_decrease else 2
             if score != self._candidate:
-                self._candidate = score
+                self._candidate,self._candidate_at = score,now
                 self._repeats = 0
             self._repeats += 1
             if self._repeats >= required and score != self.score:
@@ -934,6 +955,14 @@ class ScoreTracker:
         while self._goals and self._goals[0] < cutoff:
             self._goals.popleft()
         return goal_scored
+
+    def goal_seen_once(self,now):
+        """A goal needs a second reading, and a replay often hides the board a few seconds after it.
+
+        Without the same two names beside it, it may be the score of another match.
+        """
+        return (self.score is not None and self._candidate is not None and self._repeats==1
+                and sum(self._candidate)==sum(self.score)+1 and self.names_seen==self._candidate_at and now-self._candidate_at<5)
 
     def recent_goals(self, now=None):
         now = time.monotonic() if now is None else now
@@ -1178,6 +1207,7 @@ class ReportClock:
         self.history = deque(maxlen=4)
         self.pace = Pace()
         self.minute = ""
+        self.told,self.same = "",0      # the last line on the terminal, and how often the same pause came after it
         self.active = True
 
     def next_match(self,tempo,now):
@@ -1198,6 +1228,7 @@ class ReportClock:
         self.history.clear()
         self.pace.reset()
         self.minute = ""
+        self.told,self.same = "",0
         self.logger.next_match(now)
 
     def tick(self,now):
@@ -1217,6 +1248,7 @@ class ReportClock:
                        skor="-".join(map(str,board.score)) if board and board.score else "",
                        nama_1=names[0],nama_2=names[1],
                        warna_a=row["tim_a"],warna_b=row["tim_b"])
+            row.update(official_fields(board.official_said() if board else {}))
             order,known = board.team_source(self.patterns) if board else (None,"")
             row["pemetaan_tim"] = known if order and all(names) else ""
             if all(names) and names[0]!=names[1] and order is not None:
@@ -1251,6 +1283,7 @@ class ReportClock:
             entries.update(self.patterns.shots.stats(end))
             entries.update(self.patterns.results.stats(end,self.patterns.shots.done))
             entries.update(self.patterns.corners.stats(end))
+            entries.update(self.patterns.cuts.stats(end))
             entries.update(self.patterns.players_stats())
             entries.update(self.patterns.mistakes.stats(end))
             entries.update({f"pertahanan_{key}_laga":word for key,(word,_) in zip("ab",defence_grades(entries))})
@@ -1266,8 +1299,13 @@ class ReportClock:
             self.history.appendleft(row)
             board_line = board.board_text()+"\n" if board and (board.clock or board.score or any(names)) else ""
             unsure = " (belum yakin)" if row["keyakinan"]=="RENDAH" else ""
-            print(f"{stamp}  {plain(row['kesimpulan'])}{unsure}"
-                  +(f"  |  {board_line.strip()}" if board_line else ""),flush=True)
+            # A stream that stopped would fill the terminal with the same line.
+            told,self.told = self.told,plain(row["kesimpulan"])+unsure
+            self.same = self.same+1 if row["pola"]=="JEDA" and self.told==told else 0
+            if self.same<2:
+                print(f"{stamp}  {self.told}"+(f"  |  {board_line.strip()}" if board_line else ""),flush=True)
+            elif self.same==2:
+                print(f"{stamp}  Masih jeda. Baris yang sama tidak ditulis lagi sampai ada perubahan.\n",flush=True)
             try:
                 self.logger.write_15(row)
             except OSError as error:
@@ -1277,7 +1315,8 @@ class ReportClock:
                 summary.update(opening)
                 summary.update(entries)
                 self.minute = summary["ringkas"]
-                print(f"{stamp}  {openness_text(opening)}  |  {pace_text(row)}\n",flush=True)
+                if self.same<2:
+                    print(f"{stamp}  {openness_text(opening)}  |  {pace_text(row)}\n",flush=True)
                 try:
                     self.logger.write_60(summary)
                 except OSError as error:
@@ -1602,6 +1641,7 @@ def update_analysis_labels(
     values = None
     if players is not None:
         patterns, panel = players
+        patterns.dead = bool(score_tracker and score_tracker.standing(now))
         patterns.observe(rgb, now, tempo_index if level and level!="TERPUTUS" else None,pause,paced=paced)
         if logger:
             logger.record_interval(patterns, now, score_tracker)
@@ -1962,6 +2002,7 @@ def main():
         pending_board = None
         counts.reset()
         score_tracker.reset()
+        score_tracker.official.forget()
         detector.reset()
         players[0].reset_stats()
         memory.forget()
@@ -2030,6 +2071,8 @@ def main():
             from rekam_suara import SoundRecorder
             recorder.sound = SoundRecorder(source.program,lambda:recorder.place)
         players[0].enable_names(tesseract,name_reader)
+        official = dashboard.official = score_tracker.official
+        official.executable = tesseract
         memory = MatchMemory(logger.path.parent if logger.path else None)
         players[0].remember = lambda:memory.recall(players[0],score_tracker,time.monotonic())
         clock = ReportClock(players[0],tempo,logger,time.monotonic(),score_tracker)
@@ -2120,7 +2163,8 @@ def main():
                 crops = {}
             if "skor" in crops:
                 update_score(detector, score_tracker, crops["skor"])
-            if tesseract and pending_board is None and now-last_clock_ocr>=2 and not dashboard.blocked:
+            again = .5 if score_tracker.goal_seen_once(now) else 2
+            if tesseract and pending_board is None and now-last_clock_ocr>=again and not dashboard.blocked:
                 last_clock_ocr = now
                 kit_teams = players[0].tracker.teams
                 order = None,False
@@ -2169,12 +2213,17 @@ def main():
                     players[0].tracker.orientation.new_half()
                 first_half_seen = not second_half
             score_tracker.observe_sides(players[0],now)
+            news = official.poll(name_reader)
+            if news:
+                print(f"{time.strftime('%H:%M:%S')}  {official.text(score_tracker.display_names(),news)}",flush=True)
             text = memory.poll(players[0],score_tracker,now)
             if text:
                 print(text,flush=True)
+            dashboard.order = None
+            dashboard.board_names = score_tracker.display_names()
             if score_tracker.score or score_tracker.clock or any(score_tracker.display_names()):
                 text = score_tracker.board_text()
-                order = score_tracker.team_order(players[0])
+                order = dashboard.order = score_tracker.team_order(players[0])
                 dashboard.names = {}
                 if order and all(score_tracker.display_names()) and players[0].tracker.teams:
                     dashboard.names = dict(zip(players[0].tracker.teams[::order],score_tracker.display_names()))
@@ -2250,6 +2299,7 @@ def main():
             # One packed RGB buffer for analysis, recorder and preview.
             import cv2
             rgb = cv2.cvtColor(np.asarray(screenshot),cv2.COLOR_BGR2RGB)
+            official.observe(rgb,time.monotonic(),score_tracker.shown_clock())
             current = blurred_gray(rgb,True)
             curr_pitch, scale_x, scale_y = pitch_gray(rgb,True)
             if previous is not None and previous.shape!=current.shape:

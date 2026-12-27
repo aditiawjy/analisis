@@ -19,6 +19,8 @@ from scoreboard_reader import misread
 VERSION = 1
 NEEDED = {"now","wall","since","names","score","clock","clock_at","rate","teams","order","data"}
 FILE = "laga_terakhir.json"
+SPARE = "laga_terakhir_cadangan.json"   # an older one, surely on the disk when the power fails
+KEEP = 60.          # seconds between two spares
 SAVE = 5.           # seconds between two saves
 OLDEST = 30*60      # a longer pause outlasts any match
 BREAK = 7*60        # the clock may stand still this long: half-time, drinks, replays
@@ -38,7 +40,7 @@ def snapshot(patterns):
                  for t,k,kind,a in p.attacks.done],
         losses=p.mistakes.losses,free=p.mistakes.free,headers=p.headers.done,
         spaces=p.weak.attacks,conceded=p.weak.goals,beaten=p.weak.beaten,
-        corners=p.corners.done,form=p.form.dump())
+        corners=p.corners.done,cuts=p.cuts.done,form=p.form.dump())
 
 
 def restore(patterns,data,shift,swapped=False):
@@ -80,6 +82,7 @@ def restore(patterns,data,shift,swapped=False):
     p.weak.goals[:0] = [(at(t),team(i)) for t,i in data.get("conceded",())]
     p.weak.beaten[:0] = [(at(t),team(i)) for t,i in data.get("beaten",())]
     p.corners.done[:0] = [(at(t),key(k)) for t,k in data.get("corners",())]
+    p.cuts.done[:0] = [(at(t),team(i)) for t,i in data.get("cuts",())]
     p.form.count += len(done)
     for seen in p.unnamed:
         seen[0] += len(done)
@@ -108,6 +111,9 @@ class MatchMemory:
     """Saves the current match, and takes over the saved one once after a start."""
     def __init__(self,folder,wall=time.time):
         self.path = folder/FILE if folder else None
+        self.spare = folder/SPARE if folder else None
+        self.kept_at = float("-inf")
+        self.sound = False      # the file can be read, so it may become the spare
         self.wall = wall
         self.old = self.read()
         self.asked = None       # when the teams were to be recognised again
@@ -116,21 +122,27 @@ class MatchMemory:
         self.started = None,0.  # the counters being saved, and since when they run
 
     def read(self):
-        try:
-            if not self.path:
-                return None
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-            return data if data["version"]==VERSION and NEEDED<=set(data) else None
-        except (OSError,ValueError,KeyError,TypeError):
-            return None
+        """The last file, or the spare when that one was cut short, as after a power failure."""
+        for path in (self.path,self.spare) if self.path else ():
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                if data["version"]==VERSION and NEEDED<=set(data):
+                    self.sound = path==self.path
+                    return data
+            except (OSError,ValueError,KeyError,TypeError):
+                pass
+        self.sound = False
+        return None
 
     def forget(self):
         """The user reset the counts on purpose."""
         self.old = self.against = self.asked = None
         self.saved_at = float("-inf")
         if self.path:
+            self.sound = False
             try:
                 self.path.unlink(missing_ok=True)
+                self.spare.unlink(missing_ok=True)
             except OSError as error:
                 print(f"Catatan laga terakhir gagal dihapus: {error}",flush=True)
 
@@ -189,6 +201,8 @@ class MatchMemory:
         shift = (now-self.wall())+(old["wall"]-old["now"])
         try:
             restore(patterns,old["data"],shift,swapped)
+            if getattr(board,"official",None):
+                board.official.load(old.get("official",{}),lambda t:t+shift)
         except (KeyError,TypeError,ValueError) as error:
             print(f"Catatan laga terakhir tidak bisa dipakai: {error}",flush=True)
             self.old = None
@@ -219,10 +233,15 @@ class MatchMemory:
         state = dict(version=VERSION,now=now,wall=wall,since=since,names=board.names,score=board.score,
                      clock=board._clock_seconds,clock_at=wall-(now-board.clock_seen),
                      rate=rates[len(rates)//2] if rates else None,teams=patterns.tracker.teams,
-                     order=board.team_order(patterns),data=snapshot(patterns))
+                     order=board.team_order(patterns),data=snapshot(patterns),
+                     official=board.official.dump() if getattr(board,"official",None) else {})
         temporary = self.path.with_suffix(".tmp")
         try:
             temporary.write_text(json.dumps(state,default=float),encoding="utf-8")
+            if self.sound and now-self.kept_at>=KEEP:
+                os.replace(self.path,self.spare)
+                self.kept_at = now
             os.replace(temporary,self.path)
+            self.sound = True
         except OSError as error:
             print(f"Catatan laga gagal disimpan: {error}",flush=True)

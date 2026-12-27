@@ -18,9 +18,11 @@ from chance_tracker import ChanceTracker
 from name_plates import NamePlates
 from player_form import UNREAD, PlayerForm, player_text, standouts
 from corner_tracker import CornerTracker
+from interceptions import Interceptions
 
 
 NAMING = 3.         # seconds that a name may take to be read
+LONG_AGO = 40.      # seconds after which a shot that is found is only counted, no longer followed
 
 
 def minute_summary(rows):
@@ -196,6 +198,10 @@ class SceneFilter:
             self.gone,self.replay = None,False
         return self.replay
 
+    def repeated(self,now):
+        """Whether the picture of this moment is the one before it once more."""
+        return self.still_since is not None and self.still_since<now
+
     def observe(self,rgb,now,score,peak):
         h,w = rgb.shape[:2]
         small = rgb[h//8:7*h//8:max(1,h//36),::max(1,w//64),:3].astype(np.int16)
@@ -281,6 +287,7 @@ class MatchPatterns:
         self.quality = deque()
         self.scene = SceneFilter()
         self.paused = ""
+        self.dead = False       # the match clock stands, so the ball is out of play
         self.defense = DefenseTracker()
         self.attacks = AttackTracker()
         self.shots = ShotTracker()
@@ -290,6 +297,7 @@ class MatchPatterns:
         self.unnamed = deque()  # pictures whose names are still being read
         self.told = {}          # what the names said about each shot, as passed on
         self.corners = CornerTracker()
+        self.cuts = Interceptions()
         self.last_view = LastView()
         self.mistakes = DefenceRecord()
         self.weak = WeakSpots()
@@ -348,7 +356,8 @@ class MatchPatterns:
             return
         self._live.clear()
         started = time.perf_counter()
-        dt = min(.35, now-self.last) if self.last is not None else 0
+        again = not pause and self.scene.repeated(now)
+        dt = min(.35, now-self.last) if self.last is not None and not again else 0
         self.last = now
         direction = self.tracker.direction
         if pause and not self.paused:
@@ -397,13 +406,19 @@ class MatchPatterns:
         entry = self.entries.locked_side if self.entries.latest==now else None
         self.attacks.observe(self.tracker,self.possession.history[-1],None if pause else touch,
                              entry,now,bool(pause or changed or offline or unknown))
-        # Ball and teams stay the same when only the direction is corrected.
-        self.follow_shots(touch,now,bool(pause or offline or unknown),
-                          pause in ("Di luar lapangan","Dugaan replay","Transisi kamera"))
-        self.head_shot(header)
-        self.follow_results(now,bool(pause or changed or offline))
-        self.follow_plates(rgb,touch,now,bool(pause))
-        self.follow_mistakes(touch,now,bool(pause or changed or offline))
+        if again:
+            # What stays in place only because the video stalls is no evidence.
+            self.corners.observe(now,None,(),None,again=True)
+            self.unnamed.append([len(self.shots.done),now,(None,None),None,None,None,False,False,None,True])
+            self.tell_form(now)
+        else:
+            # Ball and teams stay the same when only the direction is corrected.
+            self.follow_shots(touch,now,bool(pause or offline or unknown),
+                              pause in ("Di luar lapangan","Dugaan replay","Transisi kamera"))
+            self.head_shot(header)
+            self.follow_results(now,bool(pause or changed or offline))
+            self.follow_plates(rgb,touch,now,bool(pause),pause=="Gambar diam")
+            self.follow_mistakes(touch,now,bool(pause or changed or offline))
         self.defense.follow_shots(self.shots.done,now)
         self.boxes.observe(self.tracker,self.possession.history[-1],now,pause or offline or unknown)
         self.chances.observe(self,now,both and not pause)
@@ -431,8 +446,9 @@ class MatchPatterns:
         self.shots.observe(now,None,None,None,True)
         self.results.observe(now,None,False,self.shots.done,None,True)
         self.tell_form(now,True)
-        self.form.observe(now,(None,None),None,stop=True)
-        self.corners.observe(now,None,(),None,True)
+        self.form.observe(now,(None,None),None,stop=True,frozen=True)
+        self.corners.observe(now,None,(),None,frozen=True)
+        self.cuts.observe(now,None,None,(),shots=self.shots.done,stop=True)
         self.mistakes.clear()
         self.weak.close()
         self.headers.clear()
@@ -460,7 +476,7 @@ class MatchPatterns:
             self.shots.flying(now,[(float(q[0]),float(q[1])) for q in spots if q],
                               self.tracker.direction if sure else None)
 
-    def follow_plates(self,rgb,touch,now,stop):
+    def follow_plates(self,rgb,touch,now,stop,frozen=False):
         """The players' names show who shoots and when the ball comes at a keeper."""
         sample,mode,body = self.possession.history[-1],self.tracker.orientation,self.tracker.body
         sure = bool(self.tracker.teams) and bool(mode.manual or (mode.settled and not mode.conflict))
@@ -475,10 +491,14 @@ class MatchPatterns:
         point = getattr(getattr(body,"ball",None),"point",None)
         if ball is None and view and isinstance(point,tuple):
             ball = view.ground(*point)
-        people = [p for x,y,_,h,*_ in getattr(body,"people",()) if (p:=view.ground(x,y+.46*h))] if view else ()
-        corner = self.corners.observe(now,view,people,self.form.direction() or direction,stop)
+        feet = [(x,y+.46*h,h) for x,y,_,h,*_ in getattr(body,"people",())] if view else ()
+        people = [p for x,y,_ in feet if (p:=view.ground(x,y))]
+        feet += [(x,y+.46*h,h) for x,y,_,h,*_ in getattr(body,"low",())] if view else ()
+        corner = self.corners.observe(now,view,people,self.form.direction() or direction,stop and not frozen,
+                                      ball if getattr(getattr(body,"ball",None),"measured",False) is True else None,frozen,
+                                      feet=feet,dead=self.dead)
         self.unnamed.append([len(self.shots.done),now,up,self.tracker.direction if self.tracker.teams else None,
-                             ball,touch,stop,sure,corner and self.corners.done[-1]])
+                             ball,touch,stop,sure,corner and self.corners.done[-1],frozen])
         self.tell_form(now)
 
     def tell_form(self,now,everything=False):
@@ -490,19 +510,23 @@ class MatchPatterns:
         form = self.form
         extra = len(form.extra)
         while self.unnamed:
-            shots,t,up,way,ball,touch,stop,sure,corner = self.unnamed[0]
-            names = tuple(None if i is None else self.plates.name(side,i) or UNREAD for side,i in enumerate(up))
-            if UNREAD in names and now-t<NAMING and not everything:
+            shots,t,up,way,ball,touch,stop,sure,corner,frozen = self.unnamed[0]
+            late = everything or now-t>=NAMING
+            names = tuple(None if i is None else self.plates.name(side,i,late) or UNREAD for side,i in enumerate(up))
+            if UNREAD in names and not late:
                 break
             self.unnamed.popleft()
-            form.observe(t,names,way,ball,touch,self.shots.done[:shots],stop,sure)
+            form.observe(t,names,way,ball,touch,self.shots.done[:shots],stop,sure,frozen)
             if corner:
                 form.corner(*corner)        # it may have waited for the direction
         mode = self.tracker.orientation
         sure = self.tracker.teams and (mode.manual or (mode.settled and not mode.conflict))
         direction = self.tracker.direction if sure else None
         for t,key,distance in form.extra[extra:]:
-            self.shots.add(t,1 if form.squad(key)==form.left else -1,distance,direction)
+            if now-t>LONG_AGO:
+                self.shots.remember(t,key,distance)     # the keeper was not known then
+            else:
+                self.shots.add(t,1 if form.squad(key)==form.left else -1,distance,direction)
         for shot,kind in form.saves.items():
             if self.told.get(shot)!=kind:
                 # A shot is only counted once the direction is sure.
@@ -550,6 +574,7 @@ class MatchPatterns:
             people = [p for x,y,_,h,*_ in getattr(body,"people",()) if (p:=view.ground(x,y+.46*h))]
         way = self.tracker.direction if sure else None
         self.mistakes.observe(now,touch,ball,players,people,way,stop)
+        self.cuts.observe(now,touch,ball,players,people,self.shots.done,stop)
         self.weak.observe(now,ball,players,people,way,self.shots.done,stop)
 
     def find_header(self,now,stop):

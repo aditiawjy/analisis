@@ -56,8 +56,56 @@ class ReportTests(unittest.TestCase):
             self.board.update_counts(None)
         return [[cell.cget("text") for cell in cells] for cells in self.board.rows]
 
+    def test_numbers_of_the_game_itself_go_first(self):
+        """They count for the time before them; what was seen afterwards is added."""
+        from official_stats import OfficialStats, Said
+        self.show()
+        p = self.board.patterns
+        p.shots.done += [(10,"a",12.),(20,"b",12.),(60,"b",12.),(70,"a",12.)]
+        p.results.results.update({(10,"a"):"ditangkap",(60,"b"):"ditepis"})
+        p.corners.done += [(12,"a"),(45,"a"),(80,"b")]
+        own = [[row[2],row[5]] for row in self.show()]
+        self.assertEqual(own,[["2 (1)","2"],["2 (1)","1"]])
+        self.assertFalse(self.board.said.winfo_manager())
+        official = self.board.official = OfficialStats()
+        for name,pair in (("tembakan",(6,3)),("tepat",(4,1)),("pojok",(5,2))):
+            official.accept(name,Said(*pair,40.,"58"))
+        self.assertEqual([[row[2],row[5]] for row in self.show()],own)         # which team is which is not known yet
+        self.assertTrue(self.board.said.winfo_manager())
+        self.board.order,self.board.board_names = 1,("NED","POL")
+        self.assertEqual([[row[2],row[5]] for row in self.show()],[["7 (4)","5"],["4 (2)","3"]])
+        self.assertEqual(self.board.said.cget("text"),"Angka resmi gim (NED - POL):  tembakan 6 - 3 (58')  ·  tepat 4 - 1 (58')  ·  pojok 5 - 2 (58')")
+        self.show(details=True)
+        self.assertIn("sepak pojok 5 - 2 (menit 58)",self.board.full.cget("text"))
+        self.board.order = -1
+        self.assertEqual([[row[2],row[5]] for row in self.show()],[["4 (1)","2"],["7 (5)","6"]])
+        official.forget()
+        self.assertEqual([[row[2],row[5]] for row in self.show()],own)
+        self.assertFalse(self.board.said.winfo_manager())
+
+    def test_shots_on_target_are_never_more_than_all_shots(self):
+        from official_stats import OfficialStats, Said
+        self.show()
+        p = self.board.patterns
+        p.shots.done += [(t,"a",12.) for t in (10,20,30)]
+        p.results.results.update({(t,"a"):"ditangkap" for t in (10,20,30)})
+        self.board.official,self.board.order = OfficialStats(),1
+        self.board.official.accept("tembakan",Said(2,1,40.,""))
+        self.assertEqual([row[2] for row in self.show()],["2 (2)","1 (0)"])
+        self.board.official.forget()
+        self.board.official.accept("tepat",Said(5,1,40.,""))
+        self.assertEqual([row[2] for row in self.show()],["5 (5)","1 (1)"])
+
+    def test_interceptions_have_their_own_column(self):
+        self.show()
+        self.board.patterns.cuts.done += [(50.,1),(60.,1),(70.,0)]
+        self.assertEqual([title.cget("text") for title in self.board.titles][3],"Interception")
+        self.assertEqual([row[3] for row in self.show()],["1","2"])
+        self.show(names={"Oranye":"AUS"},details=True)
+        self.assertIn("(hanya yang terlihat jelas):  AUS 1,  Putih 2",self.board.full.cget("text"))
+
     def test_short_table_under_the_video(self):
-        self.assertEqual(self.show()[0],["Oranye →","—","0","—","0 / 0","0"])
+        self.assertEqual(self.show()[0],["Oranye →","—","0","0","0 / 0","0"])
         p = self.board.patterns
         for t in (20,60,90):
             p.entries.events.append((t,"a"))
@@ -97,11 +145,12 @@ class ReportTests(unittest.TestCase):
                     masuk_tanpa_bola=1,masuk_tidak_pasti=0)
         stats = {f"{k}_{team}":v if team=="a" else "" for k,v in seen.items() for team in "ab"}
         with patch.object(self.board.patterns.boxes,"stats",return_value=stats):
-            self.assertEqual([row[3] for row in self.show()],["2 dari 3","—"])
+            def inside():
+                self.show(details=True)
+                return self.board.full.cget("text")
+            self.assertIn("Oranye 3 (2 tanpa bola, 4 bek)   |   Putih belum terlihat",inside())
             stats["minimal_tanpa_bola_a"] = 1
-            self.assertEqual(self.show()[0][3],"≥1 dari 3")
-            stats["di_kotak_a"] = 0
-            self.assertEqual(self.show()[0][3],"0")
+            self.assertIn("Oranye 3 (≥1 tanpa bola, 4 bek)",inside())
 
     def test_everything_else_is_in_the_detail_window(self):
         self.show()

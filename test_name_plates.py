@@ -50,6 +50,8 @@ class PlateTests(unittest.TestCase):
         self.assertEqual(parse("18 A. DI MARIA",0),(18,"A. DI MARIA"))
         self.assertEqual(parse("SAKA7",1),(7,"SAKA"))
         self.assertEqual(parse("CROCOMBE |!",1),(1,"CROCOMBE"))
+        self.assertEqual(parse("TER STEGEN |",1),(1,"TER STEGEN"))
+        self.assertEqual(parse("SANE 19 |",1),(19,"SANE"))
         self.assertEqual(parse("GREALISH 11",1),(11,"GREALISH"))
         self.assertEqual(parse("10L. MESSI",0),(10,"L. MESSI"))
         for text in ("","SILVA","10","100 SILVA","7 --"):
@@ -87,6 +89,35 @@ class PlateTests(unittest.TestCase):
         plates.observe(picture(noise=22))
         self.assertEqual(plates.now,first)
 
+    def test_a_nine_read_as_a_question_mark_is_no_keeper(self):
+        for text,side,found in (("M. MOUNT 1?",1,(19,"M. MOUNT")),("K.HAVERTZ 2?\n",1,(29,"K.HAVERTZ")),("1? NICOLAS PEPE",0,(19,"NICOLAS PEPE")),
+                                ("4& FABREGAS",0,None),("FABREGAS 4&",1,None),("- GYOKERES 17)",1,(17,"GYOKERES")),("KEPA 1",1,(1,"KEPA"))):
+            with self.subTest(text):
+                self.assertEqual(parse(text,side),found)
+
+    def test_two_players_with_one_name_are_told_apart(self):
+        """MEX-ARG: the keeper MARTINEZ 23 was taken for the striker MARTINEZ 22, so his saves were not counted."""
+        for size in ((745,419),(1280,720)):
+            plates,found = NamePlates(),[]
+            for k,text in enumerate(["22 MARTINEZ"]*8+["23 MARTINEZ"]*3+["22 MARTINEZ"]*2+["23 MARTINEZ"]):
+                rgb = picture(None,None,layout="EA",size=(1490,838),noise=k)
+                rgb[758:791,80:345] = (22,40,24)
+                cv2.putText(rgb,text,(84,785),0,.85,(245,245,245),2,cv2.LINE_AA)
+                rgb[746:756,82:290] = (60,200,190)
+                plates.layout = "EA"
+                plates.observe(cv2.resize(rgb,size,interpolation=cv2.INTER_AREA))
+                found.append(plates.now[0])
+            self.assertEqual(found,[0]*8+[1]*3+[0]*2+[1])
+            plates.known[0][0]["read"] = [(22,"MARTINEZ")]
+            self.assertEqual(plates.name(0,0),(22,"MARTINEZ"))
+            self.assertIsNone(plates.name(0,1))         # not read yet, and surely not 22
+            self.assertIsNone(plates.name(0,1,True))
+            # Something bright behind one picture of a plate makes it look new; it never comes back to be read.
+            glimpse = dict(plates.known[0][0],read=[],seen=1,digits=plates.known[0][0]["digits"]*.88)
+            plates.known[0].append(glimpse)
+            self.assertIsNone(plates.name(0,2))
+            self.assertEqual(plates.name(0,2,True),(22,"MARTINEZ"))
+
     def test_each_plate_is_read_a_few_times_only(self):
         plates,calls = NamePlates("tesseract"),[]
         def read(executable,page):
@@ -117,6 +148,24 @@ class PlateTests(unittest.TestCase):
         self.assertGreaterEqual(len(pages),2)
         self.assertGreater(pages[-1][:,-pages[-1].shape[1]//9:].min(),200)
         self.assertLess(pages[-1][:,:pages[-1].shape[1]//2].min(),60)
+
+    def test_the_last_digit_is_whole_when_the_video_was_found_a_little_off(self):
+        """NED-GER: GNABRY 10 was read as number 1, and so taken for the keeper."""
+        for shift in (0,3):
+            rgb = picture(None,None,layout="EA",size=(744,419))
+            line = 704+shift
+            rgb[round(.9*419):round(.947*419),572+shift:line] = (22,40,24)
+            rgb[round(.89*419):round(.903*419),578+shift:690] = (60,200,190)
+            rgb[round(.88*419):round(.95*419),line:line+2] = 250
+            rgb[383:392,line-8:line-2] = 245          # the last digit, six dots wide
+            plates = NamePlates()
+            plates.layout = "EA"
+            for _ in range(3):
+                plates.observe(rgb)
+            total,count = plates.known[1][0]["light"]
+            bright = total/count>200
+            self.assertEqual(bright.any(axis=0).sum(),6)
+            self.assertFalse(bright.all(axis=0).any())
 
     def test_tesseract_may_fail(self):
         plates = NamePlates("tesseract")

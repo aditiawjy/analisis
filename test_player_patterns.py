@@ -1,13 +1,16 @@
 import csv
 import tempfile
+import time
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from types import SimpleNamespace as NS
+from unittest.mock import Mock, patch
 
 import numpy as np
 
 from match_patterns import MatchPatterns, SceneFilter, minute_summary
-from monitor_video import AnalysisLogger, MatchAnalyzer, ReportClock, TempoTracker, estimate_camera_and_player_motion
+from monitor_video import (AnalysisLogger, MatchAnalyzer, ReportClock, ScoreTracker, TempoTracker,
+                           estimate_camera_and_player_motion, update_analysis_labels)
 from pitch_mapper import Projection
 from player_tracker import Marker, Movement, PlayerTracker, pair_tracks, shirt_masks
 from possession_tracker import Sample
@@ -307,6 +310,50 @@ class ReportTests(unittest.TestCase):
         self.assertEqual([r["pola"] for r in clock.history],
                          ["BELUM TERKONFIRMASI","JEDA","JEDA"])
         self.assertEqual(clock.history[0]["tempo"],"BELUM TERUKUR")
+
+    def test_the_corner_rule_hears_that_the_clock_stands(self):
+        rgb = np.full((360,640,3),(70,140,45),np.uint8)
+        for readings,stands in ((("67:10","67:17","67:18"),True),(("67:10","67:24","67:38"),False)):
+            p,board = MatchPatterns(),ScoreTracker()
+            now = time.monotonic()
+            for k,reading in enumerate(readings):
+                board.observe_clock(reading,now-6+2.9*k)
+            with patch.object(p.corners,"observe",return_value=None) as corners:
+                update_analysis_labels(self.tempo,MatchAnalyzer(),*(Mock() for _ in range(3)),8.,0.,0.,1.,1.,
+                                       score_tracker=board,players=(p,Mock()),rgb=rgb)
+            self.assertEqual(corners.call_args.kwargs["dead"],stands)
+
+    def test_the_corner_rule_hears_of_the_taker_beside_the_pitch(self):
+        p = MatchPatterns()
+        view = Mock(ground=lambda x,y:(x/10,y/10))
+        p.tracker.body = NS(pitch=NS(view=view),ball=NS(point=None,measured=False),people=[(300.,200.,14.,30.,.7)],
+                            low=[(148.,331.,17.,48.,.6)])
+        p.possession.record(Sample(1.,.1,True,False,0))
+        with patch.object(p.corners,"observe",return_value=None) as corners:
+            p.follow_plates(np.full((360,640,3),(70,140,45),np.uint8),None,1.,False)
+        self.assertEqual([round(x) for x,_,_ in corners.call_args.kwargs["feet"]],[300,148])
+        self.assertEqual(len(corners.call_args.args[2]),1)          # but he is not one of those on the pitch
+
+    def test_a_long_pause_is_told_once(self):
+        """Seen live: the stream stopped, and the same line came every 15 seconds for minutes."""
+        self.fill(lambda t: None,True)
+        rows = []
+        clock = ReportClock(self.p,self.tempo,NS(match_number=1,write_15=rows.append,write_60=rows.append,
+                                                 write_summary=lambda:None),0)
+        with patch("builtins.print") as told:
+            report = self.p.report_15
+            pause = dict(pola="JEDA",kesimpulan="Banyak jeda atau tayangan ulang (terbanyak: Gambar diam).",keyakinan="TINGGI")
+            with patch.object(self.p,"report_15",side_effect=lambda end:{**report(end),**pause}):
+                clock.tick(150)
+            lines = [c.args[0] for c in told.call_args_list]
+            self.assertEqual(sum("Gambar diam" in line for line in lines),2)
+            self.assertEqual(sum("Masih jeda" in line for line in lines),1)
+            self.assertEqual(len(lines),3)
+            self.assertEqual(len(rows),10+2)            # the files keep every one
+            told.reset_mock()
+            clock.tick(165)                             # something else again
+            self.assertEqual(len(told.call_args_list),1)
+            self.assertNotIn("jeda",told.call_args_list[0].args[0].lower())
 
     def test_partial_movement_does_not_hide_loose_ball_location(self):
         for i in range(76):
