@@ -55,6 +55,14 @@ BOX = 40.32
 LEAN = -.55         # a box front leans this much when the camera follows a corner kick
 
 
+def along(view,old,new):
+    """Metres between two image points measured along the touchline, positive to the right."""
+    a,b = (view.ground(*old),view.ground(*new)) if view is not None else (None,None)
+    if a and b:
+        return b[0]-a[0]
+    return (new[0]-old[0])/(BASE+ROW*new[1])
+
+
 def box_height(scale,far=True):
     """Image rows covered by the penalty box, from the scale at one corner."""
     left = HEIGHT-BOX*GROW*scale if far else HEIGHT+BOX*GROW*scale

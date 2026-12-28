@@ -152,12 +152,14 @@ class ShotTracker:
         """Remember the ball close in front of goal, whoever seems to have it.
 
         Away from the goal line it must have moved: before a goal kick it lies
-        there as well, and the broadcast shows the keeper.
+        there as well, and the broadcast shows the keeper. A single find with no
+        ball for seconds before it is a spot: NED - MEX, 64:49, next to the keeper
+        while the ball was out on the far side and a substitution followed.
         """
         depth,across = self.depth(point[0],side),abs(point[1]-GOAL)
         if max(depth,across)<=MELEE:
             moved = any(now-t<=2.5 and hypot(x-point[0],y-point[1])>=2 for t,x,y in self.path)
-            self.melee = (now,side,hypot(depth,across)) if moved or depth<=2.5 else None
+            self.melee = (now,side,hypot(depth,across)) if moved or depth<=2.5 and len(self.path)>1 else None
             self.astray = 0
         elif self.melee:
             # A spot elsewhere much later may be a boot. The ball itself is seen

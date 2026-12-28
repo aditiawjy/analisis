@@ -154,7 +154,7 @@ class LiveTrackingTests(unittest.TestCase):
         body = NS(ball=ball,shift=(0,0),pitch=NS(view=None),
                   sizes={(100,100):(12,22),(180,100):(12,22)},ids={(100,100):5})
         t = NS(body=body,teams=("A","B"),visible=[[(100,100)],[(180,100)]],
-               tracks=(),orientation=NS(manual=True),direction=1,ground_tracks={})
+               tracks=(),screen_speeds=[],orientation=NS(manual=True),direction=1,ground_tracks={})
         for time,identity,expected in [(1,5,-1),(1.1,6,-1),(1.2,6,0),(1.3,6,-1)]:
             body.ids[100,100] = identity
             p.observe(t,time,.1,time==1.3)
@@ -238,7 +238,7 @@ class LiveTrackingTests(unittest.TestCase):
         body = NS(ball=ball,shift=(0,0),pitch=NS(view=NS(ground=lambda x,y:(x/2,30))),
                   sizes={(100,100):(12,22),(180,100):(12,22)},ids={(100,100):5})
         t = NS(body=body,teams=("A","B"),visible=[[(100,100)],[(180,100)]],
-               tracks=(),orientation=NS(manual=True),direction=1,ground_tracks={},
+               tracks=(),screen_speeds=[],orientation=NS(manual=True),direction=1,ground_tracks={},
                feet=lambda:[(0,100,110.12),(1,180,110.12)],formation=lambda *_:None)
         p.observe(t,1,.1,False)
         body.pitch.view = None

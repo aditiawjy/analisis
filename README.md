@@ -19,13 +19,15 @@ Mode layar: pilih area video dan papan skor, lalu jalankan monitor.
 ```powershell
 .venv\Scripts\python.exe pilih_area_video.py
 .venv\Scripts\python.exe pilih_area_video.py --papan lengkap
-.venv\Scripts\python.exe monitor_video.py --log auto
+.venv\Scripts\python.exe monitor_video.py
 ```
+
+Catatan, ringkasan, dan rekap laga disimpan otomatis di folder `rekaman`. Tambahkan `--tanpa-log` kalau tidak mau menyimpan apa pun, atau `--log <file>.csv` untuk memilih tempatnya.
 
 Mode stream atau file:
 
 ```powershell
-.venv\Scripts\python.exe monitor_video.py --sumber https://twitch.tv/ai_rivals_1 --log auto
+.venv\Scripts\python.exe monitor_video.py --sumber https://twitch.tv/ai_rivals_1
 ```
 
 Kalau skor atau menit kosong, kalibrasi dulu (`--papan lengkap` untuk mode layar,
@@ -45,7 +47,7 @@ Kalau banyak laporan berstatus `JEDA`, lihat kolom `alasan_jeda` di CSV `_15s`.
 - `bola_masuk_serangan_*`: tim penyerang terlihat memegang bola sebelum atau sesudahnya.
 - `bola_masuk_sendiri_*`: tim yang menjaga kotak memainkan bola di kotaknya sendiri.
 - `bola_masuk_tak_pasti_*`: asal bola belum terbaca.
-- Hanya `serangan` di kedua kotak yang ikut menambah skor keterbukaan.
+- Hanya `serangan` di kedua kotak yang ikut menambah skor keterbukaan. Serangan yang bergantian juga menaikkannya, lihat Saling serang.
 - Kalau bola tertutup pemain saat melewati garis, tetap dihitung asal terlihat di luar kotak lalu dua kali di dalam, paling lama 3 detik kemudian.
 
 ## Jendela video
@@ -78,6 +80,15 @@ Bola yang tertutup pemain masih sering tidak terbaca.
 - Posisi bola dan pemain dihitung dari garis tengah beserta lingkarannya, atau dari garis kotak penalti. Salah satunya cukup.
 - Garis tengah hanya diterima kalau lingkarannya berada di atas rumput. Kalau jatuh di papan iklan, itu garis gawang.
 
+## Gerakan pemain
+
+- Kecepatan pemain diukur dalam meter per detik di atas peta lapangan, bukan piksel. Pemain di sisi jauh dan dekat kamera dinilai sama.
+- **Lari** berarti minimal 2 meter per detik ke arah gawang lawan (maju) atau gawang sendiri (mundur), dirata-ratakan selama 0,45 detik. Berjalan tidak dihitung.
+- Pemain yang baru terlihat kurang dari 0,25 detik belum dinilai, jadi panahnya belum muncul.
+- Sebuah tim disebut maju kalau minimal 2 pemainnya lari maju, lebih banyak daripada lawan, dan ada lawan yang mundur.
+- Tayangan ulang tidak lagi membuang satu menit penuh. Kalau minimal 25 detik dan separuh waktu mainnya terbaca, skornya dihitung dari waktu mainnya saja dan ditandai, misalnya `(dari 35 detik permainan)`. Skor seperti ini bisa meleset sekitar 10 poin. Lamanya ada di kolom CSV `detik_dinilai_60s`.
+- Skor terbuka/tertutup dari versi sebelum 28 Desember 2026 cenderung terlalu tinggi, jadi jangan dibandingkan langsung dengan yang baru.
+
 ## Membaca tampilan
 
 Tulisan besar di atas menjelaskan keadaan sekarang (`situasi.py`):
@@ -89,6 +100,17 @@ Tulisan besar di atas menjelaskan keadaan sekarang (`situasi.py`):
 - `PERMAINAN TIDAK TERLIHAT` / `JEDA`: kamera dekat, tayangan ulang, atau di luar lapangan.
 
 Di bawahnya ada kesimpulan 1 menit terakhir (terbuka, sedang, atau tertutup) dan laporan 15 detik.
+
+**Saling serang** (`exchange.py`) dibaca dari urutan serangan, bola masuk kotak, dan tembakan kedua tim, jadi tetap muncul walau gerak pemain kurang terbaca saat kamera berpindah cepat:
+
+- `SALING SERANG`: dalam 1 menit serangan berganti tim minimal 2 kali (A, B, lalu A lagi). Skor keterbukaan paling rendah 50.
+- `SALING SERANG CEPAT`: berganti minimal 3 kali, atau jarak antar serangan (dari awal serangan terakhir sebuah tim ke awal serangan lawan) biasanya paling lama 12 detik. Skor keterbukaan paling rendah 65 (Terbuka).
+- Kalau hanya satu tim yang tercatat menyerang (minimal 2 serangan) dan bola tidak masuk kotak satunya, tulisannya "X lebih banyak menyerang" dan skor keterbukaan paling tinggi 64, walau kedua tim sama-sama maju. Kalau belum ada serangan yang berbalas, tulisannya "kedua tim bergantian maju, belum saling serang".
+- Kalau gerak pemain kurang terbaca, tulisan saling serang tetap muncul tetapi tanpa skor keterbukaan.
+- Hanya dinilai untuk 1 menit, bukan untuk kotak 15, 30, dan 120 detik.
+- Tayangan ulang tidak ikut dihitung dalam jarak antar serangan. Tidak dinilai kalau arah serangan belum pasti atau lebih dari setengah menitnya jeda.
+- Judul serangan ditambah "Langsung membalas serangan X" kalau serangan dimulai paling lama 8 detik sesudah serangan lawan. Tulisan itu hilang 12 detik sesudah serangan dimulai.
+- Kolom CSV: `saling_serang_60s` (CEPAT, YA, TIDAK, atau kosong), `ganti_serangan_60s`, `jarak_serangan_60s`, `menyerang_sendiri_60s` (a atau b).
 
 Baris kuning bertanda ⚠ muncul kalau pembacaan buruk, beserta cara mengatasinya (`peringatan.py`): video membeku, lapangan tidak terlihat, pemain atau salah satu tim jarang terbaca, atau arah serangan meragukan. Di terminal, peringatan yang sama ditulis paling sering sekali dalam 2 menit.
 
@@ -125,6 +147,8 @@ Baris kuning bertanda ⚠ muncul kalau pembacaan buruk, beserta cara mengatasiny
 - Setelah tembakan, bola diikuti sampai 10 detik. Hasilnya: gol, ditangkap kiper, ditepis kiper, mental, melenceng, atau belum jelas.
 - **Gol** hanya dari papan skor. **Mental** berarti bola berbalik di depan gawang, tetapi tidak terlihat menyentuh kiper (bisa bek atau tiang).
 - **Belum jelas** sering muncul karena bola mudah hilang di dekat gawang. Bola yang hilang lalu muncul lagi di depan gawang tidak dianggap ditepis, karena bola yang melenceng juga mental dari dinding di belakang gawang.
+- **Permainan dimulai lagi:** kalau hasil tembakan belum jelas sampai ada jeda (minimal 3 detik), cara permainan dimulai lagi ikut dibaca. Bola yang diletakkan diam di kotak gawang berarti tendangan gawang, jadi tembakannya **melenceng**. Sepak pojok untuk tim yang menembak berarti **mental**. Ini juga jalan kalau nama pemain tidak terbaca.
+- **Permainan berjalan terus:** kalau bola terlihat di badan kiper sesudah tembakan, lalu 10 detik tidak ada jeda dan bola terlihat lagi jauh dari gawang, itu dihitung penyelamatan (**ditangkap** atau **ditepis**).
 - **Ditangkap:** bola di tangan kiper tidak terlihat, jadi tangkapan baru terbaca saat kiper melemparnya keluar, biasanya 2 sampai 5 detik setelah tembakan.
 - **Tepat sasaran** adalah gol, ditangkap, dan ditepis. **Melenceng** adalah tembakan yang keluar. Mental dan belum jelas tidak masuk keduanya.
 - Terlihat 10 detik di bawah video, lalu di **Detail**, halaman ringkasan, dan CSV (`tembakan_ditepis_a_laga`, `tembakan_tepat_a_laga`, dan seterusnya).
@@ -175,14 +199,36 @@ Baris kuning bertanda ⚠ muncul kalau pembacaan buruk, beserta cara mengatasiny
 - Ini perkiraan dari yang terlihat di layar, bukan nilai resmi dari permainan. Permainan ini tidak menampilkan nilai pemain di layar.
 - Di bawah video hanya satu pemain per tim; daftar lengkap di **Detail**, CSV (`pemain_bagus_a`, `pemain_kurang_a`), dan halaman ringkasan.
 
+## Nilai serangan
+
+- **TAJAM / BIASA / TUMPUL** untuk tiap tim di bawah tabel, misalnya "GER TAJAM (cepat, lewat sayap kanan)". Alasannya ada di **Detail**, terminal menulisnya tiap menit, dan CSV menyimpannya di `serangan_a_laga` dan `pola_serangan_a`.
+- Gol dibaca dari papan skor, jadi gol sebelum aplikasi mulai menonton ikut dihitung. Serangan dan tembakan tetap hanya yang terlihat.
+- **TAJAM** kalau golnya 3 atau lebih, 2 sebelum menit 60, atau banyak dibanding serangan yang terlihat (minimal 2), atau minimal dua tanda ini ada: 75% serangan masuk kotak, sering menembak, sering tepat sasaran, atau sudah mencetak gol.
+- **TUMPUL** kalau paling banyak 45% serangan masuk kotak, jarang menembak, dan belum ada tembakan tepat atau gol.
+- **Pola:** "cepat" kalau biasanya paling lama 5,5 detik dari tengah lapangan ke kotak, "sabar" kalau minimal 8,5 detik. Sisi (sayap kiri, tengah, sayap kanan) dilihat dari tim yang menyerang, dan baru disebut kalau minimal 4 serangan terbaca dan 55% lewat sisi itu.
+
 ## Nilai pertahanan
 
-- **KUAT / BIASA / RAPUH** untuk tiap tim, dengan alasannya, di **Detail**, halaman ringkasan, dan CSV (`pertahanan_a_laga`). Perlu minimal 4 serangan lawan yang selesai; sebelum itu tertulis "belum cukup data".
-- **RAPUH** kalau minimal dua tanda ini ada: 70% serangan lawan masuk kotak, sering ditembak, sering kehilangan bola di belakang, atau sering membiarkan lawan bebas di kotak.
-- **KUAT** kalau paling banyak 40% serangan lawan masuk kotak dan tidak ada tanda di atas.
+- **KUAT / BIASA / RAPUH** untuk tiap tim di bawah tabel, dengan alasannya di **Detail**, juga di halaman ringkasan dan CSV (`pertahanan_a_laga`). Baru dinilai setelah 4 serangan lawan, 3 tembakan lawan, atau 2 kali kebobolan.
+- **RAPUH** kalau kebobolan 3 gol atau lebih, 2 sebelum menit 60, atau banyak dibanding serangan lawan yang terlihat (minimal 2), atau minimal dua tanda ini ada: 75% serangan lawan masuk kotak, sering ditembak, sering kehilangan bola di belakang, sering membiarkan lawan bebas di kotak, bek sering dilewati, atau sudah kebobolan 2 gol.
+- **KUAT** kalau paling banyak 45% serangan lawan masuk kotak, belum kebobolan, dan tidak ada tanda di atas.
+- Sesudah menit 60, tim yang belum kebobolan tidak disebut RAPUH dan tim yang belum mencetak gol tidak disebut TAJAM. Beberapa serangan yang sempat terlihat tidak membantah hasil satu laga.
+- "Sering ditembus dari kiri" dilihat dari tim yang bertahan, dan perlu minimal 3 serangan yang masuk kotak.
+- Serangan yang hanya terlihat saat bolanya masuk kotak, misalnya sesudah pojok, ikut dihitung. Itu sebabnya angkanya bisa lebih besar daripada baris "Tembus ke kotak lawan".
+- Nilai yang sudah muncul baru berganti kalau angkanya berubah cukup jelas, supaya tidak bolak-balik.
 - **Kehilangan bola di belakang:** tim memegang bola minimal 1 detik di sepertiga lapangan sendiri, lalu lawan merebutnya di sana.
 - **Lawan bebas:** tidak ada orang lain dalam jarak 4 meter dari penyerang di kotak, minimal 0,6 detik.
-- Nilainya untuk seluruh tim, bukan per pemain, dan bukan ramalan akan kebobolan.
+- Nilai serangan dan pertahanan menggambarkan yang sudah terjadi, untuk seluruh tim. Itu bukan ramalan gol: di catatan laga, tidak ada satu angka pun yang bisa menebak siapa yang mencetak gol berikutnya.
+
+## Nilai kiper
+
+- **BAGUS / BIASA / JELEK** untuk kiper tiap tim di bawah tabel, di terminal, di **Detail**, di halaman ringkasan (hanya BAGUS dan JELEK), dan di CSV (`kiper_nilai_a`, `kiper_alasan_a`). Baru dinilai setelah 3 tembakan ke kiper, 2 gol, atau 2 penyelamatan.
+- **BAGUS** kalau minimal 2 penyelamatan jelas dan minimal 3 penyelamatan untuk tiap gol.
+- **JELEK** kalau kebobolan minimal 2 gol dan golnya tidak kurang dari tembakan yang gagal. Gol yang terjadi tepat sesudah bek dilewati tidak dibebankan ke kiper.
+- Gol di papan skor yang tidak sempat ditonton mencegah nilai BAGUS, tetapi tidak membuat kiper JELEK, karena penyelamatannya saat itu juga tidak terlihat.
+- Tembakan yang hasilnya belum jelas bukan gol, jadi mencegah nilai JELEK, tetapi tidak pernah dipakai untuk memberi nilai BAGUS.
+- Kalau gim sempat menampilkan jumlah tembakan tepat, angka itu yang dipakai: penyelamatan = tembakan tepat lawan dikurangi gol di papan skor.
+- Tanda `kiper` di titik lemah memakai nilai yang sama.
 
 ## Tabel di bawah video
 
@@ -252,7 +298,7 @@ Lama tiap tim memegang bola dalam 15 detik terakhir (`pegang_bola_a`, `pegang_bo
 ## Rekam bahan latihan bola
 
 ```powershell
-.venv\Scripts\python.exe monitor_video.py --log auto --rekam
+.venv\Scripts\python.exe monitor_video.py --rekam
 ```
 
 - Menyimpan setiap gambar yang dianalisis selama permainan ke `rekaman/latihan/<waktu>_laga<nomor>/`. Jeda, tayangan ulang, video yang membeku, dan gambar yang tertutup menu situs tidak disimpan. Tidak ada yang dikirim ke luar komputer.
@@ -277,7 +323,7 @@ Lama tiap tim memegang bola dalam 15 detik terakhir (`pegang_bola_a`, `pegang_bo
 
 ## Menutup lalu membuka lagi aplikasi
 
-- Hitungan laga disimpan tiap 5 detik di `rekaman/laga_terakhir.json`. Kalau aplikasi dibuka lagi pada laga yang sama, hitungannya diteruskan dan terminal menulis "Laga ... dilanjutkan". Hanya untuk mode layar dengan `--log`. Salinan yang sedikit lebih lama ada di `laga_terakhir_cadangan.json`, dipakai kalau komputer mati mendadak dan berkas utamanya rusak.
+- Hitungan laga disimpan tiap 5 detik di `rekaman/laga_terakhir.json`. Kalau aplikasi dibuka lagi pada laga yang sama, hitungannya diteruskan dan terminal menulis "Laga ... dilanjutkan". Hanya untuk mode layar, dan tidak dengan `--tanpa-log`. Salinan yang sedikit lebih lama ada di `laga_terakhir_cadangan.json`, dipakai kalau komputer mati mendadak dan berkas utamanya rusak.
 - Laga dianggap sama kalau nama kedua tim sama, skornya tidak berkurang, dan menitnya cocok dengan lama aplikasi ditutup (paling lama 30 menit). Kalau tidak cocok, hitungan mulai dari nol.
 - Yang terjadi selama aplikasi tertutup tidak ikut terhitung.
 - Tombol **Reset (R)** di Detail dan **Atur tim** tetap memulai hitungan dari nol.

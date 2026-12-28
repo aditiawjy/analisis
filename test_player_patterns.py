@@ -12,6 +12,7 @@ from match_patterns import MatchPatterns, SceneFilter, minute_summary
 from monitor_video import (AnalysisLogger, MatchAnalyzer, ReportClock, ScoreTracker, TempoTracker,
                            estimate_camera_and_player_motion, update_analysis_labels)
 from pitch_mapper import Projection
+from situasi import openness_text
 from player_tracker import Marker, Movement, PlayerTracker, pair_tracks, shirt_masks
 from possession_tracker import Sample
 from vision_yolo import OfficialFilter
@@ -185,6 +186,54 @@ class OpennessTests(unittest.TestCase):
         self.assertEqual(p.openness()["keterbukaan"],"Data kurang")
         p.quality.append((60,False,False,False,"Replay"))
         self.assertEqual(p.openness()["keterbukaan"],"Jeda")
+
+    def replay(self,p,start,end):
+        """Turn part of the sampled minute into a replay."""
+        for i,(t,dt,_) in enumerate(p.samples):
+            hidden = start<=t<=end
+            if hidden:
+                p.samples[i] = (t,0.,None)
+            p.quality.append((t,not hidden,not hidden,False,"Dugaan replay" if hidden else ""))
+        return p
+
+    def test_a_replay_does_not_erase_the_minute(self):
+        side = lambda t:int(t//5)%2
+        whole = self.replay(self.sample(side),-2,-1).openness()
+        self.assertEqual(whole["detik_dinilai"],60)
+        for start,end in ((0,25),(20,45),(35,60)):          # also when it is still going on
+            r = self.replay(self.sample(side),start,end).openness()
+            self.assertEqual(r["keterbukaan"],whole["keterbukaan"])
+            self.assertAlmostEqual(r["skor_keterbukaan"],whole["skor_keterbukaan"],delta=8)
+            self.assertAlmostEqual(r["detik_dinilai"],35,delta=1)
+            self.assertEqual(r["keyakinan_keterbukaan"],"Rendah")
+            self.assertIn("dari 35 detik permainan",openness_text(r))
+        self.assertNotIn("detik permainan",openness_text(whole))
+        self.assertEqual(self.replay(self.sample(side),20,60).openness()["keterbukaan"],"Jeda")
+        self.assertEqual(self.replay(self.sample(side),10,50).openness()["keterbukaan"],"Data kurang")
+
+    def test_a_replay_does_not_fill_the_first_minute(self):
+        side = lambda t:int(t//5)%2
+        for seconds,start in ((33,31),(45,32)):
+            r = self.replay(self.sample(side,seconds=seconds),start,seconds).openness()
+            self.assertEqual((r["keterbukaan"],r["skor_keterbukaan"]),("Mengisi",""))
+        self.assertEqual(self.replay(self.sample(side,seconds=80),75,80).openness(120)["keterbukaan"],"Mengisi")
+
+    def test_the_ball_counts_in_part_of_a_minute_too(self):
+        p = self.replay(self.sample(lambda t:int(t//5)%2),35,60)
+        self.assertEqual(p.openness()["dasar_keterbukaan"],"Gerak pemain")
+        p.possession.history.extend(NS(time=i/5,dt=.2,owner=0,confirmed_at=None,formation=None,entry=False,absolute=None,
+                                       lateral=None,seen=False,mapped=False,reason="Dekat",passed=False)
+                                    for i in range(1,176))
+        p._live.clear()
+        p.possession.metrics = lambda *_:{}
+        self.assertEqual(p.openness()["dasar_keterbukaan"],"Gerak + bola")
+
+    def test_no_trend_from_part_of_a_minute(self):
+        side = lambda t:None if t<60 else int(t//5)%2
+        self.assertEqual(self.replay(self.sample(side,seconds=120),-2,-1).openness()["tren_keterbukaan"],"Naik")
+        r = self.replay(self.sample(side,seconds=120),70,95).openness()
+        self.assertNotEqual(r["skor_keterbukaan"],"")
+        self.assertEqual(r["tren_keterbukaan"],"")
 
     def test_trend_and_csv(self):
         p = self.sample(lambda t:None if t<60 else int(t//5)%2,seconds=120)
@@ -727,8 +776,8 @@ class DisplaySyncTests(unittest.TestCase):
         p.tracker.direction = -1
         p.last = 1.
         p.current = Movement((2,2),(1,1),(0,0),(0,0),40,4,True)
-        teams = [[Marker(50,100,1.,-30.),Marker(70,100,1.,-19.)],
-                 [Marker(120,130,1.,35.),Marker(150,130,1.,19.)]]
+        teams = [[Marker(50,100,1.,-3.),Marker(70,100,1.,-2.)],
+                 [Marker(120,130,1.,3.5),Marker(150,130,1.,2.)]]
         m, arrows = visible_motion(teams,p,1.)
         self.assertEqual(m.forward,(1,1))
         self.assertEqual(m.back,(0,0))

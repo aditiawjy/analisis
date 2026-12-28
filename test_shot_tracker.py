@@ -46,6 +46,11 @@ class ShotTests(unittest.TestCase):
         # Seen rolling out beside the goal: a corner, or a cross that was missed.
         self.assertEqual(self.melee([(8.,25.7),(5.1,34.9),(2.8,41.)],after=[(.4,46.2)]),[])
 
+    def test_a_single_spot_on_the_goal_line_is_no_melee(self):
+        """NED - MEX, 64:49: found once next to the keeper, before a substitution."""
+        self.assertEqual(self.melee([(1.,33.)]),[])
+        self.assertEqual(len(self.melee([(9.,30.),(1.,33.)])),1)
+
     def test_the_cut_after_a_melee_may_flicker_once(self):
         # AS Monaco's third goal: one picture of the pitch between two cuts.
         def play(gap):

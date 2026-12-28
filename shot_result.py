@@ -6,6 +6,10 @@ answer and better than a guess. In the game a ball that flew past the goal
 bounces off a wall behind it and lies in front of the goal a second later, so
 only a ball that was followed all the way can have been parried. A caught ball
 is hidden in the keeper's arms; it shows when he throws or kicks it out.
+
+Most unclear shots, 85 of 111 in the logs, were followed by a replay. How play
+starts again then tells what the ball did, also when the names of the players
+cannot be read.
 """
 from collections import deque
 from math import hypot
@@ -24,6 +28,14 @@ THROWN = 8.         # metres it then travels away from the goal
 HOLD = 1.           # seconds the ball stays with him before it counts as caught
 POSTS = 3.66
 BOX = 16.5
+RESTART = 60.       # seconds after a shot in which the restart still belongs to it
+RUNNING = 12.       # seconds of play without a break after which the shot is history
+HALT = 3.           # seconds that play stands still before it counts as a break; one picture is no break
+LYING = 1.          # seconds the ball lies in the goal area before a goal kick
+AREA = 3.5,7.5,10.5 # metres from the goal line, and beside the middle, where it is laid for one
+TOUCH = 2.          # seconds after the shot in which the keeper stops it
+AWAY = 20.          # metres from the goal line; seen out there the ball is in play again
+CLEARED = 25.       # metres per second at most from the keeper to there, or it is a wrong find
 HIGH = 8.5          # a ball as high as the bar appears this much further away
 
 
@@ -38,6 +50,12 @@ class ShotResults:
         self.path = deque()      # time, ball in metres
         self.hands = deque()     # times at which the ball was at the keeper's body
         self.released = deque()  # times at which it was there or just next to him
+        self.pending = None      # an unclear shot whose restart may tell: (time, team), side
+        self.broke = False       # whether play has stood still after it
+        self.halted = None       # since when it stands still now
+        self.last = None         # the last picture, and the last one of a halt
+        self.played = 0.         # seconds of play since the shot or the last break
+        self.laid = []           # the ball lying in the goal area: time, x, y, at the keeper
 
     def observe(self,now,point,held,shots,direction,stop=False,beside=False):
         """point is the ball in metres or None; held: it is at the keeper's body.
@@ -64,13 +82,18 @@ class ShotResults:
             self.close(now)
             self.results[t,key] = "tak_jelas"
             self.checked = False
+            self.pending = None
             if direction and now-t<=WATCH+4:
                 self.active = (t,key),direction if key=="a" else -direction
+        self.restart(now,point,held,stop)
         if not self.active:
             return
         (start,_),side = self.active
         if stop or now-start>RELEASE:
+            shot = self.active[0]
             self.close(now)
+            if not stop and self.results[shot]=="tak_jelas" and (kind:=self.played_on(start,side)):
+                self.settle(kind,now)
         elif now-start>WATCH and not self.checked:
             self.checked = True
             if self.judge(start,side)!="tak_jelas":
@@ -85,6 +108,53 @@ class ShotResults:
             if self.results[shot]!="gol" and shot not in self.named:
                 self.results[shot] = self.judge(shot[0],side)
                 self.told = now,shot[1],self.results[shot]
+            if self.results[shot]=="tak_jelas":
+                self.pending,self.broke,self.halted,self.last,self.played,self.laid = (shot,side),False,None,(now,None),0.,[]
+
+    def restart(self,now,point,held,stop):
+        """The ball lies in the goal area after a break: a goal kick, so the shot went out."""
+        if not self.pending:
+            return
+        shot,side = self.pending
+        if self.results.get(shot)!="tak_jelas" or now-shot[0]>RESTART:
+            self.pending = None
+            return
+        before,halt = self.last
+        self.last = now,now if stop else halt
+        if stop:
+            self.laid = []
+            self.halted = now if self.halted is None else self.halted
+            if now-self.halted>=HALT:
+                self.broke,self.played = True,0.
+        else:
+            if halt is None or now-halt>1:      # a glimpse of the pitch between two replays is no play
+                self.halted = None
+            self.played += min(1.,now-before)
+            if self.played>RUNNING:
+                self.pending = None
+            elif self.broke and point is not None:
+                near,far,beside = AREA
+                if not near<=ShotTracker.depth(point[0],side)<=far or abs(point[1]-GOAL)>beside:
+                    self.laid = []
+                    return
+                if self.laid and hypot(point[0]-self.laid[0][1],point[1]-self.laid[0][2])>.7 or self.laid and now-self.laid[-1][0]>GAP:
+                    self.laid = []
+                self.laid.append((now,*point,held))
+                # In the keeper's arms it may be just as still.
+                if (now-self.laid[0][0]>=LYING and len(self.laid)>=5
+                        and 2*sum(row[3] for row in self.laid)<len(self.laid)):
+                    self.settle("melenceng",now)
+
+    def corner(self,t,key,now):
+        """A corner for the side that shot: the ball was turned away, nobody saw by whom."""
+        if (self.pending and self.pending[0][1]==key and self.results.get(self.pending[0])=="tak_jelas"
+                and 0<t-self.pending[0][0]<=RESTART):
+            self.settle("mental",now)
+
+    def settle(self,kind,now):
+        shot,self.pending = self.pending[0],None
+        self.results[shot] = kind
+        self.told = now,shot[1],kind
 
     def from_plate(self,shot,kind,now):
         """The game itself showed what the keeper did; only a goal on the board beats that."""
@@ -99,6 +169,7 @@ class ShotResults:
 
     def scored(self,t,key,shots,now):
         """The board shows a goal: it belongs to the latest shot of that team before it."""
+        self.pending = None     # the kick-off follows, so no restart belongs to an earlier shot
         near = [stamp for stamp,k,_ in shots if k==key and -15<=stamp-t<=5]
         if near:
             self.results[max(near),key] = "gol"
@@ -145,6 +216,25 @@ class ShotResults:
             return False
         away = next((p for p in path[i+1:] if p[0]-path[i][0]<=3 and p[1]-path[i][1]>=THROWN),None)
         return away is not None and not self.lay_still([p for p in path if p[0]<=away[0]])
+
+    def played_on(self,start,side):
+        """The keeper had the ball, and play simply went on: no goal, no goal kick, so he stopped it.
+
+        Only asked after ten seconds without a break.
+        """
+        ball = [(t,ShotTracker.depth(x,side),y) for t,x,y in self.path if t>=start]
+        touch = next((p for p in ball if p[0] in self.hands and p[1]<=BOX/2 and p[0]-start<=TOUCH),None)
+        if touch is None:
+            return None
+        # Two sightings that belong together; a single one is often a spot on the grass.
+        after = [a for a,b in zip(ball,ball[1:]) if a[0]>touch[0] and b[0]-a[0]<=GAP and hypot(b[1]-a[1],b[2]-a[2])<=6]
+        back = next((p for p in after if p[1]>=AWAY
+                     and hypot(p[1]-touch[1],p[2]-touch[2])<=CLEARED*(p[0]-touch[0])),None)
+        if back is None or self.lay_still([p for p in ball if touch[0]<p[0]<back[0] and p[1]<=BOX]):
+            return None
+        held = max(p[0] for p in ball if p[0] in self.hands and p[0]<back[0])
+        seen = min(p[0] for p in after if p[0]>held)
+        return "ditangkap" if held-touch[0]>=HOLD or seen-held>=CARRIED else "ditepis"
 
     def lay_still(self,path):
         """On the grass for a goal kick: the shot went out, nobody caught it."""

@@ -130,7 +130,7 @@ def team_report(signs):
 def report(signs,goals,logs):
     lines = [f"Catatan yang punya tanda peluang: {logs}",f"Gol yang tercatat: {len(goals)}"]
     if not signs:
-        return "\n".join(lines+["","Belum ada data. Jalankan monitor dengan --log auto dulu."])
+        return "\n".join(lines+["","Belum ada data. Jalankan monitor dulu (tanpa --tanpa-log)."])
     lines += ["","Tanda        Lama tampil   Diikuti gol dalam 1 menit"]
     shares = {}
     for name in LEVELS:

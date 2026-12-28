@@ -54,6 +54,12 @@ def whole(text):
     return codes[0] if len(codes)==1 else text
 
 
+def unbroken(text):
+    """A known code with a mark from the board in between, like GER for GE -R."""
+    joined = re.sub(r"[^A-Z]","",text)
+    return joined if len(joined)==3 and joined in TEAM_CODES else text
+
+
 def profile_path(layout):
     return PROFILE.with_name(f"area_papan_{layout}.json") if layout else PROFILE
 
@@ -761,7 +767,7 @@ class BoardReader:
                 text = str(match) if match is not None else read_text(self.executable,crop,key)
                 if key.startswith("nama"):
                     # The colour strip beside the name reads as "POL |" or "POL. |".
-                    text = re.sub(r"^[^A-Z0-9]+|[^A-Z0-9]+$","",text)
+                    text = unbroken(re.sub(r"^[^A-Z0-9]+|[^A-Z0-9]+$","",text))
                 if key.startswith("nama") and len(text)<=4 and text not in TEAM_CODES and np.ptp(crop)>=40:
                     alt = read_text(self.executable,crop,key,175)
                     if alt in TEAM_CODES and (not text or text in alt or

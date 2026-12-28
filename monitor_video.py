@@ -26,7 +26,7 @@ import rekap
 import ringkasan
 from chance_tracker import GoalWatch, goal_text
 from weak_spots import signal_text
-from defense_grade import defence_grades
+from attack_grade import quality_text
 from match_memory import MatchMemory
 from official_stats import OfficialStats, fields as official_fields
 from pace import Pace, pace_text
@@ -245,7 +245,7 @@ class TempoTracker:
         if evidence is not None:
             turns = evidence["pergantian"]
             parts = [(30,evidence["laju_pemain"]),(25,evidence["progres_bola"]),
-                     (20,min(100,turns*33.33) if turns!="" else ""),
+                     (20,min(100,turns*50) if turns!="" else ""),
                      (15,evidence["gerak_formasi"])]
             active = [(weight,value) for weight,value in parts if value!=""]
             # Switches alone cannot measure speed. Keep the visual fallback labelled.
@@ -1224,6 +1224,7 @@ class ReportClock:
             self.patterns.tracker.locked_at = locked
         else:
             self.patterns.reset()
+        self.patterns.board = self.patterns.saved = None      # those were of the previous match
         self.tempo,self.start,self.elapsed = tempo,now,0
         self.history.clear()
         self.pace.reset()
@@ -1250,6 +1251,12 @@ class ReportClock:
                        warna_a=row["tim_a"],warna_b=row["tim_b"])
             row.update(official_fields(board.official_said() if board else {}))
             order,known = board.team_source(self.patterns) if board else (None,"")
+            if order and board.score:
+                clock = board._clock_seconds
+                self.patterns.board = (*board.score[::order],"" if clock is None else int(clock//60))
+                counted = board.official.counted("tepat",order,self.patterns.aimed(),1.) if "tepat" in board.official_said() else None
+                if counted:
+                    self.patterns.count_saves(counted,board.score[::order],order,end)
             row["pemetaan_tim"] = known if order and all(names) else ""
             if all(names) and names[0]!=names[1] and order is not None:
                 names = names[::order]
@@ -1286,7 +1293,8 @@ class ReportClock:
             entries.update(self.patterns.cuts.stats(end))
             entries.update(self.patterns.players_stats())
             entries.update(self.patterns.mistakes.stats(end))
-            entries.update({f"pertahanan_{key}_laga":word for key,(word,_) in zip("ab",defence_grades(entries))})
+            quality = self.patterns.quality_report(end)[0]
+            entries.update(quality)
             entries.update(self.patterns.headers.stats(end))
             entries.update(self.patterns.chances.stats(end))
             entries.update(self.patterns.weak.stats(end))
@@ -1316,7 +1324,10 @@ class ReportClock:
                 summary.update(entries)
                 self.minute = summary["ringkas"]
                 if self.same<2:
-                    print(f"{stamp}  {openness_text(opening)}  |  {pace_text(row)}\n",flush=True)
+                    print(f"{stamp}  {openness_text(opening,names=dict(zip((row['warna_a'],row['warna_b']),(row['tim_a'],row['tim_b']))))}  |  {pace_text(row)}",flush=True)
+                    for line in filter(None,quality_text(quality,(row["tim_a"],row["tim_b"])).split("\n")):
+                        print(f"{stamp}  {line}",flush=True)
+                    print(flush=True)
                 try:
                     self.logger.write_60(summary)
                 except OSError as error:
@@ -1908,8 +1919,11 @@ def main():
     )
     parser.add_argument(
         "--log",
-        help="Simpan log analisis tempo & pola tiap 10 detik ke file CSV (isi 'auto' untuk folder rekaman/).",
+        default="auto",
+        help="File CSV untuk catatan analisis. Tanpa pilihan ini catatan disimpan otomatis di folder rekaman/.",
     )
+    parser.add_argument("--tanpa-log",dest="log",action="store_const",const=None,default="auto",
+                        help="Jangan simpan catatan, ringkasan, dan rekap laga.")
     parser.add_argument(
         "--area-skor",
         type=parse_area_fraction,

@@ -166,7 +166,7 @@ class PossessionTracker:
         self.carrier = None
         if body:
             ball,view = body.ball,body.pitch.view
-            speeds = [abs(v) for team in tracker.tracks for _,_,v in team]
+            speeds = tracker.screen_speeds
             if dt and len(speeds)>=4 and all(tracker.tracks):
                 s.player_speed = sum(speeds)/len(speeds)
             s.seen,s.mapped = ball.measured,view is not None

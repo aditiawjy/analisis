@@ -24,7 +24,7 @@ class SharedKitTests(unittest.TestCase):
             self.points.append(("Merah" if i<6 else "Oranye",x,y))
         self.body = NS(generation=1,ids={(x,y):i for i,(_,x,y) in enumerate(self.points)},
                        sizes={(x,y):(18,36) for _,x,y in self.points},
-                       pitch=NS(view=True,outline=None),keeper=None,shift=(0,0),
+                       pitch=NS(view=None,outline=NS()),keeper=None,shift=(0,0),
                        detect=Mock(return_value=self.points),other_kits={})
 
     def test_filter_before_lock(self):

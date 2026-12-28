@@ -401,6 +401,15 @@ class Attack:
         self.result = ""
         self.ahead = []
         self.best = 0.
+        self.wide = []      # metres from the attackers' own left touchline, before the box
+
+    def note_place(self,x,y):
+        if y is not None and not inside_box(x,y,self.side):
+            self.wide.append(y if self.side==1 else 68-y)
+
+    @property
+    def across(self):
+        return median(self.wide) if self.wide else None
 
     def votes(self,attacker):
         mine = sum(team==attacker for _,team in self.touches)
@@ -543,12 +552,14 @@ class AttackTracker:
             elif self.active and self.active.side==side:
                 self.back = None
                 self.active.best = max(self.active.best,progress)
+                self.active.note_place(x,sample.lateral)
                 self.count_ahead(tracker,side,x,now)
             elif progress>=FINAL and steady and self.settled!=side and self.middle[side] is not None:
                 if self.active:
                     self.finish("gagal",now)
                 start = self.middle[side]
                 self.active = Attack(side,now,start if start is not None and now-start<=12 else None,self.touches)
+                self.active.note_place(x,sample.lateral)
                 self.count_ahead(tracker,side,x,now)
         attack = self.active
         if not attack:
@@ -612,11 +623,13 @@ class AttackTracker:
             tried = len(entered)+sum(a.result=="gagal" for a in real)
             seconds = [a.seconds for a in entered if a.seconds is not None]
             defenders = [a.defenders for a in entered if a.defenders is not None]
+            timed = len(seconds)
             seconds = median(seconds) if seconds else None
             defenders = median(defenders) if defenders else None
             result.update({f"serangan_dicoba_{key}":tried,f"serangan_masuk_{key}":len(entered),
                            f"serangan_putus_{key}":sum(a.result=="putus" for a in real),
                            f"detik_ke_kotak_{key}":"" if seconds is None else round(seconds,1),
+                           f"detik_terukur_{key}":timed,
                            f"bek_menghadang_{key}":"" if defenders is None else round(defenders,1),
                            f"daya_tembus_{key}":verdict(tried,len(entered),seconds,defenders)})
         return result

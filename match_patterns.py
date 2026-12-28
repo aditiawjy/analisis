@@ -5,9 +5,12 @@ import time
 import cv2
 import numpy as np
 
+from attack_grade import attack_grades, lane_stats, quality_columns
 from ball_tracker import BallEntries
 from defense_tracker import AttackTracker, DefenseTracker, attempts
-from defense_grade import DefenceRecord
+from defense_grade import DefenceRecord, defence_grades
+from keeper_grade import keeper_columns, keeper_grades
+from exchange import exchange as attack_exchange
 from weak_spots import WeakSpots
 from player_tracker import PlayerTracker, MarkerTracker, PenaltyTracker
 from possession_tracker import BallHolder, PossessionTracker, nearby_team, relative
@@ -301,6 +304,11 @@ class MatchPatterns:
         self.last_view = LastView()
         self.mistakes = DefenceRecord()
         self.weak = WeakSpots()
+        self.board = None       # goals of a and b on the scoreboard, and the minute
+        self.verdicts = ("",""),("","")     # on the attack and the defence of a and b, until now
+        self.saved = None       # by the game's own count: goals and saves of both keepers, order of the names,
+                                # per keeper goals, saves and since when they stand, and the saves that are certain
+        self.keepers = "",""    # the verdict on them until now
         self.headers = HeaderTracker()
         self.chances = ChanceTracker()
         self.boxes = PenaltyTracker()
@@ -345,6 +353,7 @@ class MatchPatterns:
         self.direction_changed = True
         self.possession = PossessionTracker(self.tracker.direction if self.possession.our_direction else None)
         self.current = None
+        self.results.pending = None     # its goal was the other one
         self.tracker.previous = None
         self.tracker.velocity.clear()
         self.tracker.reset_body()
@@ -497,6 +506,8 @@ class MatchPatterns:
         corner = self.corners.observe(now,view,people,self.form.direction() or direction,stop and not frozen,
                                       ball if getattr(getattr(body,"ball",None),"measured",False) is True else None,frozen,
                                       feet=feet,dead=self.dead)
+        if corner:
+            self.results.corner(*self.corners.done[-1][:2],now)
         self.unnamed.append([len(self.shots.done),now,up,self.tracker.direction if self.tracker.teams else None,
                              ball,touch,stop,sure,corner and self.corners.done[-1],frozen])
         self.tell_form(now)
@@ -776,7 +787,7 @@ class MatchPatterns:
         rate = round(turns*60/seconds,1)
         index, label = "", "Data kurang"
         if tempos:
-            index = round(.5*tempo + 30*min(1,sum(duration)/coverage) + 20*min(1,rate/6))
+            index = round(.5*tempo + 30*min(1,2.5*sum(duration)/coverage) + 20*min(1,rate/3))
             if trend:
                 for distance in (seconds,2*seconds):
                     prior = self.metrics(seconds,end-distance,False).get("intensitas","")
@@ -788,6 +799,16 @@ class MatchPatterns:
         result.update(zip(self.fields, (*waves,rate,*avg,*late,tempo,index,label)))
         return result
 
+    def played(self,seconds,end):
+        """Seconds of the window without a replay, a stop or a blocked video."""
+        paused = 0.
+        before = end-seconds
+        for t,_,_,_,reason in self.quality:
+            if end-seconds<t<=end:
+                paused += min(1.,t-before) if reason else 0.
+                before = t
+        return max(0.,seconds-paused)
+
     def openness(self, seconds=60, end=None, trend=True):
         """Rolling movement estimate. Only compare non-overlapping full minutes."""
         if end is None and self.last is not None:
@@ -797,14 +818,27 @@ class MatchPatterns:
             return self._live[key].copy()
         result = dict(keterbukaan="Mengisi",skor_keterbukaan="",tren_keterbukaan="",
                       keyakinan_keterbukaan="-",arah_gerak="",cakupan_gerak=0,
-                      pergantian_gerak=0,dasar_keterbukaan="")
+                      pergantian_gerak=0,dasar_keterbukaan="",
+                      saling_serang="",ganti_serangan="",jarak_serangan="",menyerang_sendiri="",
+                      detik_dinilai="")
         if not self.samples:
             return result
         if end is None:
             end = self.samples[-1][0]
+        # Known from the ball alone, so also when too little running was seen.
+        # What counts as quick is only known for a whole minute.
+        if seconds==60:
+            result.update(attack_exchange(self,end))
         data = self.metrics(seconds,end,False)
         result.update(cakupan_gerak=data["valid_persen"])
-        if data["status_data"]!="Valid":
+        # A replay hides the match but does not change how it was played. Half of
+        # the logged minutes without a score had 20 seconds of running measured.
+        # With less than 25 seconds the score strays too far from the whole minute.
+        if self.samples[0][0]>end-seconds+.5:       # a replay does not fill the window either
+            return result
+        played = self.played(seconds,end)
+        enough = data["valid_detik"]+1e-8>=max(seconds/2.4,.5*played)
+        if data["status_data"]!="Valid" and not (enough and data["status_data"] in ("Jeda","Gerak valid di bawah 50%")):
             if data["status_data"]!="Mengisi":
                 result["keterbukaan"] = "Jeda" if data["status_data"]=="Jeda" else "Data kurang"
             return result
@@ -817,8 +851,10 @@ class MatchPatterns:
         active = a+b
         # Short bursts need sustained support; use observed time, excluding gaps.
         balance = 2*min(a,b)/active if active else 0.
-        exchange = min(1.,turns*60/coverage/5)*(.5+.5*balance)
-        scale = max(active,.25*coverage)
+        # Measured with real running speeds: a team pushes up in a sixth of the
+        # time, and the sides change about twice a minute.
+        exchange = min(1.,turns*60/coverage/3)*(.5+.5*balance)
+        scale = max(active,.12*coverage)
         factors = [(30,exchange),(15,data["dukungan_d"]/scale),
                    (15,data["pemulihan_d"]/scale)]
         if data["tempo_rata"]!="":
@@ -834,15 +870,18 @@ class MatchPatterns:
             mapped += dt
             if x*y<0:
                 formation += dt*min(1.,min(abs(x),abs(y))/3)
-        if mapped>=seconds*.3:
+        if mapped>=played*.3:
             factors.append((10,formation/mapped))
-        ball = "masuk_z3_a" in data
+        # As in possession.metrics, but a replay is no time without a known owner.
+        owned = [s for s in self.possession.history if end-seconds<s.time<=end and s.owner>=0
+                 and (s.confirmed_at is None or s.confirmed_at<=end)]
+        ball = bool(owned) and sum(min(s.dt,s.time-end+seconds) for s in owned)+1e-8>=.5*played
         if ball:
-            entries = data["masuk_z3_a"]+data["masuk_z3_b"]
-            factors.append((10,min(1.,entries*60/seconds/5)))
+            entries = sum(s.entry for s in owned)
+            factors.append((10,min(1.,entries*60/played/5)))
         score = round(100*sum(w*min(1,max(0,v)) for w,v in factors)/sum(w for w,v in factors))
-        two_way = turns>=2 and min(a,b)>=max(.5,.04*coverage,.15*active)
-        one_way = active>=.12*coverage and min(a,b)<.15*active
+        two_way = turns>=2 and min(a,b)>=max(.5,.02*coverage,.15*active)
+        one_way = active>=.06*coverage and min(a,b)<.15*active
         boxes = self.boxes.stats(seconds,end)
         # Confirmed entries at both ends reinforce, but cannot replace, transitions.
         # A defending side playing the ball in its own box is not an attack.
@@ -854,22 +893,35 @@ class MatchPatterns:
             score = min(score,64)
         if one_way:
             score = max(35,score)
+        # Attacks at both ends in turn are open play, also when the runs were missed.
+        swinging = result["saling_serang"] in ("YA","CEPAT")
+        alone = result["menyerang_sendiri"]
+        if alone:       # the other team ran forward too, but never attacked
+            score = min(score,64)
+        if swinging:
+            score = max(65 if result["saling_serang"]=="CEPAT" else 50,score)
         state = "Terbuka" if score>=65 else "Sedang" if score>=35 else "Tertutup"
         direction = "Dua arah" if two_way else "Belum konsisten"
         if one_way:
             teams = self.tracker.teams or ("Tim A","Tim B")
             direction = "Satu arah · "+teams[int(b>a)]
-        elif active<.05*coverage:
+        elif active<.02*coverage:
             direction = "Minim gerak maju"
+        if swinging:
+            direction = "Dua arah"
+        elif alone:
+            direction = "Satu arah · "+self.tracker.teams["ab".index(alone)]
         confidence = "Rendah" if coverage<seconds*.7 else "Sedang"
         if ball and coverage>=seconds*.85 and data.get("penguasaan_valid_pct",0)>=70:
             confidence = "Tinggi"
-        result.update(keterbukaan=state,skor_keterbukaan=score,arah_gerak=direction,
+        result.update(keterbukaan=state,skor_keterbukaan=score,arah_gerak=direction,detik_dinilai=round(played),
                       pergantian_gerak=turns,keyakinan_keterbukaan=confidence,
-                      dasar_keterbukaan="Gerak + bola" if ball else "Gerak pemain")
+                      dasar_keterbukaan="Gerak + bola" if ball or swinging or alone else "Gerak pemain")
         if seconds==60 and trend:
-            previous = self.openness(60,end-60,False)["skor_keterbukaan"]
-            if previous!="":
+            before = self.openness(60,end-60,False)
+            previous = before["skor_keterbukaan"]
+            # Parts of a minute differ by ten points without any change in play.
+            if previous!="" and min(played,before["detik_dinilai"])>=50:
                 diff = score-previous
                 result["tren_keterbukaan"] = "Naik" if diff>=5 else "Turun" if diff<=-5 else "Stabil"
         return result
@@ -922,6 +974,62 @@ class MatchPatterns:
             found[key] = attempts(attacks,[t for t,k in self.entries.events if k==key and t<=end
                                            and self.entries.origin(t,k,end)=="serangan"])
         return found
+
+    def reach_stats(self,end):
+        """Also the attacks of which only the ball going into the box was seen."""
+        result = {}
+        for key,(entered,tried) in self.reached(end).items():
+            result.update({f"sampai_kotak_{key}":entered,f"serangan_lengkap_{key}":tried})
+        return result
+
+    def board_stats(self):
+        a,b,minute = self.board or ("","","")
+        return {"gol_papan_a":a,"gol_papan_b":b,"menit_papan":minute}
+
+    def aimed(self):
+        """Shots on target that were seen: time and team."""
+        return [(t,k) for t,k,_ in self.shots.done if self.results.results.get((t,k)) in ("gol","ditangkap","ditepis")]
+
+    def count_saves(self,counted,goals,order,now):
+        """counted: shots on target of a and b by the game's own number; goals: theirs on the scoreboard.
+
+        A later goal whose shot was missed would take a save away, so saves that stood for a
+        minute stay. Not sooner: the scoreboard follows a goal later than the game's own count.
+        When that count itself falls it had been read wrongly, and nothing is certain.
+        """
+        old = self.saved if self.saved and self.saved[1]==order else (None,order,(None,None),(0,0))
+        pairs,held,certain = [],[],[]
+        for key,conceded,row,sure in zip("ba",goals[::-1],old[2],old[3]):
+            saves = max(0,counted[key]-conceded)
+            if row and counted[key]<row[3]:
+                sure = 0
+            if row is None or row[:2]!=(conceded,saves):
+                row = conceded,saves,now,counted[key]
+            elif now-row[2]>=60:
+                sure = max(sure,saves)
+            pairs.append((conceded,max(saves,sure)))
+            held.append(row)
+            certain.append(sure)
+        self.saved = tuple(pairs),order,tuple(held),tuple(certain)
+
+    def keeper_report(self,end):
+        """The verdict on both keepers with the reason."""
+        found = keeper_grades(self.results.stats(end,self.shots.done),self.weak.goals,self.weak.beaten,end,
+                              self.saved and self.saved[0],self.keepers,self.board and self.board[:2])
+        self.keepers = tuple(word for word,_ in found)
+        return found
+
+    def quality_report(self,end):
+        """How well each team attacks and defends: columns, and both verdicts with their reasons."""
+        stats = {**self.attacks.stats(end),**self.reach_stats(end),**lane_stats(self.attacks.done,end),
+                 **self.shots.stats(end),**self.results.stats(end,self.shots.done),
+                 **self.mistakes.stats(end),**self.weak.stats(end),**self.board_stats()}
+        attack,guard = attack_grades(stats,self.verdicts[0]),defence_grades(stats,self.verdicts[1])
+        self.verdicts = tuple(word for word,_ in attack),tuple(word for word,_ in guard)
+        columns = {key:value for key,value in stats.items() if key.startswith(("sampai_kotak","serangan_lengkap","lewat_","tembus_","gol_papan_","menit_papan"))}
+        columns.update(quality_columns(stats,attack,guard))
+        columns.update(keeper_columns(self.keeper_report(end)))
+        return columns,attack,guard
 
     def report_15(self,end):
         """Attacks and box entries say who attacks when the ball holder is unclear."""

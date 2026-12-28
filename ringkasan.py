@@ -10,7 +10,8 @@ from pathlib import Path
 
 from defense_tracker import verdict
 from shot_result import KINDS as RESULTS, result_text
-from defense_grade import grade
+from attack_grade import attack_grade
+from defense_grade import grade, on_board
 from official_stats import KINDS as SHOWN, WORDS
 
 FOLDER = Path(__file__).with_name("rekaman")
@@ -79,6 +80,7 @@ def analyse(rows):
     shots = [shots_seen(whole,k) for k in "ab"]
     results = [results_seen(whole,k) for k in "ab"]
     grades = [grade_seen(whole,k) for k in "ab"]
+    pushes = [attack_seen(whole,k) for k in "ab"]
     names_seen = [players_seen(whole,k) for k in "ab"]
 
     players = {}
@@ -91,6 +93,7 @@ def analyse(rows):
     minutes = [(r["waktu"],r["menit"],r["keterbukaan_60s"],number(r["skor_keterbukaan_60s"]))
                for r in rows if int(float(r["detik"]))%60==0]
     scored = [m for m in minutes if m[3] is not None]
+    swings = [r.get("saling_serang_60s") for r in rows if int(float(r["detik"]))%60==0]     # not in older logs
     motion = [number(r["gerak_pct"]) or 0 for r in active]
     control = [number(r["kontrol_pct"]) or 0 for r in active]
     pauses = {}
@@ -99,7 +102,7 @@ def analyse(rows):
             name,_,seconds = part.rpartition(" ")
             pauses[name] = pauses.get(name,0)+(number(seconds.rstrip("d")) or 0)
     result = dict(resumed=resumed,names=names,start=rows[0]["waktu"],end=rows[-1]["waktu"],seconds=15*len(rows),
-                  runs=runs,entries=entries,attacks=attacks,shots=shots,results=results,aimed=[aimed_seen(whole,k) for k in "ab"],cuts=[cuts_seen(whole,k) for k in "ab"],said=said_by_game(whole),form=names_seen,grades=grades,moments=moments,players=players,minutes=minutes,scored=scored,
+                  runs=runs,entries=entries,attacks=attacks,shots=shots,results=results,aimed=[aimed_seen(whole,k) for k in "ab"],cuts=[cuts_seen(whole,k) for k in "ab"],said=said_by_game(whole),form=names_seen,grades=grades,pushes=pushes,keepers=keepers_seen(whole),moments=moments,players=players,minutes=minutes,scored=scored,swings=list(filter(None,swings)),
                   motion=sum(motion)/len(motion) if motion else 0,
                   control=sum(control)/len(control) if control else 0,
                   measured=measured,active=len(active),pauses=pauses,
@@ -131,14 +134,35 @@ def grade_seen(rows,k):
     if f"bola_hilang_belakang_{k}" not in rows[0]:
         return None
     rival = "b" if k=="a" else "a"
-    def total(field):
-        found = last = 0
-        for row in rows:
-            n = int(number(row[field]) or 0)
-            found,last = found+(n-last if n>=last else n),n
-        return found
-    return grade(*map(total,(f"serangan_dicoba_{rival}",f"serangan_masuk_{rival}",f"tembakan_{rival}_laga",
-                             f"bola_hilang_belakang_{k}",f"lawan_bebas_di_kotak_{k}")))
+    whole = f"serangan_lengkap_{rival}" in rows[0]      # not in older logs
+    return grade(*(summed(rows,field) for field in (
+        f"serangan_lengkap_{rival}" if whole else f"serangan_dicoba_{rival}",
+        f"sampai_kotak_{rival}" if whole else f"serangan_masuk_{rival}",f"tembakan_{rival}_laga",
+        f"bola_hilang_belakang_{k}",f"lawan_bebas_di_kotak_{k}",f"kebobolan_{k}",f"bek_ketinggalan_{k}")),
+        rows[-1].get(f"pertahanan_{k}_laga") or "",*on_board(rows[-1],rival))
+
+
+def summed(rows,field):
+    """A count for the whole match, also when it started again halfway. 0 in logs without it.
+
+    One count may fall a little when a shot is judged again. Only when most of
+    all counts are gone did they start again.
+    """
+    sizes = [counted(row)+sum(number(row.get(f"{name}_{k}") or "") or 0 for k in "ab" for name in
+                              ("serangan_dicoba","bola_hilang_belakang","lawan_bebas_di_kotak")) for row in rows]
+    ends = [row for row,a,b in zip(rows,sizes,sizes[1:]) if b<a/2]
+    return sum(int(number(row.get(field) or "") or 0) for row in (*ends,rows[-1]))
+
+
+def attack_seen(rows,k):
+    """The verdict on the attack of team k, its reasons and its way of attacking; None in older logs."""
+    if f"serangan_lengkap_{k}" not in rows[0]:
+        return None
+    rival = "b" if k=="a" else "a"
+    word,reasons = attack_grade(*(summed(rows,field) for field in (
+        f"serangan_lengkap_{k}",f"sampai_kotak_{k}",f"tembakan_{k}_laga",f"tembakan_tepat_{k}_laga",
+        f"kebobolan_{rival}")),rows[-1][f"serangan_{k}_laga"],*on_board(rows[-1],k))
+    return word,reasons,next((r[f"pola_serangan_{k}"] for r in reversed(rows) if r[f"pola_serangan_{k}"]),"")
 
 
 def results_seen(rows,k):
@@ -222,6 +246,25 @@ def breakthrough(rows,k):
     return result
 
 
+def push_verdict(d):
+    """Name the attacks that stand out, good or bad."""
+    if None in (d.get("pushes") or (None,)):
+        return ""
+    return " ".join(f"Serangan {name} {word.lower()}{f' ({way})' if way else ''}: {', '.join(why)}."
+                    for name,(word,why,way) in zip(d["names"],d["pushes"]) if word in ("TAJAM","TUMPUL"))
+
+
+def keepers_seen(rows):
+    """The last verdict on both keepers with its reason; empty in older logs."""
+    return [(rows[-1].get(f"kiper_nilai_{k}") or "",rows[-1].get(f"kiper_alasan_{k}") or "") for k in "ab"]
+
+
+def keeper_verdict(d):
+    """Name the keepers who stand out, good or bad."""
+    return " ".join(f"Kiper {name} {word.lower()}: {why}." for name,(word,why) in zip(d["names"],d.get("keepers") or ())
+                    if word in ("BAGUS","JELEK"))
+
+
 def defence_verdict(d):
     """Name the defence that lets attacks through, or say nothing."""
     if all(d["grades"]):
@@ -259,6 +302,17 @@ def openness_verdict(d):
     mean = sum(m[3] for m in d["scored"])/len(d["scored"])
     state = "terbuka" if mean>=65 else "sedang" if mean>=35 else "tertutup"
     return f"Permainan rata-rata {state} ({mean:.0f} dari 100)."
+
+
+def exchange_verdict(d):
+    """How much of the match went from one end to the other."""
+    swings = d.get("swings") or ()
+    seen = [s for s in swings if s!="TIDAK"]
+    if not seen:
+        return ""
+    fast = seen.count("CEPAT")
+    return (f"Saling serang di {len(seen)} dari {len(swings)} menit yang terbaca"
+            +(f", {fast} di antaranya cepat." if fast else "."))
 
 
 def chart(d):
@@ -362,7 +416,7 @@ def section_html(d,index,many):
                   f"<th>Keadaan</th><th>Skor</th></tr></thead><tbody>{cells}</tbody></table></details>")
     title = f"Bagian {index}: {head}" if many else head
     return f"""<section><h2>{title}</h2><p class="soft">{' · '.join(facts)}</p>
-<p class="verdict">{escape(attack_verdict(d))} {escape(openness_verdict(d))} {escape(defence_verdict(d))}</p>
+<p class="verdict">{escape(attack_verdict(d))} {escape(openness_verdict(d))} {escape(exchange_verdict(d))} {escape(push_verdict(d))} {escape(defence_verdict(d))} {escape(keeper_verdict(d))}</p>
 <p><strong>Kepercayaan data: {d['trust'].lower()}.</strong> {trust}</p>
 <table><thead><tr><th></th><th>{a}</th><th>{b}</th></tr></thead><tbody>{table}</tbody></table>
 {figure}{moments}

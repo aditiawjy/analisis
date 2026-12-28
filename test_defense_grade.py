@@ -77,9 +77,9 @@ class FreeAttackerTests(unittest.TestCase):
 
 class GradeTests(unittest.TestCase):
     def test_verdicts(self):
-        self.assertEqual(grade(3,3,3,2,2)[0],"")            # too few attacks
-        self.assertEqual(grade(8,6,3,0,0)[0],"RAPUH")
-        self.assertEqual(grade(8,4,0,2,4)[0],"RAPUH")
+        self.assertEqual(grade(3,3,2,1,1)[0],"")            # too few attacks
+        self.assertEqual(grade(8,6,4,0,0)[0],"RAPUH")
+        self.assertEqual(grade(8,4,0,2,5)[0],"RAPUH")
         self.assertEqual(grade(8,6,0,0,0)[0],"BIASA")       # one sign is not enough
         self.assertEqual(grade(10,3,1,0,1)[0],"KUAT")
         self.assertEqual(grade(10,3,0,3,0)[0],"BIASA")

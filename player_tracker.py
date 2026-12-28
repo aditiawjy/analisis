@@ -6,7 +6,7 @@ import logging
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 import time
-from pitch_mapper import penalty_depth, PenaltyOutline
+from pitch_mapper import along, penalty_depth, PenaltyOutline
 from dataclasses import dataclass
 from statistics import median
 
@@ -27,8 +27,8 @@ class Movement:
     def collective_motion(self, side):
         """Normalised forward support and defensive recovery for one wave."""
         opponent = 1-side
-        support = min(1.,self.forward[side]/4)
-        recovery = min(1.,(self.back[opponent]+self.chase[opponent])/5)
+        support = min(1.,self.forward[side]/3)
+        recovery = min(1.,(self.back[opponent]+self.chase[opponent])/4)
         return support,recovery
 
     def attacking_side(self):
@@ -79,7 +79,12 @@ def shirts(rgb):
 
 
 def pair_tracks(old, new, shift, dt):
-    """Unique nearest neighbours with a speed gate after removing pan."""
+    """The same players in two pictures: (x, y, pixels per second)."""
+    return [(*new[j], vx) for _, j, vx in nearest_pairs(old, new, shift, dt)]
+
+
+def nearest_pairs(old, new, shift, dt):
+    """Unique nearest neighbours with a speed gate after removing pan: (old, new, speed)."""
     dx, dy = shift
     pairs = []
     for i, (x, y) in enumerate(old):
@@ -88,13 +93,13 @@ def pair_tracks(old, new, shift, dt):
             distance = np.hypot(u, v)
             if distance <= min(40, 110*dt+5):
                 pairs.append((distance, i, j, u/dt))
-    used_old, used_new, tracks = set(), set(), []
+    used_old, used_new, links = set(), set(), []
     for _, i, j, vx in sorted(pairs):
         if i not in used_old and j not in used_new:
             used_old.add(i)
             used_new.add(j)
-            tracks.append((*new[j], vx))
-    return tracks
+            links.append((i, j, vx))
+    return links
 
 
 @dataclass
@@ -434,7 +439,9 @@ class PlayerTracker:
         self.backs = deque(maxlen=160)      # the same per picture after the lock
         self.teams = ()
         self.previous = None
-        self.tracks = ()
+        self.tracks = ()        # per team (x, y, metres per second to the right or None)
+        self.screen_speeds = [] # the same players in pixels per second, for the tempo
+        self.strides = Strides()
         self.visible = ()
         self.markers = MarkerTracker()
         self.direction = 1
@@ -463,6 +470,7 @@ class PlayerTracker:
         self.markers = MarkerTracker()
         self.orientation.history.clear()
         self.visible = self.tracks = ()
+        self.screen_speeds = []
         self.detected = 0
         self.kits.clear()
 
@@ -721,7 +729,7 @@ class PlayerTracker:
         if not self.teams:
             return None
         groups = [[(x,y) for c,x,y in points if c == team] for team in self.teams]
-        self.tracks = ()
+        self.tracks,self.screen_speeds = (),[]
         self.visible = [group if len(group)<=13 else [] for group in groups]
         sizes = tuple(map(len,groups))
         if min(sizes)<1 or max(sizes)>13:
@@ -743,13 +751,21 @@ class PlayerTracker:
             if confidence<.08 or not np.isfinite(shift).all() or abs(shift[1])>65 or abs(shift[0])>175:
                 return None
             tracks = [pair_tracks(old[i],groups[i],shift,dt) for i in range(2)]
+            self.screen_speeds = [abs(v) for team in tracks for _,_,v in team]
+            tracks = [[(x,y,along(None,(x-v,y),(x,y))) for x,y,v in team] for team in tracks]
         else:
             # Use the same camera estimate for identity assignment and velocity.
             shift = self.body.shift
             if shift is None:
                 return None
             tracks = [[],[]]
-            new_velocity = {}
+            new_velocity,moves,renamed,self.screen_speeds = {},{},{},[]
+            def move(i,x,y,prev):
+                key = i,self.body.ids.get((x,y))
+                if key[1] is not None:
+                    foot = .46*self.body.sizes.get((x,y),(14,24))[1]
+                    moves[key] = x,y+foot,prev[0]+shift[0],prev[1]+shift[1]+foot
+                return key
             lookup = {v:k for k,v in previous_ids.items()}
             for i,group in enumerate(groups):
                 by_id = []
@@ -764,23 +780,78 @@ class PlayerTracker:
                             if vx*last_speed>0:
                                 vx = .72*vx+.28*last_speed
                             new_velocity[key] = vx
+                            move(i,x,y,prev)
                             by_id.append((x,y,vx))
                 # Reconnect short ID gaps only where no established match competes.
                 used = {(x,y) for x,y,_ in by_id}
                 claimed = {lookup.get(self.body.ids.get(xy)) for xy in used}
                 missing = [xy for xy in group if xy not in used]
                 free = [xy for xy in old[i] if xy not in claimed]
-                tracks[i] = by_id + pair_tracks(free, missing, shift, dt)
+                tracks[i] = [(x,y) for x,y,_ in by_id]
+                self.screen_speeds += [abs(v) for *_,v in by_id]
+                for old_one,new_one,vx in nearest_pairs(free, missing, shift, dt):
+                    key = move(i,*missing[new_one],free[old_one])
+                    renamed[key] = i,previous_ids.get(free[old_one])
+                    tracks[i].append(missing[new_one])
+                    self.screen_speeds.append(abs(vx))
             self.velocity = new_velocity
+            speeds = self.strides.follow(moves,self.body.pitch.view,t,now,renamed)
+            tracks = [[(*xy,speeds.get((i,self.body.ids.get(xy)))) for xy in team] for i,team in enumerate(tracks)]
         self.tracks = tracks
         return summarize_tracks(tracks,groups,self.direction)
 
 
-RUN_SPEED = 19
+RUN_SPEED = 2.      # metres per second along the pitch; walking is slower
+STRIDE = .45        # seconds over which a speed is measured
+PROOF = .25         # seconds a player is followed before his speed counts
+FASTEST = 12.       # metres per second; more is a mistaken identity
+
+
+class Strides:
+    """How fast every player moves along the pitch, wherever he is in the picture.
+
+    Pixels mislead: 19 per second are 1.6 metres at the far side and .9 at the
+    near side, and one picture to the next is mostly jitter. In 198 s of a SABA
+    match 54% of the players that pixels called running went 2 m/s over that
+    second, and 20% stood, walked or went the other way. Over STRIDE seconds in
+    metres that is 82% and 2%.
+    """
+    def __init__(self):
+        self.paths = {}
+
+    def follow(self,moves,view,before,now,renamed={}):
+        """moves: identity -> (x, foot, x before, foot before), the camera movement taken out.
+
+        renamed: identity -> the one this player had in the picture before.
+        A speed is None until the player was followed long enough.
+        """
+        paths,speeds = {},{}
+        for key,(x,y,a,b) in moves.items():
+            step = along(view,(a,b),(x,y))
+            if abs(step)>FASTEST*(now-before):
+                continue
+            path = self.paths.get(renamed.get(key,key))
+            if not path or path[-1][0]!=before:
+                path = deque([(before,0.)])
+            path.append((now,path[-1][1]+step))
+            while len(path)>2 and now-path[1][0]>=STRIDE:
+                path.popleft()
+            paths[key] = path
+            seen = now-path[0][0]
+            speeds[key] = (path[-1][1]-path[0][1])/seen if seen>=PROOF else None
+        self.paths = paths
+        return speeds
 
 
 def summarize_tracks(tracks, groups, direction):
+    """Who runs where. A player whose speed is None was seen, but not long enough.
+
+    Right after a cut nobody's speed is known. That is no picture of a match
+    in which nobody runs, so it is not valid.
+    """
     sizes = tuple(map(len,groups))
+    matches = tuple(map(len,tracks))
+    tracks = [[row for row in team if row[2] is not None] for team in tracks]
     signs = (direction,-direction)
     forward, back, chase = [], [], []
     for i,d in enumerate(signs):
@@ -792,9 +863,9 @@ def summarize_tracks(tracks, groups, direction):
             for a,b,u in tracks[1-i])))
     xs = sorted(x for g in groups for x,_ in g)
     gap = max((b-a for a,b in zip(xs,xs[1:]) if a<320<b), default=0)
-    matches = sum(map(len,tracks))
-    valid = min(map(len,tracks))>=1 and matches>=4 and matches>=.4*sum(sizes)
-    return Movement(sizes,tuple(forward),tuple(back),tuple(chase),gap,matches,valid)
+    known = tuple(map(len,tracks))
+    valid = min(known)>=1 and sum(known)>=3 and sum(matches)>=max(4,.4*sum(sizes))
+    return Movement(sizes,tuple(forward),tuple(back),tuple(chase),gap,sum(matches),valid)
 
 def visible_motion(teams, patterns, now):
     """Only measured, visible players from this sample can have arrows or counts."""

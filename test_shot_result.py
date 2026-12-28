@@ -88,6 +88,78 @@ class ResultTests(unittest.TestCase):
                 self.r = ShotResults()
                 self.assertEqual(self.play(**case),"tak_jelas")
 
+    def restart(self,laid,held=(),pause=(3.,18.),wait=0.,corner=None,key="a"):
+        """A shot that is lost from sight, a replay, and then the ball at these places; seconds after the shot."""
+        t,shots = 10.,[(10.,key,12.)]
+        while t<60:
+            i = round((t-10-pause[1]-wait)*5)
+            p = laid[i] if 0<=i<len(laid) else (8,41) if t==10 else None
+            stop = pause[0]<t-10<=pause[1]
+            self.r.observe(t,p and (105-p[0] if key=="a" else p[0],p[1]),i in held,shots,1,stop)
+            if corner and round(t-10,1)==corner[0]:
+                self.r.corner(t,corner[1],t)
+            t = round(t+.2,1)
+        return self.r.results[10.,key]
+
+    def test_restart_after_the_replay_tells(self):
+        """GHA - ROU, 73:02: the ball lay on the corner of the goal area for 2.5 seconds."""
+        kick = [(5.8,43)]*12
+        cases = dict(goal_kick=(dict(laid=kick,held=(1,2)),"melenceng"),
+                     other_goal=(dict(laid=kick,key="b"),"melenceng"),
+                     in_his_arms=(dict(laid=kick,held=range(12)),"tak_jelas"),
+                     rolling=(dict(laid=[(4+.3*i,40) for i in range(12)]),"tak_jelas"),
+                     too_short=(dict(laid=kick[:4]),"tak_jelas"),
+                     penalty=(dict(laid=[(11,34)]*12),"tak_jelas"),
+                     no_break=(dict(laid=kick,pause=(0,0),wait=12),"tak_jelas"),
+                     play_went_on=(dict(laid=kick,wait=14),"tak_jelas"),
+                     corner=(dict(laid=[],corner=(20.,"a")),"mental"),
+                     corner_of_the_others=(dict(laid=[],corner=(20.,"b")),"tak_jelas"))
+        for name,(case,kind) in cases.items():
+            with self.subTest(name):
+                self.r = ShotResults()
+                self.assertEqual(self.restart(**case),kind)
+
+    def test_one_picture_is_no_break(self):
+        shots = [(10.,"a",12.)]
+        for i in range(250):
+            t = 10+i/5
+            p = (97,41) if i==0 else (99.2,43) if 175<=i<190 else None
+            self.r.observe(t,p,False,shots,1,i in (45,95,145))
+        self.assertEqual(self.r.results[10.,"a"],"tak_jelas")
+
+    def test_a_goal_ends_the_wait_for_a_restart(self):
+        shots = [(10.,"a",12.)]
+        for i in range(60):
+            self.r.observe(10+i/5,None,False,shots,1,i>10)
+        self.assertIsNotNone(self.r.pending)
+        self.r.scored(20.,"a",[*shots,(20.,"a",9.)],23.)
+        self.r.corner(40.,"a",40.)
+        self.assertEqual(self.r.results,{(10.,"a"):"tak_jelas",(20.,"a"):"gol"})
+
+    def test_a_goal_on_the_board_beats_the_restart(self):
+        self.assertEqual(self.restart([(5.8,43)]*12),"melenceng")
+        self.r.scored(10,"a",[(10.,"a",12.)],70)
+        self.assertEqual(self.r.results[10.,"a"],"gol")
+
+    def go_on(self,ball,held,stop=None):
+        """ball: seconds after the shot, depth, width."""
+        self.r = ShotResults()
+        for i in range(60):
+            p = next((p[1:] for p in ball if round(p[0]*5)==i),None)
+            self.r.observe(10+i/5,p,any(round(t*5)==i for t in held),[(10.,"b",12.)],1,stop is not None and i>=stop*5)
+        return self.r.results[10.,"b"]
+
+    def test_play_goes_on_after_the_keeper_had_it(self):
+        """BRA - MEX, 68:03: Ochoa caught it and threw it out; 30,36 and 35,38 were wrong finds."""
+        shot = [(0,9,22),(.2,7,26),(.4,5,30),(.8,6,39)]
+        rest = [(1.4,30,36),(2.2,35,38),(4.6,16,32),(7.4,58,3),(7.6,58,3)]
+        self.assertEqual(self.go_on(shot+rest,(.8,)),"ditangkap")
+        self.assertEqual(self.go_on(shot+rest,()),"tak_jelas")                 # nobody saw it with him
+        self.assertEqual(self.go_on(shot+rest,(.8,),stop=9),"tak_jelas")       # perhaps it went out
+        self.assertEqual(self.go_on(shot+[(1.8,12,45),(2.,14,47),(3.,24,50),(3.2,25,51)],(.8,)),"ditepis")
+        # GHA - ROU, 73:02: a wrong find 50 metres away a second later, and the shot went wide.
+        self.assertEqual(self.go_on([(0,10,41),(.4,3,35),(1.8,55,8),(2.,57,11),(2.2,59,14)],(.4,)),"tak_jelas")
+
     def test_nothing_is_joined_across_a_cut(self):
         ball = [(14,36),(9,35),(4,34),(6.5,36),(9,39),(12,42)]
         self.assertEqual(self.play(ball,held=(2,),stop=3),"tak_jelas")

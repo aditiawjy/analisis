@@ -13,8 +13,9 @@ class SituationTests(unittest.TestCase):
                     tracker=NS(teams=("Merah","Biru"),direction=1,body=None,
                                orientation=NS(manual=False,confirmed=True,conflict=False)),
                     entries=NS(events=self.events,touches=deque(),origin=lambda *a:self.kind),
-                    possession=NS(history=self.samples),attacks=NS(active=None))
+                    possession=NS(history=self.samples),attacks=NS(active=None,during=lambda *a:self.found),shots=NS(done=[]))
         self.kind = "serangan"
+        self.found = {"a":[],"b":[]}
 
     def push(self,team):
         move = NS(attacking_side=lambda:team)
@@ -39,6 +40,13 @@ class SituationTests(unittest.TestCase):
         self.assertEqual(read(self.p,10.).title,"KEMUNGKINAN MERAH MENYERANG")
         self.samples[0].absolute = 50.
         self.assertEqual(read(self.p,10.).title,"BOLA DI TENGAH")
+
+    def test_attack_straight_after_the_other_sides_is_an_answer(self):
+        self.samples[0].owner,self.samples[0].absolute = 0,90.
+        self.found["a"] = [NS(began=9.,ended=None,entered=None,best=80.)]
+        self.assertNotIn("membalas",read(self.p,10.).detail)
+        self.found["b"] = [NS(began=2.,ended=5.,entered=None,best=80.)]
+        self.assertIn("Langsung membalas serangan Biru.",read(self.p,10.).detail)
 
     def test_movement_alone_is_only_a_guess(self):
         self.push(0)
@@ -114,6 +122,9 @@ class SituationTests(unittest.TestCase):
         row = dict(keterbukaan="Terbuka",skor_keterbukaan=72,arah_gerak="Dua arah",
                    tren_keterbukaan="Naik",keyakinan_keterbukaan="Sedang")
         self.assertIn("TERBUKA (72/100)  ·  kedua tim bergantian menyerang, makin terbuka",openness_text(row))
+        one = {**row,"arah_gerak":"Satu arah · Kuning"}
+        self.assertIn("EVE lebih banyak menyerang",openness_text(one,names={"Kuning":"EVE"}))
+        self.assertIn("Kuning lebih banyak menyerang",openness_text(one,names={"Kuning":None}))
 
 
 if __name__ == "__main__":

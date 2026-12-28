@@ -36,7 +36,7 @@ def snapshot(patterns):
         observed=p.entries.observed,
         shots=p.shots.done,inferred=p.shots.inferred,dangers=p.shots.dangers,
         results=[[t,k,kind] for (t,k),kind in p.results.results.items()],
-        attacks=[[t,k,kind,a.side,a.began,a.start,a.entered,a.ended,a.result,a.best,a.ahead]
+        attacks=[[t,k,kind,a.side,a.began,a.start,a.entered,a.ended,a.result,a.best,a.ahead,a.across]
                  for t,k,kind,a in p.attacks.done],
         losses=p.mistakes.losses,free=p.mistakes.free,headers=p.headers.done,
         spaces=p.weak.attacks,conceded=p.weak.goals,beaten=p.weak.beaten,
@@ -68,10 +68,11 @@ def restore(patterns,data,shift,swapped=False):
     p.shots.dangers[:0] = [(at(t),key(k),d) for t,k,d in data["dangers"]]
     p.results.results.update({(at(t),key(k)):kind for t,k,kind in data["results"]})
     attacks = []
-    for t,k,kind,side,began,start,entered,ended,result,best,ahead in data["attacks"]:
+    for t,k,kind,side,began,start,entered,ended,result,best,ahead,*across in data["attacks"]:
         attack = Attack(side,at(began),at(start),())
         attack.entered,attack.ended,attack.result,attack.best = at(entered),at(ended),result,best
         attack.ahead = [(at(u),n) for u,n in ahead]
+        attack.wide = [y for y in across if y is not None]     # not in older files
         attacks.append((at(t),key(k),kind,attack))
     p.attacks.done[:0] = attacks
     p.mistakes.losses[:0] = [(at(t),team(i)) for t,i in data["losses"]]

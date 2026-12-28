@@ -15,6 +15,12 @@ FREE = 4.           # metres to the nearest other person of an attacker left alo
 BOX_DEPTH = 16.5
 BOX_HALF = 20.16
 MINIMUM = 4         # finished attacks before giving a verdict
+# Shares of the attacks. In 59 logged teams that faced four or more attacks a
+# quarter let 73% into the box, allowed a shot in 40%, or left an attacker alone
+# in 56%; a quarter let in 43% or less.
+OFTEN,CLOSED,CROWDED,LONELY = .75,.45,.4,.6
+LATE = 60           # minutes; from here on a clean sheet speaks for the defence
+KEEP = .75          # a verdict stays while its signs are this near, or it would come and go
 
 
 class DefenceRecord:
@@ -91,9 +97,38 @@ class DefenceRecord:
                 for i,key in enumerate("ab")}
 
 
-def grade(tried,entered,shots,lost,free):
-    """KUAT, BIASA, RAPUH or "", and the reasons in words."""
-    reasons = []
+def enough(tried,shots,goals):
+    """Shots and goals also tell something when the ball was hardly followed before them."""
+    return tried>=MINIMUM or shots>=3 or goals>=2
+
+
+def heavy(goals,tried,board=None,minute=None,late=LATE):
+    """More goals than the attacks that were followed explain, or than the minute on the clock does."""
+    if board is not None and (board>=3 or board==2 and minute is not None and minute<late):
+        return True
+    return goals>=2 and goals>=.15*tried
+
+
+def goalless(board,minute,late=LATE):
+    """Whether the scoreboard still shows no goal after an hour.
+
+    SRB led 3-0 after 91 minutes, while all six attacks of the last half hour
+    reached its box. That is not a weak defence, nor a sharp attack.
+    """
+    return board==0 and minute is not None and minute>=late
+
+
+def grade(tried,entered,shots,lost,free,goals=0,beaten=0,before="",board=None,minute=None):
+    """KUAT, BIASA, RAPUH or "", and the reasons in words. before: the verdict until now.
+
+    goals were seen going in; board is what the scoreboard says, so also those
+    from before the app was watching. 48 of 69 logged matches had such goals.
+    """
+    reasons,seen = [],goals
+    if board is not None:
+        goals,seen = board,min(goals,board)
+    if goals:
+        reasons.append(f"kebobolan {goals} gol")
     if tried:
         reasons.append(f"{entered} dari {tried} serangan lawan masuk kotak")
     if shots:
@@ -102,28 +137,48 @@ def grade(tried,entered,shots,lost,free):
         reasons.append(f"{lost} kali kehilangan bola di belakang")
     if free:
         reasons.append(f"{free} kali membiarkan lawan bebas di kotak")
-    if tried<MINIMUM:
+    if beaten:
+        reasons.append(f"{beaten} kali lawan lolos dari bek")
+    if not enough(tried,shots,goals):
         return "",reasons
-    # Mistakes add up over a match, so they are measured per attack. In 29 logged
-    # halves and matches the box was reached by 56% of the attacks, by 75% in the
-    # worst quarter, and the worst quarter allowed a shot in 27%.
-    signs = (entered>=.7*tried,shots>=2 and shots>=.3*tried,
-             lost>=2 and lost>=.25*tried,free>=2 and free>=.4*tried)
-    if sum(signs)>=2:
+    # Mistakes add up over a match, so they are measured per attack.
+    ease = KEEP if before=="RAPUH" else 1/KEEP if before=="KUAT" else 1
+    signs = (tried>=MINIMUM and entered>=min(1,OFTEN*ease)*tried,shots>=2 and shots>=CROWDED*ease*tried,
+             lost>=2 and lost>=.25*ease*tried,free>=2 and free>=LONELY*ease*tried,
+             beaten>=2 and beaten>=.25*ease*tried,goals>=2)
+    late = LATE/KEEP if before=="RAPUH" else LATE
+    if heavy(seen,ease*tried,board,minute,late) or sum(signs)>=2 and not goalless(board,minute,late):
         return "RAPUH",reasons
-    return "KUAT" if entered<=.4*tried and not any(signs) else "BIASA",reasons
+    closed = CLOSED/KEEP if before=="KUAT" else CLOSED
+    strong = tried>=MINIMUM and entered<=closed*tried and not any(signs) and not goals
+    if before=="RAPUH" or before=="KUAT" and not strong:
+        return grade(tried,entered,shots,lost,free,seen,beaten,"",board,minute)    # the old verdict is gone, so judged afresh
+    return "KUAT" if strong else "BIASA",reasons
 
 
-def defence_grades(stats):
-    """The verdict on team a and team b from the figures of the whole match."""
+def on_board(stats,key):
+    """The goals of one team on the scoreboard and the minute, or None for what is not known."""
+    return tuple(None if v in (None,"") else int(v) for v in (stats.get(f"gol_papan_{key}"),stats.get("menit_papan")))
+
+
+def defence_grades(stats,before=("","")):
+    """The verdict on team a and team b from the figures of the whole match.
+
+    serangan_lengkap also has the attacks of which only the ball going into the
+    box was seen, as after a corner. Without them a defence looks too strong.
+    """
     found = []
-    for me,rival in ("ab","ba"):
-        found.append(grade(stats[f"serangan_dicoba_{rival}"],stats[f"serangan_masuk_{rival}"],
+    for me,rival,word in zip("ab","ba",before):
+        found.append(grade(stats.get(f"serangan_lengkap_{rival}",stats[f"serangan_dicoba_{rival}"]),
+                           stats.get(f"sampai_kotak_{rival}",stats[f"serangan_masuk_{rival}"]),
                            stats[f"tembakan_{rival}_laga"],stats[f"bola_hilang_belakang_{me}"],
-                           stats[f"lawan_bebas_di_kotak_{me}"]))
+                           stats[f"lawan_bebas_di_kotak_{me}"],stats.get(f"kebobolan_{me}",0),
+                           stats.get(f"bek_ketinggalan_{me}",0),word,
+                           *on_board(stats,rival)))
     return found
 
 
-def grade_text(name,found):
+def grade_text(name,found,leak=""):
     word,reasons = found
-    return f"Pertahanan {name}: {word or 'belum cukup data'}"+(f"  ·  {', '.join(reasons)}" if reasons else "")
+    return (f"Pertahanan {name}: {word or 'belum cukup data'}"+(f"  ·  {', '.join(reasons)}" if reasons else "")
+            +(f"  ·  sering ditembus dari {leak}" if leak else ""))

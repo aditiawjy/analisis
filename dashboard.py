@@ -13,7 +13,9 @@ from pace import pace_text
 from situasi import Situation, openness_text, plain, read as read_situation
 from player_form import player_text
 from shot_result import result_text
-from defense_grade import defence_grades, grade_text
+from attack_grade import attack_grade_text, quality_text
+from keeper_grade import keeper_text
+from defense_grade import grade_text
 from weak_spots import weak_detail
 from official_stats import SHORT
 
@@ -506,7 +508,7 @@ class Dashboard:
             main = p.openness(60)
             state = main["keterbukaan"]
             color = {"Terbuka":MINT,"Sedang":GOLD,"Tertutup":"#ff8894"}.get(state,TEXT)
-            self.head.config(text=openness_text(main,span),fg=color,
+            self.head.config(text=openness_text(main,span,self.names),fg=color,
                              wraplength=max(490,self.root.winfo_width()-38))
         self.sync_play(now)
         self.warn(now)
@@ -612,10 +614,9 @@ class Dashboard:
         p,known = self.patterns,self.official
         if not known or not self.order:
             return {}
-        aimed = [(t,k) for t,k,_ in p.shots.done if p.results.results.get((t,k)) in ("gol","ditangkap","ditepis")]
         # A corner is noticed some seconds after it was given.
         found = {name:known.counted(name,self.order,events,late) for name,events,late in
-                 (("tembakan",p.shots.done,1.),("tepat",aimed,1.),("pojok",p.corners.done,8.))}
+                 (("tembakan",p.shots.done,1.),("tepat",p.aimed(),1.),("pojok",p.corners.done,8.))}
         return {name:value for name,value in found.items() if value}
 
     def show_official(self):
@@ -676,7 +677,8 @@ class Dashboard:
                 cell.config(text=text)
         if now-self.form_at>=2 or now<self.form_at:
             self.form_at = now
-            self.form.config(text=form_text(p.standouts(),names,self.root.winfo_width()<660),wraplength=max(490,self.root.winfo_width()-38))
+            quality = quality_text(p.quality_report(now)[0],names.values())
+            self.form.config(text=(quality+"\n" if quality else "")+form_text(p.standouts(),names,self.root.winfo_width()<660),wraplength=max(490,self.root.winfo_width()-38))
         last = "belum ada"
         if p.entries.events:
             stamp,team = p.entries.events[-1]
@@ -724,8 +726,13 @@ class Dashboard:
         runs = "Lari maju / mundur / mengejar:  "+"   |   ".join(
             name+" "+(("~" if estimated else "")+" / ".join(str(getattr(m,k)[i]) for k in ("forward","back","chase"))
                       if m else "—") for i,name in enumerate(names.values()))
+        columns,push,guard = p.quality_report(now)
         grades = "\n".join((*map(weak_detail,names.values(),p.weak.judge(p,now)),
-                            *map(grade_text,names.values(),defence_grades(totals))))
+                            *(attack_grade_text(name,found,columns[f"pola_serangan_{key}"])
+                              for (key,name),found in zip(names.items(),push)),
+                            *(grade_text(name,found,columns[f"ditembus_dari_{key}"])
+                              for (key,name),found in zip(names.items(),guard)),
+                            *map(keeper_text,names.values(),p.keeper_report(now))))
         said = self.official.text(self.board_names) if self.official else ""
         self.full.config(text=(said+"\n\n" if said else "")+"\n\n".join((grades,attacks+"\n"+defense_text(p.defense,names.values(),now),
                                            players+"\n"+runs,balls)))

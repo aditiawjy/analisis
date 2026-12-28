@@ -1,6 +1,7 @@
 """Plain-language answer to "what is happening now?", from recent evidence only."""
 from collections import namedtuple
 
+from exchange import answering, exchange_text
 from possession_tracker import relative
 
 Reading = namedtuple("Reading","level title detail team")
@@ -56,6 +57,8 @@ def read(patterns,now,names=None):
             level,title = "mungkin","KEMUNGKINAN "+title
         if guess:
             detail += " Arah masih perkiraan."
+        elif level=="serang" and answering(p,now,team):
+            detail += f" Langsung membalas serangan {names[1-team]}."
         return Reading(level,title,detail,team)
 
     def upper(i):
@@ -181,23 +184,32 @@ class Situation:
         return self.shown
 
 
-def openness_text(reading,elapsed=0):
-    """One sentence about the last minute."""
+def openness_text(reading,elapsed=0,names=None):
+    """One sentence about the last minute; `names` turns shirt colours into the names on the scoreboard."""
     state = reading["keterbukaan"]
     if state=="Mengisi":
         return f"1 MENIT TERAKHIR:  mengumpulkan data, {min(60,int(elapsed))} dari 60 detik"
+    swing = "" if state=="Jeda" else exchange_text(reading)
+    played = reading.get("detik_dinilai","")
+    note = f"  (dari {played} detik permainan)" if played!="" and played<50 else ""
+    if reading["keyakinan_keterbukaan"]=="Rendah":
+        note += "  (belum yakin)"
+    if swing:
+        score = reading["skor_keterbukaan"]
+        return "1 MENIT TERAKHIR:  "+swing+(f"  ·  {state.lower()} {score}/100{note}" if score!="" else "")
     if reading["skor_keterbukaan"]=="":
         return "1 MENIT TERAKHIR:  "+("jeda" if state=="Jeda" else "belum cukup terbaca")
     way = reading["arah_gerak"]
     if way.startswith("Satu arah"):
-        text = way.split(" · ")[-1]+" lebih banyak menyerang"
+        team = way.split(" · ")[-1]
+        text = ((names or {}).get(team) or team)+" lebih banyak menyerang"
     else:
         text = {"Dua arah":"kedua tim bergantian menyerang","Minim gerak maju":"jarang ada serangan"}.get(
             way,"belum ada pola tetap")
+    if way=="Dua arah" and reading.get("saling_serang")=="TIDAK" and not reading["ganti_serangan"]:
+        text = "kedua tim bergantian maju, belum saling serang"
     trend = {"Naik":", makin terbuka","Turun":", makin tertutup"}.get(reading["tren_keterbukaan"],"")
-    if reading["keyakinan_keterbukaan"]=="Rendah":
-        trend += "  (belum yakin)"
-    return f"1 MENIT TERAKHIR:  {state.upper()} ({reading['skor_keterbukaan']}/100)  ·  {text}{trend}"
+    return f"1 MENIT TERAKHIR:  {state.upper()} ({reading['skor_keterbukaan']}/100)  ·  {text}{trend}{note}"
 
 
 def plain(text):
