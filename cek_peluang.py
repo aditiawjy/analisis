@@ -117,6 +117,43 @@ def weakness_report(signs):
     return "\n".join(lines)
 
 
+def by_signal(folder):
+    """Every signal in the logs, and the goals of known teams in the matches with such a log."""
+    rows,goals = [],0
+    for path in sorted(Path(folder).glob("*_sinyal.csv")):
+        rows += [dict(row,catatan=path.name) for row in read(path)]
+        other = path.with_name(path.name.replace("_sinyal.csv","_gol.csv"))
+        goals += sum(bool(g["tim"]) for g in read(other)) if other.is_file() else 0
+    return rows,goals
+
+
+def between(hits,n):
+    """The range in which the real share lies in 9 of 10 cases (Wilson)."""
+    z,p = 1.645,hits/n
+    middle,width = p+z*z/(2*n),z*(p*(1-p)/n+z*z/(4*n*n))**.5
+    return 100*(middle-width)/(1+z*z/n),100*(middle+width)/(1+z*z/n)
+
+
+def signal_report(rows,goals):
+    lines = ["","Sinyal: seberapa sering tim itu mencetak gol dalam 12 detik"]
+    if not rows:
+        return "\n".join(lines+["Belum ada data. Terisi setelah laga dipantau dengan versi ini."])
+    known = [r for r in rows if r["jadi_gol"] in ("ya","tidak")]
+    tests = [(name,lambda r,name=name:r["sinyal"]==name) for name in ("kalah lari","bek ketinggalan","ruang kosong")]
+    tests.append(("lari/ketinggalan + teman ikut",lambda r:r["sinyal"]!="ruang kosong" and int(r["teman_ikut"] or 0)>0))
+    for name,test in tests:
+        hits = [r["jadi_gol"]=="ya" for r in known if test(r)]
+        lines.append(f"{name:<30}"+("-" if not hits else f"{100*sum(hits)/len(hits):.0f}% ({sum(hits)} dari {len(hits)} sinyal), "
+                                    "kira-kira antara {:.0f}% dan {:.0f}%".format(*between(sum(hits),len(hits)))))
+    seen = {(r["catatan"],r["laga"],r["skor_gol"]) for r in known if r["jadi_gol"]=="ya"}
+    lines.append(f"Gol yang didahului sinyal: {len(seen)} dari {goals}")
+    if len(known)<len(rows):
+        lines.append(f"Tidak dihitung karena hasilnya tidak diketahui: {len(rows)-len(known)} sinyal")
+    if goals<FEW:
+        lines.append(f"Belum bisa disimpulkan. Perlu paling sedikit {FEW} gol, sebaiknya {GOOD}.")
+    return "\n".join(lines)
+
+
 def team_report(signs):
     lines = ["","Khusus gol oleh tim yang ditandai (hanya laga yang timnya dikenali)"]
     if not signs:
@@ -165,6 +202,7 @@ def main():
     print(team_report(by_team(folder)))
     print(weakness_report(by_weakness(folder)))
     print(possession_report(by_possession(folder)))
+    print(signal_report(*by_signal(folder)))
 
 
 if __name__ == "__main__":

@@ -26,6 +26,7 @@ import rekap
 import ringkasan
 from chance_tracker import GoalWatch, goal_text
 from weak_spots import signal_text
+from signal_log import FIELDS as SIGNAL_FIELDS, SignalWatch
 from attack_grade import quality_text
 from match_memory import MatchMemory
 from official_stats import OfficialStats, fields as official_fields
@@ -1403,6 +1404,25 @@ class AnalysisLogger:
         self._scored.writerow(dict(waktu=time.strftime("%H:%M:%S"),laga=self.match_number,**row))
         self._goals.flush()
 
+    def write_signals(self,watch):
+        """The whole small file again, because the outcome of a signal comes later."""
+        if not self.path or not watch.changed:
+            return
+        path = self.path.with_name(self.path.stem+"_sinyal.csv")
+        fresh = path.with_suffix(".tmp")
+        try:
+            with fresh.open("w",newline="",encoding="utf-8") as file:
+                writer = csv.DictWriter(file,fieldnames=SIGNAL_FIELDS)
+                writer.writeheader()
+                writer.writerows(watch.rows)
+            fresh.replace(path)
+        except OSError as error:            # open in another program; the next poll tries again
+            if not watch.failed:
+                print(f"Gagal menyimpan catatan sinyal: {error}",flush=True)
+            watch.failed = True
+        else:
+            watch.changed = watch.failed = False
+
     def write_60(self,row):
         if not self.path:
             return
@@ -2145,6 +2165,7 @@ def main():
 
         first_half_seen = False
         goals = GoalWatch(score_tracker)
+        signals = SignalWatch()
 
         def poll_board():
             nonlocal first_half_seen, pending_board, last_clock_ocr,tempo,analyzer,reader,pending,previous,previous_pitch
@@ -2225,6 +2246,8 @@ def main():
                     logger.write_goal(goal)
                 except OSError as error:
                     print(f"Gagal menyimpan catatan gol: {error}",flush=True)
+            signals.poll(players[0],score_tracker,goal,now,logger.match_number)
+            logger.write_signals(signals)
             score_tracker.expire_clock(now,players[0].paused or dashboard.blocked)
             seconds = score_tracker._clock_seconds if score_tracker.clock else None
             if seconds is not None:

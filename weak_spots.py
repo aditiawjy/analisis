@@ -29,12 +29,17 @@ THROUGH = 8.,40.    # metres from the goal line between which defenders can be l
 WIDE = 20.          # metres beside the middle; further out defenders inside still cover the goal
 CHASE = 5.          # metres the ball may roll ahead of the attacker who chases it
 LEFT = 1            # defenders still in front of the ball, without the keeper
+RACE = 8.,45.       # metres from the goal line between which defenders can be outrun
+RACING = 5.         # metres a second towards the goal; the ball beside a jogging player is slower
+HELD = 1.5          # metres to a defender who has the ball himself
+ASIDE = 22.         # metres beside the middle
 TIMES = 3           # so often in a match is a weakness
 TRIED = 4           # finished attacks before an attack can be called stuck
 STUCK,FREED = .2,.34    # share of them reaching the box, or ending in a shot; 59% is normal.
                         # 1 of 4 was over with the next attack in most logged matches.
 SPACE,KEEPER,DEFENCE,BEHIND = "ruang kosong","kiper","bek","bek ketinggalan"
 BLOCKED = "serangan buntu"
+OUTRUN = "kalah lari"
 
 
 class WeakSpots:
@@ -45,10 +50,12 @@ class WeakSpots:
         self.beaten = []        # time, team whose defenders were left behind
         self.told = None        # when an attacker had room, his team, metres
         self.through = None     # when an attacker got through, his team, defenders left
+        self.race = None        # when the defence was outrun, the attacking team, defenders left
         self.known = set()      # team and sign that were announced
         self.stuck = {}         # attacking team that hardly reaches the box: entered, tried
         self.news = None        # when a sign first became clear, team, sign, reason
         self.queue = []         # signals not yet written down: kind, defending team, value
+        self.fired = []         # signals of an attack for SignalWatch: time, kind, attacking team, value, depth, team-mates along
         self.count = 0          # how many shots were taken in
         self.after = float("-inf")
         self.clear()
@@ -56,7 +63,15 @@ class WeakSpots:
     def clear(self):
         self.team = None        # the defending team of the attack going on
         self.rows = []          # time, metres from the goal line, room
+        self.path = deque()             # time, defending team, depth of the ball
+        self.ahead = deque(maxlen=4)    # time, defending team, whether it is being outrun
         self.open = deque(maxlen=3)     # time, defending team, defenders in front of the ball, who is near it, its depth
+
+    def fire(self,now,kind,team,value,depth,ball,players,way):
+        """Announce a signal of the attack on this defending team."""
+        self.queue.append((kind,team,value))
+        along = sum(i!=team and relative(x,way)<depth+6 and hypot(x-ball[0],y-ball[1])>2.5 for i,x,y in players)
+        self.fired.append((now,kind,1-team,round(value),depth,along))
 
     def close(self,until=float("inf")):
         rooms = [room for t,_,room in self.rows if t<=until]
@@ -86,13 +101,15 @@ class WeakSpots:
         way = direction if team==0 else -direction
         depth = relative(ball[0],way)
         # Before the count of people: on a break the camera shows only five to seven.
+        self.outrun(now,team,depth,ball,players,people,way)
         self.left_behind(now,team,depth,ball,players,people,way)
         if len(people)<8 or not NEAR<=depth<=FAR or abs(ball[1]-34)>26:
             return
         if self.team!=team:
-            open_goal = self.open
+            kept = self.open,self.path,self.ahead
             self.close()
-            self.team,self.open = team,open_goal
+            self.team = team
+            self.open,self.path,self.ahead = kept
         mates = [(x,y) for i,x,y in players if i!=team]
         room = min((hypot(x-ball[0],y-ball[1]) for x,y in people
                     if all(hypot(x-u,y-v)>.8 for u,v in mates)),default=9.)
@@ -101,8 +118,29 @@ class WeakSpots:
         if (mates and len(last)>=4 and now-last[0][0]>=.5 and all(d<=25 and r>=ALONE for _,d,r in last)
                 and min(hypot(x-ball[0],y-ball[1]) for x,y in mates)<=2):
             if not self.told or now-self.told[0]>6:
-                self.queue.append((SPACE,team,min(r for *_,r in last)))
+                self.fire(now,SPACE,team,min(r for *_,r in last),depth,ball,players,way)
             self.told = now,1-team,min(r for *_,r in last)
+
+    def outrun(self,now,team,depth,ball,players,people,way):
+        """The ball runs at the goal with at most one defender in front of it: a high line or a lost race.
+
+        This comes earlier than left_behind, when the keeper is often not in the picture yet.
+        """
+        while self.path and (now-self.path[0][0]>1.2 or self.path[0][1]!=team):
+            self.path.popleft()
+        self.path.append((now,team,depth))
+        start = next((row for row in self.path if now-row[0]>=.6),None)
+        # The runner is often metres behind a ball he pushed ahead, so only a defender at the ball matters.
+        rival = min((hypot(x-ball[0],y-ball[1]) for i,x,y in players if i==team),default=99.)
+        front = [x for x,y in people if relative(x,way)<depth-1 and not (relative(x,way)<=6 and abs(y-34)<=8)]
+        fast = (start is not None and RACE[0]<=depth<=RACE[1] and abs(ball[1]-34)<=ASIDE and len(people)>=5
+                and start[2]-depth>RACING*(now-start[0]) and len(front)<=LEFT and rival>HELD)
+        self.ahead.append((now,team,fast,len(front)))
+        good = [row for row in self.ahead if row[2] and row[1]==team and now-row[0]<=1.5]
+        if fast and len(good)>=3:
+            if self.race is None or now-self.race[0]>6 or self.race[1]!=1-team:
+                self.fire(now,OUTRUN,team,len(front),depth,ball,players,way)
+            self.race = now,1-team,len(front)
 
     def left_behind(self,now,team,depth,ball,players,people,way):
         """The attacker on the ball has the keeper and at most one defender in front of him.
@@ -128,7 +166,7 @@ class WeakSpots:
         count = max(row[2] for row in self.open)
         if not any(i==team and now-t<6 for t,i in self.beaten[-3:]):
             self.beaten.append((now,team))
-            self.queue.append((BEHIND,team,count))
+            self.fire(now,BEHIND,team,count,depth,ball,players,way)
         self.through = now,1-team,count
 
     def conceded(self,now,key):
@@ -237,6 +275,8 @@ def signal_text(kind,team,value,names):
     weak,strong = names[team],names[1-team]
     if kind==BEHIND:
         return f"BEK {weak} KETINGGALAN!  {strong} lolos, tinggal "+(f"{value} bek dan kiper" if value else "kiper")
+    if kind==OUTRUN:
+        return f"BEK {weak} KALAH LARI!  {strong} lari ke gawang, "+(f"tinggal {value} orang di depannya" if value else "tidak ada yang menghadang")
     if kind==SPACE:
         return f"RUANG KOSONG!  {strong} bebas {value:.0f} meter di depan gawang {weak}"
     if kind.rstrip("!")==BLOCKED:
@@ -249,7 +289,7 @@ def signal_text(kind,team,value,names):
 def live_signal(weak,names,now,playing):
     """The signal to show now, or nothing. The most urgent one comes first."""
     if playing:
-        for kind,row in ((BEHIND,weak.through),(SPACE,weak.told)):
+        for kind,row in ((BEHIND,weak.through),(OUTRUN,weak.race),(SPACE,weak.told)):
             if row and 0<=now-row[0]<=2.5:
                 return signal_text(kind,1-row[1],row[2],names)
     if weak.news and 0<=now-weak.news[0]<=SHOWN:

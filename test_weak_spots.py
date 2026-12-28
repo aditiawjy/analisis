@@ -116,6 +116,41 @@ class LeftBehindTests(unittest.TestCase):
         self.assertEqual(live_signal(s,("ARG","ESP"),20,True),"")
 
 
+class OutrunTests(unittest.TestCase):
+    def race(self,speed=8.,front=0,start=62.,direction=1,team=0,rival=6.,n=8,y=30.,people=6):
+        """The ball runs from start at that speed; front defenders before it, the others behind."""
+        s = WeakSpots()
+        side = direction if team==0 else -direction
+        turn = lambda u,v:(u,v) if side==1 else (105-u,68-v)
+        for i in range(n):
+            x = start+speed*.2*i
+            mates,rivals = [(x-4,y),(55.,20.)],[(x-rival,y+1),(58.,40.),(57.,25.),(56.,50.)]+[(98.,20.+5*k) for k in range(front)]
+            men = [(team,*turn(*p)) for p in mates]+[(1-team,*turn(*p)) for p in rivals]
+            s.observe(10+i*.2,turn(x,y),men,[p[1:] for p in men][:people+front],direction)
+        return s
+
+    def test_a_ball_behind_a_high_line_on_either_side(self):
+        for direction in (1,-1):
+            for team in (0,1):
+                with self.subTest(direction=direction,team=team):
+                    s = self.race(direction=direction,team=team)
+                    self.assertEqual(s.race[1:],(team,0))
+                    self.assertEqual([row for row in s.queue if row[0]=="kalah lari"],[("kalah lari",1-team,0)])
+                    self.assertIsNone(s.through)            # the keeper is not in the picture yet
+
+    def test_no_race(self):
+        for name,case in dict(slow=dict(speed=3.),two_in_front=dict(front=2),defender_has_it=dict(rival=1.),
+                              wing=dict(y=5.),far=dict(start=45.,n=6),short=dict(n=5),few_people=dict(people=4)).items():
+            with self.subTest(name):
+                self.assertIsNone(self.race(**case).race)
+
+    def test_words(self):
+        s = self.race(front=1)
+        self.assertEqual(live_signal(s,("ARG","ESP"),11.5,True),"BEK ESP KALAH LARI!  ARG lari ke gawang, tinggal 1 orang di depannya")
+        self.assertEqual(live_signal(s,("ARG","ESP"),20,True),"")
+        self.assertIn("tidak ada yang menghadang",signal_text(*self.race().queue[0],("ARG","ESP")))
+
+
 class JudgeTests(unittest.TestCase):
     def setUp(self):
         self.p = match()

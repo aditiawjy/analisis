@@ -225,10 +225,25 @@ Baris kuning bertanda ⚠ muncul kalau pembacaan buruk, beserta cara mengatasiny
 Untuk tiap gol dan tembakan, gerakan bola, penyerang, dan bek selama 12 detik sebelumnya dibaca dalam meter.
 
 - Saat gol, terminal menulis polanya, misalnya `Pola: umpan terobosan dari kanan, 3 detik dari tengah lapangan, bek BRA semua sudah terlewati`.
-- **Cara**: umpan silang, umpan terobosan, bola panjang, tusukan dari sayap, sepak pojok, bola pantul, tembakan jauh, serangan cepat, lewat tengah, atau lewat sayap. Kiri dan kanan dilihat dari tim yang menyerang.
+- **Cara**: umpan silang, umpan terobosan, bola panjang, tusukan dari sayap, sepak pojok, bola pantul, tembakan jauh, lari sendiri, lolos dari semua bek, serangan cepat, lewat tengah, atau lewat sayap. Kiri dan kanan dilihat dari tim yang menyerang.
+- **Lari sendiri**: nama yang sama tetap di papan nama bawah selama bola dibawa maju minimal 18 meter. Papan kiri milik tim yang menyerang ke kanan. Tanpa Tesseract papan nama tidak dibaca, jadi pola ini tidak muncul.
+- **Umpan terobosan** juga dikenali dari umpan pendek yang melewati minimal 2 bek sekaligus. Umpan tidak dihitung lagi kalau sesudahnya bola mundur lebih dari 5 meter.
+- Kalau tembakannya tidak terbaca, waktunya diambil dari saat terakhir bola terlihat sebelum masuk gawang, bukan dari awal selebrasi.
 - **Penyerang lawan bek**: jumlah di kotak, bek yang masih di depan bola, jarak lawan terdekat ke penembak, dan kecepatan lari kedua tim. Yang tidak terlihat tidak ditulis.
 - `POLA GOL` dan `POLA TEMBAKAN` di terminal menghitung cara tiap tim selama laga. Di CSV: `pola_gol_a`, `pola_tembakan_a`. Tiap gol disimpan di `analisis_..._gol.csv` (`cara_gol` dan kolom `gol_...`) dan ditulis di halaman ringkasan.
-- Batasnya baru dicocokkan dengan tiga tembakan di rekaman, salah satunya gol.
+- Batasnya disetel dengan melihat gambar 31 gol di rekaman, lalu dibandingkan dengan 13 tembakan lain. Lari sendiri kadang terlewat dan disebut umpan terobosan, dan serangan yang bolanya jarang terlihat tetap hanya disebut lewat tengah atau lewat sayap.
+
+## Tanda sebelum gol
+
+Tidak ada tanda yang memastikan gol. Yang ada hanya tanda yang membuat gol lebih mungkin, dan munculnya hanya beberapa detik sebelum tendangan.
+
+- **BEK KALAH LARI**: bola melaju lebih dari 5 meter per detik ke gawang, 8 sampai 45 meter dari garis gawang, dan paling banyak 1 orang di depannya. Ini muncul saat garis bek terlalu maju atau bek kalah cepat.
+- **BEK KETINGGALAN**: penyerang sudah lolos dan yang tersisa kiper dan paling banyak 1 bek. Ini lebih dekat ke tendangan.
+- Semenit sebelumnya gol tidak bisa ditebak: di 57 laga yang tercatat tidak ada angka yang lebih baik daripada kebetulan, juga kalau semuanya digabung.
+- Kedua sinyal itu bersama-sama mendahului 13 dari 27 gol, dan kira-kira 1 dari 5 atau 6 berujung gol (18%, perkiraan 13 sampai 26%). Aturannya disetel dari gol yang sama, jadi di laga baru bisa lebih rendah.
+- Tiap sinyal (juga RUANG KOSONG) dicatat di `analisis_..._sinyal.csv`: waktu, tim, orang di depan bola, teman yang ikut maju, dan `jadi_gol`. Isinya `ya` kalau tim itu mencetak gol dalam 12 detik, `tidak` kalau tidak ada gol 150 detik kemudian, dan `tidak diketahui` kalau papan skor tidak terbaca atau laga berganti. Kosong berarti belum diputuskan. `.\.venv\Scripts\python.exe cek_peluang.py` menghitung persentasenya dari semua laga.
+- Pola lain yang diuji tidak terbukti lebih baik: serangan cepat dari tengah, membawa bola sendiri, teman ikut maju, menang jumlah, masuk dari sayap, dan gabungan 18 ukuran.
+- Saling serang belum terbukti: sesudah kedua tim menembak dalam semenit, gol lebih sering terjadi, tetapi itu baru 3 gol.
 
 ## Nilai kiper
 

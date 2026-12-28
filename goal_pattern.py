@@ -3,7 +3,7 @@
 The board shows a goal up to minutes later, so the last minutes are kept in metres. u is the
 distance from the attackers' own goal line (the goal is at 105) and v the distance from their
 own left touchline. The limits are parts of the pitch and speeds that a dribble cannot reach.
-They were not learned from goals: only three shots could be compared with their pictures.
+They were set by eye with the pictures of 31 recorded goals, and compared with 13 other shots.
 """
 from bisect import bisect_left
 from collections import Counter, deque
@@ -29,13 +29,18 @@ REBOUND = 6.        # seconds after another shot of the same team
 FREE = 3.           # metres to the nearest opponent
 RUNNERS = 3         # players of each team followed for a second before their runs are compared
 FEW = 2             # defenders between ball and goal, the keeper left out
+SPLIT = 12.         # metres of a shorter pass that takes out several defenders at once
+PASSED = 2          # so many of them
+RESET = 5.          # metres back from where a pass arrived: the attack was built up again
+SOLO = 18.          # metres forward by one player with the ball
+NET = 100.5         # from here, in front of the goal, the ball is as good as in it
 
 SHORT = {"SEPAK POJOK":"sepak pojok","BOLA PANTUL":"bola pantul","UMPAN SILANG":"umpan silang",
          "UMPAN TEROBOSAN":"umpan terobosan","BOLA PANJANG":"bola panjang","TUSUKAN SAYAP":"tusukan dari sayap",
          "TEMBAKAN JAUH":"tembakan jauh","SERANGAN CEPAT":"serangan cepat","LEWAT TENGAH":"lewat tengah",
-         "LEWAT SAYAP":"lewat sayap"}
+         "LEWAT SAYAP":"lewat sayap","LARI SENDIRI":"lari sendiri membawa bola","LOLOS":"lolos dari semua bek"}
 FIELDS = ("jenis","sisi","cepat","penyerang_kotak","bek_kotak","bek_depan","ruang","lari_penyerang","lari_bek")
-SIDED = ("UMPAN SILANG","TUSUKAN SAYAP","UMPAN TEROBOSAN","BOLA PANJANG","TEMBAKAN JAUH")
+SIDED = ("UMPAN SILANG","UMPAN TEROBOSAN","BOLA PANJANG","TEMBAKAN JAUH","LARI SENDIRI")
 
 
 def half(values):
@@ -45,14 +50,15 @@ def half(values):
 class GoalStory:
     def __init__(self):
         self.tape = deque()     # time, ball, players (team, x, y, identity), all people, where team a
-                                # attacks if that is sure; None instead of players is a break
+                                # attacks if that is sure, the name plates left and right as numbers;
+                                # None instead of players is a break
         self.done = {}          # (time, attacking team): the story of that shot
         self.goals = []         # time, attacking team, story
 
-    def observe(self,now,ball,players,people,stop=False,way=None):
+    def observe(self,now,ball,players,people,stop=False,way=None,plates=(None,None)):
         if stop and self.tape and self.tape[-1][2] is None:
             return              # one row is enough for a whole break
-        self.tape.append((now,None,None,(),way) if stop else (now,ball,tuple(players),tuple(people),way))
+        self.tape.append((now,None,None,(),way,(None,None)) if stop else (now,ball,tuple(players),tuple(people),way,tuple(plates)))
         while now-self.tape[0][0]>KEEP:
             self.tape.popleft()
 
@@ -64,7 +70,12 @@ class GoalStory:
 
     def goal(self,moment,key,direction,shots,corners):
         """The board gave this team a goal. Returns its story, or None when nothing was seen of it."""
-        near = [t for t,k in self.done if k==key and abs(t-moment)<=SAME]
+        known = lambda:[t for t,k in self.done if k==key and abs(t-moment)<=SAME]
+        near = known()
+        if not near and direction:
+            # Without a shot the moment is only when the celebration began.
+            moment = self.kick(moment,key,direction)
+            near = known()
         if not near and direction:
             self.done[moment,key] = self.describe(moment,key,direction,None,shots,corners)
             near = [moment]
@@ -75,24 +86,43 @@ class GoalStory:
 
     def swapped(self):
         """The user turned the direction round, so what was noted about it is wrong."""
-        self.tape = deque((*row[:4],None) for row in self.tape)
+        self.tape = deque((*row[:4],None,row[5]) for row in self.tape)
 
-    def scene(self,t,side):
-        """What was seen before t, without breaks, as the attackers see the pitch."""
+    def way(self,t,key,direction):
+        """1 when this team attacked to the right at that time; the teams may have changed ends since."""
+        direction = next((row[4] for row in reversed(self.tape) if row[0]<=t+.15 and row[4]),direction)
+        return direction if key=="a" else -direction
+
+    def kick(self,moment,key,direction):
+        """The last time the ball was in play before it lay in the goal, or the moment itself."""
+        # The break itself often begins at that very moment, and nothing can be seen through it.
+        cut = next((row[0] for row in self.tape if row[2] is None and row[0]>=moment-1),float("inf"))
+        moment,end = min(moment,cut-.2),min(moment+SAME,cut-.2)
+        path = steady([(now,*ball) for now,ball,*_ in self.scene(end,self.way(moment,key,direction),end-moment+SAME+4) if ball])
+        inside = lambda row:row[1]>=NET and abs(row[2]-34)<=6
+        for before,after in zip(path[::-1][1:],path[::-1]):
+            if inside(after) and not inside(before):
+                # Along the goal line it came as a pass, not as the shot.
+                return moment if before[1]>=NET else max(before[0],after[0]-1)
+        return moment
+
+    def scene(self,t,side,back=BACK):
+        """What was seen before t, without breaks, as the attackers see the pitch, and the name on their plate.
+
+        The left plate belongs to the team that attacks to the right.
+        """
         rows = list(self.tape)
         turn = lambda x,y:(x,y) if side==1 else (105-x,68-y)
         found = []
-        for now,ball,players,people,_ in reversed(rows[:bisect_left(rows,t+.15,key=lambda row:row[0])]):
-            if now<t-BACK or players is None:
+        for now,ball,players,people,_,plates in reversed(rows[:bisect_left(rows,t+.15,key=lambda row:row[0])]):
+            if now<t-back or players is None:
                 break
-            found.append((now,ball and turn(*ball),[(i,*turn(x,y),n) for i,x,y,n in players],[turn(*p) for p in people]))
+            found.append((now,ball and turn(*ball),[(i,*turn(x,y),n) for i,x,y,n in players],[turn(*p) for p in people],plates[side!=1]))
         return found[::-1]
 
     def describe(self,t,key,direction,distance,shots=(),corners=()):
         team = "ab".index(key)
-        # The teams may have changed ends since then.
-        direction = next((row[4] for row in reversed(self.tape) if row[0]<=t+.15 and row[4]),direction)
-        rows = self.scene(t,direction if team==0 else -direction)
+        rows = self.scene(t,self.way(t,key,direction))
         path = steady([(now,*ball) for now,ball,*_ in rows if ball])
         if len(path)<3:
             return None
@@ -101,10 +131,12 @@ class GoalStory:
         kind,side = self.kind(path,rows,team,t,distance,
                               any(k==key and 0<t-c<=CORNER for c,k in corners),
                               any(k==key and 0<t-s<=REBOUND for s,k,_ in shots))
+        duel = self.duel(rows,team,t)
         if not kind:
-            kind = ("SERANGAN CEPAT" if quick is not None and quick<=FAST
+            kind = ("LOLOS" if duel["bek_depan"] is not None and duel["bek_depan"]<1 else
+                    "SERANGAN CEPAT" if quick is not None and quick<=FAST
                     else "LEWAT TENGAH" if side=="tengah" else "LEWAT SAYAP")
-        return dict(jenis=kind,sisi=side,cepat=quick,**self.duel(rows,team,t))
+        return dict(jenis=kind,sisi=side,cepat=quick,**duel)
 
     @staticmethod
     def kind(path,rows,team,t,distance,corner,rebound):
@@ -116,20 +148,17 @@ class GoalStory:
         if rebound:
             return "BOLA PANTUL",""
         wide = [(now,u,v) for now,u,v in path if now>=t-4 and u>=DEEP and not FLANK<v<68-FLANK]
-        if wide:
+        if wide and not flying(path,wide[-1]):
             left,x,v = wide[-1]
             arrived = [(now,hypot(u-x,w-v)) for now,u,w in path if now>left and u>=DEEP+8 and abs(w-34)<=CENTRE]
             if arrived:
                 took,far = arrived[0][0]-left,arrived[0][1]
                 return ("UMPAN SILANG" if took<=FLIGHT and far>=QUICK*took else "TUSUKAN SAYAP"),lane(v)
-        for i,(a,u,_) in enumerate(path):
-            for b,w,v in path[i+1:]:
-                if (a<t-6 or not .3<=b-a<=FLIGHT or b>t-.5 or w<60
-                        or w-u<LONG or (w-u)/(b-a)<QUICK):
-                    continue
-                left = [behind(row,team) for row in rows if b-.6<=row[0]<=b+1.2]
-                left = half([n for n in left if n is not None])
-                return ("UMPAN TEROBOSAN" if left is not None and left<=FEW else "BOLA PANJANG"),lane(v)
+        if solo(path,rows,t):
+            return "LARI SENDIRI",side
+        found = through(path,rows,team,t)
+        if found:
+            return found[0],lane(found[1])
         if distance is not None and FAR<=distance and isfinite(distance):
             return "TEMBAKAN JAUH",side
         return "",side
@@ -142,7 +171,7 @@ class GoalStory:
         still = [row for row in rows if row[0]>=t-2.5 and row[1] and row[1][0]<=93]
         box = lambda u,v:u>=88.5 and abs(v-34)<=20.16
         speeds,tracks = [[],[]],{}
-        for now,_,players,_ in rows:
+        for now,_,players,*_ in rows:
             for i,u,v,n in players if now>=t-4 else ():
                 if n is not None:
                     tracks.setdefault((i,n),[]).append((now,u))
@@ -176,9 +205,80 @@ def steady(path):
                                                  max(STRAY,gap(path[i-1],path[i+1])))]
 
 
+def flying(path,spot):
+    """Whether the ball only came past this spot, on its way from a pass played earlier."""
+    before = next((p for p in reversed(path) if .3<=spot[0]-p[0]<=1.2),None)
+    return before is not None and spot[1]-before[1]>4 and hypot(spot[1]-before[1],spot[2]-before[2])>=1.3*QUICK*(spot[0]-before[0])
+
+
+def plate(rows,t):
+    """The player on the attackers' name plate around that time: who has the ball."""
+    seen = Counter(row[4] for row in rows if abs(row[0]-t)<=.35 and row[4] is not None)
+    return seen.most_common(1)[0][0] if seen else None
+
+
+def solo(path,rows,t):
+    """The same name stayed on the plate while the ball went a long way forward at his feet."""
+    name,start = plate(rows,t-.3),None
+    if name is None:
+        return False
+    other = 0
+    for row in reversed([row for row in rows if row[0]<=t]):
+        # A plate read wrong once or twice is no other player.
+        other = other+1 if row[4] not in (None,name) else 0 if row[4]==name else other
+        if other>=3:
+            break
+        if row[4]==name:
+            start = row[0]
+    run = [p for p in path if start is not None and start<=p[0]<=t]
+    for j in range(len(run)-1,0,-1):
+        # He is named as soon as the pass to him is on its way.
+        if any(.3<=run[j][0]-a<=FLIGHT and hypot(run[j][1]-u,run[j][2]-v)>=max(LONG,QUICK*(run[j][0]-a)) for a,u,v in run[:j]):
+            run = run[j:]
+            break
+    return len(run)>=4 and run[-1][1]-run[0][1]>=SOLO
+
+
+def retreat(us):
+    """How far the ball went back at most."""
+    peak,most = us[0],0.
+    for u in us:
+        peak = max(peak,u)
+        most = max(most,peak-u)
+    return most
+
+
+def through(path,rows,team,t):
+    """The last pass that brought the ball past the defence, and where it was played from."""
+    def left(start,end):
+        return half([n for row in rows if start<=row[0]<=end and (n := behind(row,team)) is not None])
+    for j in range(len(path)-1,0,-1):
+        b,w,z = path[j]
+        if b>t-.5 or w<60 or retreat([u for now,u,_ in path[j:] if now<=t])>RESET:
+            continue
+        for a,u,v in path[:j]:
+            took = b-a
+            if a<t-6 or not .3<=took<=FLIGHT:
+                continue
+            far = hypot(w-u,z-v)
+            if far<QUICK*took:
+                continue
+            after = left(b-.6,b+1.2)
+            if w-u>=LONG:
+                return "UMPAN TEROBOSAN" if after is not None and after<=FEW else "BOLA PANJANG",v
+            before = left(a-.6,a+.2)
+            name = plate(rows,a)
+            if name is not None and name==plate(rows,b):
+                continue        # he only pushed it ahead of himself
+            if (far>=SPLIT and w-u>=SPLIT/2 and None not in (before,after)
+                    and after<=1 and before-after>=PASSED):
+                return "UMPAN TEROBOSAN",v
+    return None
+
+
 def behind(row,team):
     """Defenders between ball and goal. The keeper often has no team colour; standing in goal he is left out."""
-    _,ball,players,people = row
+    _,ball,players,people,*_ = row
     if not ball or len(people)<4:
         return None
     return sum(i!=team and u>ball[0]+.5 and not (u>=99 and abs(v-34)<=8) for i,u,v,_ in players)
@@ -186,7 +286,7 @@ def behind(row,team):
 
 def room(row,team):
     """Metres from the ball to the nearest opponent while an attacker has it."""
-    _,ball,players,_ = row
+    _,ball,players,*_ = row
     if not ball:
         return None
     gap = lambda u,v:hypot(u-ball[0],v-ball[1])
@@ -210,11 +310,11 @@ def story_text(story,attack="penyerang",defence="lawan"):
     if not story:
         return ""
     kind,side = story["jenis"],story["sisi"]
-    parts = [SHORT[kind]+(f" dari {side}" if side and kind in SIDED else f" {side}" if kind=="LEWAT SAYAP" else "")]
+    parts = [SHORT[kind]+(f" {side}" if side and "SAYAP" in kind else f" dari {side}" if side and kind in SIDED else "")]
     if story["cepat"] is not None and story["cepat"]<=FAST:
         parts.append(f"{story['cepat']:.0f} detik dari tengah lapangan")
     ours,theirs,left = story["penyerang_kotak"],story["bek_kotak"],story["bek_depan"]
-    if left is not None and left<=1 and kind not in ("SEPAK POJOK","BOLA PANTUL","UMPAN SILANG"):
+    if left is not None and left<=1 and kind not in ("LOLOS","SEPAK POJOK","BOLA PANTUL","UMPAN SILANG"):
         parts.append(f"bek {defence} "+("semua sudah terlewati" if left<1 else "tinggal 1"))
     elif ours:
         parts.append(f"{ours:.0f} penyerang lawan {theirs:.0f} bek di kotak")

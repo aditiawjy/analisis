@@ -605,7 +605,7 @@ class MatchPatterns:
                     if (x,y) in body.sizes and (p := view.ground(x,y+.46*body.sizes[x,y][1])):
                         players.append((i,*map(float,p),body.ids.get((x,y))))
             people = [tuple(map(float,p)) for x,y,_,h,*_ in getattr(body,"people",()) if (p := view.ground(x,y+.46*h))]
-        self.story.observe(now,ball,players,people,stop,self.sure_direction())
+        self.story.observe(now,ball,players,people,stop,self.sure_direction(),self.plates.now)
         self.story.follow(self.shots.done,self.corners.done,self.sure_direction(),now)
 
     def sure_direction(self):

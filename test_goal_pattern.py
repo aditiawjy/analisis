@@ -9,7 +9,7 @@ from ringkasan import goals_html, ways_verdict
 from test_attack_grade import match
 
 
-def play(points,attackers=(),defenders=(),until=None,start=100.,turned=False,story=None):
+def play(points,attackers=(),defenders=(),until=None,start=100.,turned=False,story=None,plate=None):
     """points: (seconds, u, v) of the ball, joined by straight lines at five pictures a second.
 
     attackers and defenders are functions of the time that give (u, v).
@@ -20,7 +20,8 @@ def play(points,attackers=(),defenders=(),until=None,start=100.,turned=False,sto
         t = n/5
         ball = next(((u+(w-u)*(t-a)/(b-a),v+(z-v)*(t-a)/(b-a)) for (a,u,v),(b,w,z) in zip(points,points[1:]) if a<=t<=b),None)
         men = [(team,*turn(*man(t)),(team,k)) for team,group in enumerate((attackers,defenders)) for k,man in enumerate(group)]
-        story.observe(start+t,ball and turn(*ball),men,[p[1:3] for p in men])
+        name = plate(t) if plate else None
+        story.observe(start+t,ball and turn(*ball),men,[p[1:3] for p in men],plates=(99,name) if turned else (name,99))
     return story
 
 
@@ -91,7 +92,7 @@ class StoryTests(unittest.TestCase):
     def test_ends_changed_before_the_board_did(self):
         story = GoalStory()
         real = story.observe
-        story.observe = lambda *row:real(*row,way=1)
+        story.observe = lambda *row,**more:real(*row,way=1,**more)
         play([(0,45,34),(6,80,60),(8,84,60),(9,92,34),(9.6,97,34)],story=story)
         self.assertEqual(story.goal(109.4,"a",-1,(),())["jenis"],"UMPAN SILANG")
         story.swapped()
@@ -109,6 +110,61 @@ class StoryTests(unittest.TestCase):
         self.assertEqual(story_text(None),"")
         self.assertEqual(set(story_columns(None,"","").values()),{""})
         self.assertEqual(list(story_columns(None,"","")),list(story_columns(told(play([(0,60,34),(8,95,34)]),7.8),"a","b")))
+
+
+    def test_run_with_the_ball(self):
+        """ENG against NED, minute 60: from the halfway line, always the same name on the plate."""
+        run = [(0,50,34),(6,95,38)]
+        for turned in (False,True):
+            way = -1 if turned else 1
+            self.assertEqual(told(play(run,turned=turned,plate=lambda t:4),5.8,direction=way)["jenis"],"LARI SENDIRI")
+            # Several players did it together, or nobody knows.
+            self.assertEqual(told(play(run,turned=turned,plate=lambda t:int(t/1.5)),5.8,direction=way)["jenis"],"SERANGAN CEPAT")
+            self.assertEqual(told(play(run,turned=turned),5.8,direction=way)["jenis"],"SERANGAN CEPAT")
+        # A plate read wrong for a moment is no other player.
+        self.assertEqual(told(play(run,plate=lambda t:7 if 3<=t<3.3 else 4),5.8)["jenis"],"LARI SENDIRI")
+        # The name is up from the pass on, but the ball flew most of the way.
+        story = told(play([(0,45,34),(3,50,34),(4.6,76,34),(6.6,90,34)],plate=lambda t:4 if t>3 else 1),6.4)
+        self.assertNotEqual(story["jenis"],"LARI SENDIRI")
+
+    def test_short_pass_behind_the_defence(self):
+        """VAL against PSG, minute 68: only ten metres forward, but it took out three defenders."""
+        ball = [(0,60,19),(4,74,18),(5.2,84,30),(8,90,32)]
+        line = [stay(78,20),stay(79,26),stay(78,32),stay(101,34)]
+        story = told(play(ball,MEN,line),7.8)
+        self.assertEqual((story["jenis"],story["sisi"]),("UMPAN TEROBOSAN","kiri"))
+        self.assertNotEqual(told(play(ball,MEN,BACKS),7.8)["jenis"],"UMPAN TEROBOSAN")
+
+    def test_pass_before_a_new_attack(self):
+        """BAR against VAL, minute 88: the ball behind the defence came back out before the shot."""
+        ball = [(0,55,34),(1,57,34),(2.6,84,40),(4.6,76,42),(7,89,30)]
+        self.assertNotIn(told(play(ball),6.8)["jenis"],("UMPAN TEROBOSAN","BOLA PANJANG"))
+
+    def test_long_ball_along_the_wing_is_no_cross(self):
+        """SVN against SVK, minute 69: it only came past the wing on its way to the middle."""
+        ball = [(0,45,18),(2,54,8),(4,84,25),(6.5,98,30)]
+        self.assertIn(told(play(ball),6.3)["jenis"],("UMPAN TEROBOSAN","BOLA PANJANG"))
+
+    def test_past_everybody(self):
+        story = told(play([(0,60,34),(10,91,34)],MEN,[stay(70,30),stay(71,38),stay(69,34),stay(101,34)]),9.8)
+        self.assertEqual(story["jenis"],"LOLOS")
+        self.assertNotIn("terlewati",story_text(story))
+
+    def test_kick_before_the_ball_lay_in_the_goal(self):
+        """JPN against KOR, minute 31: the ball lay in the net for seconds before the celebration."""
+        story = play([(0,60,34),(8,92,34),(8.4,104,35),(12,104,35)],until=12)
+        self.assertAlmostEqual(story.kick(112.,"a",1),108.,delta=.3)
+        # The celebration begins at the moment of the goal itself.
+        story.observe(112.2,None,(),(),True)
+        self.assertAlmostEqual(story.kick(112.2,"a",1),108.,delta=.3)
+        self.assertEqual(story.goal(112.2,"a",1,(),())["jenis"],"LEWAT TENGAH")
+        # Without the ball in the goal the last picture counts, also right before a break.
+        story = play([(0,60,34),(8,92,34)],until=8)
+        story.observe(108.2,None,(),(),True)
+        self.assertIsNotNone(story.goal(108.2,"a",1,(),()))
+        # Along the goal line it was a pass.
+        story = play([(0,80,60),(3,104,56),(6,104,34)],until=6)
+        self.assertEqual(story.kick(106.,"a",1),106.)
 
 
 class MatchTests(unittest.TestCase):

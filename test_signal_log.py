@@ -1,0 +1,120 @@
+import csv
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from cek_peluang import by_signal, signal_report
+from monitor_video import AnalysisLogger
+from signal_log import NO, UNKNOWN, YES, SignalWatch
+from weak_spots import BEHIND, OUTRUN, WeakSpots
+
+
+class Board:
+    def __init__(self):
+        self.score,self.order = (0,0),1
+
+    def display_names(self):
+        return "ARG","ESP"
+
+    def team_order(self,patterns):
+        return self.order
+
+    def shown_clock(self):
+        return "12:00"
+
+
+class SignalWatchTests(unittest.TestCase):
+    def setUp(self):
+        self.p = SimpleNamespace(tracker=SimpleNamespace(teams=("Biru","Merah")),weak=WeakSpots())
+        self.board,self.watch = Board(),SignalWatch()
+
+    def fire(self,t,team=0,kind=OUTRUN):
+        self.p.weak.fired.append((t,kind,team,1,24.6,2))
+        self.poll(t+.5)
+
+    def poll(self,now,goal=None,match=1):
+        self.watch.poll(self.p,self.board,goal,now,match)
+
+    def goal(self,now,before,tim="a",score=(1,0)):
+        self.board.score = score
+        self.poll(now,dict(detik_sebelum_papan=before,tim=tim,warna_a="Biru",warna_b="Merah",skor="-".join(map(str,score))))
+
+    def results(self):
+        return [r["jadi_gol"] for r in self.watch.rows]
+
+    def test_a_signal_before_the_goal_of_that_team(self):
+        self.fire(100.)
+        row = self.watch.rows[0]
+        self.assertEqual((row["tim"],row["warna"],row["sinyal"],row["jarak_gawang"],row["teman_ikut"],row["jadi_gol"]),
+                         ("ARG","Biru","kalah lari",25,2,""))
+        self.goal(150.,48)
+        self.assertEqual((row["jadi_gol"],row["detik_ke_gol"],row["skor_gol"]),(YES,2,"1-0"))
+        self.assertEqual(self.p.weak.fired,[])
+
+    def test_the_names_follow_the_order_of_the_board(self):
+        self.board.order = -1
+        self.fire(100.)
+        self.assertEqual(self.watch.rows[0]["tim"],"ESP")
+
+    def test_not_the_other_team_nor_an_old_signal(self):
+        self.fire(80.)
+        self.fire(100.,team=1)
+        self.goal(150.,48)
+        self.assertEqual(self.results(),["",""])
+        self.poll(251.)
+        self.assertEqual(self.results(),[NO,NO])
+
+    def test_unknown_when_nobody_can_tell(self):
+        self.fire(100.)
+        self.goal(150.,48,tim="")                    # whose goal
+        self.assertEqual(self.results(),[UNKNOWN])
+        self.fire(200.)
+        self.board.score = 3,0                      # corrected by the reader, no goal was seen
+        self.poll(351.)
+        self.assertEqual(self.results()[1],UNKNOWN)
+        self.board.score = None
+        self.fire(400.)
+        self.poll(551.)
+        self.assertEqual(self.results()[2],UNKNOWN)
+        self.fire(600.)
+        self.poll(610.,match=2)
+        self.assertEqual(self.results()[3],UNKNOWN)
+
+    def test_a_file_open_elsewhere_is_told_once_and_saved_later(self):
+        with tempfile.TemporaryDirectory() as folder, AnalysisLogger(str(Path(folder)/"x.csv")) as logger:
+            self.fire(100.)
+            with patch.object(Path,"replace",side_effect=PermissionError("dipakai")), patch("builtins.print") as told:
+                logger.write_signals(self.watch)
+                logger.write_signals(self.watch)
+            self.assertEqual((told.call_count,self.watch.changed),(1,True))
+            logger.write_signals(self.watch)
+            self.assertFalse(self.watch.changed)
+            self.assertTrue((Path(folder)/"x_sinyal.csv").is_file())
+
+    def test_file_and_report(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with AnalysisLogger(str(Path(folder)/"x.csv")) as logger:
+                self.fire(100.)
+                logger.write_signals(self.watch)
+                self.fire(101.,kind=BEHIND)
+                self.fire(103.,team=1)
+                self.goal(150.,48)
+                self.poll(260.)
+                self.assertTrue(self.watch.changed)
+                logger.write_signals(self.watch)
+                self.assertFalse(self.watch.changed)
+                logger.write_goal(dict(tim="a",detik_sebelum_papan=48))
+            with (Path(folder)/"x_sinyal.csv").open(encoding="utf-8") as file:
+                self.assertEqual([r["jadi_gol"] for r in csv.DictReader(file)],[YES,YES,NO])
+            self.assertEqual(list(Path(folder).glob("*.tmp")),[])
+            text = signal_report(*by_signal(folder))
+        self.assertIn("50% (1 dari 2 sinyal)",text)
+        self.assertIn("Gol yang didahului sinyal: 1 dari 1",text)
+        self.assertIn("Belum bisa disimpulkan",text)
+        self.assertIn("Belum ada data",signal_report([],0))
+
+
+if __name__ == "__main__":
+    unittest.main()
