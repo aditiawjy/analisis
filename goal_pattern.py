@@ -1,0 +1,226 @@
+"""How a goal or a shot came about, from the way the ball, the attackers and the defenders moved.
+
+The board shows a goal up to minutes later, so the last minutes are kept in metres. u is the
+distance from the attackers' own goal line (the goal is at 105) and v the distance from their
+own left touchline. The limits are parts of the pitch and speeds that a dribble cannot reach.
+They were not learned from goals: only three shots could be compared with their pictures.
+"""
+from bisect import bisect_left
+from collections import Counter, deque
+from math import hypot, isfinite
+from statistics import median
+
+
+SAME = 4.           # seconds between a goal and the shot it came from
+STRAY = 6.          # metres; a single sighting this far off the path is not the ball
+KEEP = 185.         # seconds; the board follows a goal by up to 150
+AFTER = 1.5         # seconds after a shot before it is described
+BACK = 12.          # seconds of play before it that belong to it
+FLANK = 16.         # metres from a touchline: outside the penalty area
+DEEP = 75.          # from here a ball from the flank is a cross
+CENTRE = 12.        # metres beside the middle where a cross arrives
+FLIGHT = 2.         # seconds a cross may take, and the time in which a long ball is measured
+LONG = 16.          # metres forward within that time; the fastest dribbler makes about 9 a second,
+QUICK = 11.         # so the ball also has to be faster than this, in a cross too
+FAR = 20.           # metres; a shot from further out
+FAST = 7.           # seconds from the halfway line to the shot
+CORNER = 15.        # seconds after a corner
+REBOUND = 6.        # seconds after another shot of the same team
+FREE = 3.           # metres to the nearest opponent
+RUNNERS = 3         # players of each team followed for a second before their runs are compared
+FEW = 2             # defenders between ball and goal, the keeper left out
+
+SHORT = {"SEPAK POJOK":"sepak pojok","BOLA PANTUL":"bola pantul","UMPAN SILANG":"umpan silang",
+         "UMPAN TEROBOSAN":"umpan terobosan","BOLA PANJANG":"bola panjang","TUSUKAN SAYAP":"tusukan dari sayap",
+         "TEMBAKAN JAUH":"tembakan jauh","SERANGAN CEPAT":"serangan cepat","LEWAT TENGAH":"lewat tengah",
+         "LEWAT SAYAP":"lewat sayap"}
+FIELDS = ("jenis","sisi","cepat","penyerang_kotak","bek_kotak","bek_depan","ruang","lari_penyerang","lari_bek")
+SIDED = ("UMPAN SILANG","TUSUKAN SAYAP","UMPAN TEROBOSAN","BOLA PANJANG","TEMBAKAN JAUH")
+
+
+def half(values):
+    return float(median(values)) if values else None
+
+
+class GoalStory:
+    def __init__(self):
+        self.tape = deque()     # time, ball, players (team, x, y, identity), all people, where team a
+                                # attacks if that is sure; None instead of players is a break
+        self.done = {}          # (time, attacking team): the story of that shot
+        self.goals = []         # time, attacking team, story
+
+    def observe(self,now,ball,players,people,stop=False,way=None):
+        if stop and self.tape and self.tape[-1][2] is None:
+            return              # one row is enough for a whole break
+        self.tape.append((now,None,None,(),way) if stop else (now,ball,tuple(players),tuple(people),way))
+        while now-self.tape[0][0]>KEEP:
+            self.tape.popleft()
+
+    def follow(self,shots,corners,direction,now):
+        """Describe each new shot once the ball has left the foot. shots: ShotTracker.done."""
+        for t,key,distance in shots[-12:]:
+            if direction and AFTER<=now-t<KEEP-BACK and (t,key) not in self.done:
+                self.done[t,key] = self.describe(t,key,direction,distance,shots,corners)
+
+    def goal(self,moment,key,direction,shots,corners):
+        """The board gave this team a goal. Returns its story, or None when nothing was seen of it."""
+        near = [t for t,k in self.done if k==key and abs(t-moment)<=SAME]
+        if not near and direction:
+            self.done[moment,key] = self.describe(moment,key,direction,None,shots,corners)
+            near = [moment]
+        moment = max(near,default=moment)
+        story = self.done.get((moment,key))
+        self.goals.append((moment,key,story))
+        return story
+
+    def swapped(self):
+        """The user turned the direction round, so what was noted about it is wrong."""
+        self.tape = deque((*row[:4],None) for row in self.tape)
+
+    def scene(self,t,side):
+        """What was seen before t, without breaks, as the attackers see the pitch."""
+        rows = list(self.tape)
+        turn = lambda x,y:(x,y) if side==1 else (105-x,68-y)
+        found = []
+        for now,ball,players,people,_ in reversed(rows[:bisect_left(rows,t+.15,key=lambda row:row[0])]):
+            if now<t-BACK or players is None:
+                break
+            found.append((now,ball and turn(*ball),[(i,*turn(x,y),n) for i,x,y,n in players],[turn(*p) for p in people]))
+        return found[::-1]
+
+    def describe(self,t,key,direction,distance,shots=(),corners=()):
+        team = "ab".index(key)
+        # The teams may have changed ends since then.
+        direction = next((row[4] for row in reversed(self.tape) if row[0]<=t+.15 and row[4]),direction)
+        rows = self.scene(t,direction if team==0 else -direction)
+        path = steady([(now,*ball) for now,ball,*_ in rows if ball])
+        if len(path)<3:
+            return None
+        middle = [now for now,u,_ in path if u<=52.5]
+        quick = round(t-middle[-1],1) if middle else None
+        kind,side = self.kind(path,rows,team,t,distance,
+                              any(k==key and 0<t-c<=CORNER for c,k in corners),
+                              any(k==key and 0<t-s<=REBOUND for s,k,_ in shots))
+        if not kind:
+            kind = ("SERANGAN CEPAT" if quick is not None and quick<=FAST
+                    else "LEWAT TENGAH" if side=="tengah" else "LEWAT SAYAP")
+        return dict(jenis=kind,sisi=side,cepat=quick,**self.duel(rows,team,t))
+
+    @staticmethod
+    def kind(path,rows,team,t,distance,corner,rebound):
+        """The last thing that made the chance, and from which side it came."""
+        lane = lambda v:"kiri" if v<=FLANK+4 else "kanan" if v>=64-FLANK else "tengah"
+        side = lane(half([v for _,u,v in path if 60<=u<=90] or [v for *_,v in path]))
+        if corner:
+            return "SEPAK POJOK",""
+        if rebound:
+            return "BOLA PANTUL",""
+        wide = [(now,u,v) for now,u,v in path if now>=t-4 and u>=DEEP and not FLANK<v<68-FLANK]
+        if wide:
+            left,x,v = wide[-1]
+            arrived = [(now,hypot(u-x,w-v)) for now,u,w in path if now>left and u>=DEEP+8 and abs(w-34)<=CENTRE]
+            if arrived:
+                took,far = arrived[0][0]-left,arrived[0][1]
+                return ("UMPAN SILANG" if took<=FLIGHT and far>=QUICK*took else "TUSUKAN SAYAP"),lane(v)
+        for i,(a,u,_) in enumerate(path):
+            for b,w,v in path[i+1:]:
+                if (a<t-6 or not .3<=b-a<=FLIGHT or b>t-.5 or w<60
+                        or w-u<LONG or (w-u)/(b-a)<QUICK):
+                    continue
+                left = [behind(row,team) for row in rows if b-.6<=row[0]<=b+1.2]
+                left = half([n for n in left if n is not None])
+                return ("UMPAN TEROBOSAN" if left is not None and left<=FEW else "BOLA PANJANG"),lane(v)
+        if distance is not None and FAR<=distance and isfinite(distance):
+            return "TEMBAKAN JAUH",side
+        return "",side
+
+    @staticmethod
+    def duel(rows,team,t):
+        """Attackers against defenders in the last second, and who ran faster before it."""
+        last = [row for row in rows if row[0]>=t-1.2 and len(row[3])>=4]
+        # Closer to the goal line a ball has passed everybody, also after a cross.
+        still = [row for row in rows if row[0]>=t-2.5 and row[1] and row[1][0]<=93]
+        box = lambda u,v:u>=88.5 and abs(v-34)<=20.16
+        speeds,tracks = [[],[]],{}
+        for now,_,players,_ in rows:
+            for i,u,v,n in players if now>=t-4 else ():
+                if n is not None:
+                    tracks.setdefault((i,n),[]).append((now,u))
+        for (i,_),track in tracks.items():
+            (a,u),(b,w) = track[0],track[-1]
+            if b-a>=1 and len(track)>=5 and abs(w-u)<=9.5*(b-a):
+                speeds[i!=team].append((w-u)/(b-a))
+        # The runner that matters is easily lost, so a few others say nothing.
+        known = min(map(len,speeds))>=RUNNERS
+        found = dict(penyerang_kotak=half([sum(i==team and box(u,v) for i,u,v,_ in row[2]) for row in last]),
+                     bek_kotak=half([sum(i!=team and box(u,v) for i,u,v,_ in row[2]) for row in last]),
+                     bek_depan=half([n for row in still if (n := behind(row,team)) is not None]),
+                     ruang=half([r for row in last if (r := room(row,team)) is not None]),
+                     lari_penyerang=max(speeds[0]) if known else None,lari_bek=half(speeds[1]) if known else None)
+        return {k:None if v is None else round(float(v),1) for k,v in found.items()}
+
+    def stats(self,end):
+        """Per team how its goals and its shots came about, the most frequent first."""
+        result = {}
+        for key in "ab":
+            goals = Counter(s["jenis"] for t,k,s in self.goals if k==key and t<=end and s)
+            shots = Counter(s["jenis"] for (t,k),s in self.done.items() if k==key and t<=end and s)
+            result[f"pola_gol_{key}"],result[f"pola_tembakan_{key}"] = counted(goals),counted(shots)
+        return result
+
+
+def steady(path):
+    """The way of the ball without single sightings of something else."""
+    gap = lambda p,q:hypot(p[1]-q[1],p[2]-q[2])
+    return [p for i,p in enumerate(path) if not (0<i<len(path)-1 and min(gap(p,path[i-1]),gap(p,path[i+1]))>
+                                                 max(STRAY,gap(path[i-1],path[i+1])))]
+
+
+def behind(row,team):
+    """Defenders between ball and goal. The keeper often has no team colour; standing in goal he is left out."""
+    _,ball,players,people = row
+    if not ball or len(people)<4:
+        return None
+    return sum(i!=team and u>ball[0]+.5 and not (u>=99 and abs(v-34)<=8) for i,u,v,_ in players)
+
+
+def room(row,team):
+    """Metres from the ball to the nearest opponent while an attacker has it."""
+    _,ball,players,_ = row
+    if not ball:
+        return None
+    gap = lambda u,v:hypot(u-ball[0],v-ball[1])
+    mates = [gap(u,v) for i,u,v,_ in players if i==team]
+    rivals = [gap(u,v) for i,u,v,_ in players if i!=team]
+    return min(rivals) if rivals and mates and min(mates)<=2.5 else None
+
+
+def counted(kinds):
+    return ", ".join(f"{SHORT[kind]} {n}" for kind,n in kinds.most_common())
+
+
+def story_columns(story,attack,defence):
+    """For the file of goals; the same columns also when nothing was seen."""
+    return dict(cara_gol=story_text(story,attack or "penyerang",defence or "lawan"),
+                **{f"gol_{field}":"" if not story or story[field] is None else story[field] for field in FIELDS})
+
+
+def story_text(story,attack="penyerang",defence="lawan"):
+    """The story in words, only with what was seen."""
+    if not story:
+        return ""
+    kind,side = story["jenis"],story["sisi"]
+    parts = [SHORT[kind]+(f" dari {side}" if side and kind in SIDED else f" {side}" if kind=="LEWAT SAYAP" else "")]
+    if story["cepat"] is not None and story["cepat"]<=FAST:
+        parts.append(f"{story['cepat']:.0f} detik dari tengah lapangan")
+    ours,theirs,left = story["penyerang_kotak"],story["bek_kotak"],story["bek_depan"]
+    if left is not None and left<=1 and kind not in ("SEPAK POJOK","BOLA PANTUL","UMPAN SILANG"):
+        parts.append(f"bek {defence} "+("semua sudah terlewati" if left<1 else "tinggal 1"))
+    elif ours:
+        parts.append(f"{ours:.0f} penyerang lawan {theirs:.0f} bek di kotak")
+    if story["ruang"] is not None and story["ruang"]>=FREE:
+        parts.append(f"penembak bebas {story['ruang']:.0f} meter")
+    a,b = story["lari_penyerang"],story["lari_bek"]
+    if a is not None and b is not None and a>=4 and a-b>=2:
+        parts.append(f"{attack} lari {a:.0f} m/detik, bek {defence} hanya {max(0,b):.0f}")
+    return ", ".join(parts)

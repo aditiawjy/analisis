@@ -30,7 +30,7 @@ from attack_grade import quality_text
 from match_memory import MatchMemory
 from official_stats import OfficialStats, fields as official_fields
 from pace import Pace, pace_text
-from scoreboard_reader import TEAM_CODES, BoardReader, LayoutFinder, board_crops, kit_reading, load_profile, misread
+from scoreboard_reader import TEAM_CODES, BoardReader, LayoutFinder, board_crops, kit_reading, load_profile, mended, misread
 
 from window_capture import VideoSource
 from pilih_area_video import AREA_PATH, SCOREBOARD_PATHS, STAT_PATHS, enable_dpi_awareness
@@ -817,12 +817,13 @@ class ScoreTracker:
         now = time.monotonic() if now is None else now
         names = values.get("nama_1"),values.get("nama_2")
         complete = all(names) and names[0]!=names[1]
-        if complete and all(self.names) and names!=self.names and all(
-                a==b or misread(a,b) for a,b in zip(self.names,names)):
-            self.names = names
-        changed = complete and all(old and old!=new for old,new in zip(self.names,names))
         clock = values.get("menit")
         total = int(clock[:-3])*60+int(clock[-2:]) if clock else None
+        fits = total is not None and not clock_jumped(self._clock_seconds,total,now-(now if self.clock_seen is None else self.clock_seen))
+        if complete and all(self.names) and names!=self.names and all(
+                a==b or misread(a,b) or fits and mended(a,b) for a,b in zip(self.names,names)):
+            self.names = names
+        changed = complete and all(old and old!=new for old,new in zip(self.names,names))
         early = total is not None and total<600 and (self._clock_seconds or 0)>=2700
         restart = (values.get("skor_1"),values.get("skor_2"))==(0,0) and self.score not in (None,(0,0))
         transition = self._last_transition is not None and now-self._last_transition<30
@@ -840,6 +841,11 @@ class ScoreTracker:
                 if earlier and earlier[0]==names and earlier[5] is not None:
                     self.observe_clock(f"{earlier[5]//60:02d}:{earlier[5]%60:02d}",earlier[2])
                 new_match = True
+            elif fits and any(a==b and other not in TEAM_CODES for a,b,other in zip(self.names,names,names[::-1])):
+                # Still this match, one name misread; a known one may be the next match of the same team.
+                # GE RR for GER once made four minutes of play look like they came after the match,
+                # and the next one got them.
+                self.names_seen = now
         if new_match:
             changed = early = restart = False
             if None not in pair:

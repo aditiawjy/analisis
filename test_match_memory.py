@@ -218,6 +218,14 @@ class MemoryTests(unittest.TestCase):
         memory.poll(p,shown,131.)
         self.assertIsNone(memory.old)
 
+    def test_broken_name_is_the_same_match(self):
+        self.assertTrue(self.relearn(names=("GE RR","BEL"))[3])
+        self.assertFalse(self.relearn(names=("GE RR","ARM"))[3])
+        self.assertFalse(self.relearn(names=("RU SS","BEL"))[3])
+        for saved,shown,same in ((("PSS","ESP"),("PSG","ESQ"),True),(("GE RR","ESP"),("RUS","ESP"),False)):
+            old = dict(names=saved,score=(0,0),clock=3000,clock_at=100.,rate=5.)
+            self.assertEqual(same_match(old,shown,(0,0),3050,110.),same)
+
     def test_names_read_before_the_button_prove_nothing(self):
         p,memory,shown,text = self.relearn(seen=104.)
         self.assertEqual((text,p.shots.done),("",[]))

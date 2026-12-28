@@ -10,6 +10,7 @@ from ball_tracker import BallEntries
 from defense_tracker import AttackTracker, DefenseTracker, attempts
 from defense_grade import DefenceRecord, defence_grades
 from keeper_grade import keeper_columns, keeper_grades
+from goal_pattern import GoalStory
 from exchange import exchange as attack_exchange
 from weak_spots import WeakSpots
 from player_tracker import PlayerTracker, MarkerTracker, PenaltyTracker
@@ -304,6 +305,7 @@ class MatchPatterns:
         self.last_view = LastView()
         self.mistakes = DefenceRecord()
         self.weak = WeakSpots()
+        self.story = GoalStory()    # how the ball and both teams moved before each shot and goal
         self.board = None       # goals of a and b on the scoreboard, and the minute
         self.verdicts = ("",""),("","")     # on the attack and the defence of a and b, until now
         self.saved = None       # by the game's own count: goals and saves of both keepers, order of the names,
@@ -354,6 +356,7 @@ class MatchPatterns:
         self.possession = PossessionTracker(self.tracker.direction if self.possession.our_direction else None)
         self.current = None
         self.results.pending = None     # its goal was the other one
+        self.story.swapped()
         self.tracker.previous = None
         self.tracker.velocity.clear()
         self.tracker.reset_body()
@@ -428,6 +431,7 @@ class MatchPatterns:
             self.follow_results(now,bool(pause or changed or offline))
             self.follow_plates(rgb,touch,now,bool(pause),pause=="Gambar diam")
             self.follow_mistakes(touch,now,bool(pause or changed or offline))
+            self.follow_story(now,bool(pause or offline))
         self.defense.follow_shots(self.shots.done,now)
         self.boxes.observe(self.tracker,self.possession.history[-1],now,pause or offline or unknown)
         self.chances.observe(self,now,both and not pause)
@@ -460,6 +464,7 @@ class MatchPatterns:
         self.cuts.observe(now,None,None,(),shots=self.shots.done,stop=True)
         self.mistakes.clear()
         self.weak.close()
+        self.story.observe(now,None,(),(),True)
         self.headers.clear()
         self.holder.observe(now,None,stop=True)
         self.quality.append((now,False,False,False,"Video tidak terlihat"))
@@ -587,6 +592,26 @@ class MatchPatterns:
         self.mistakes.observe(now,touch,ball,players,people,way,stop)
         self.cuts.observe(now,touch,ball,players,people,self.shots.done,stop)
         self.weak.observe(now,ball,players,people,way,self.shots.done,stop)
+
+    def follow_story(self,now,stop):
+        """Where ball and players are, kept until the board shows whether it became a goal."""
+        sample,body = self.possession.history[-1],self.tracker.body
+        view = getattr(getattr(body,"pitch",None),"view",None) if not stop else None
+        ball = (sample.absolute,sample.lateral) if sample.seen and None not in (sample.absolute,sample.lateral) else None
+        players,people = [],[]
+        if view:
+            for i,group in enumerate(self.tracker.visible or ()):
+                for x,y in group:
+                    if (x,y) in body.sizes and (p := view.ground(x,y+.46*body.sizes[x,y][1])):
+                        players.append((i,*map(float,p),body.ids.get((x,y))))
+            people = [tuple(map(float,p)) for x,y,_,h,*_ in getattr(body,"people",()) if (p := view.ground(x,y+.46*h))]
+        self.story.observe(now,ball,players,people,stop,self.sure_direction())
+        self.story.follow(self.shots.done,self.corners.done,self.sure_direction(),now)
+
+    def sure_direction(self):
+        """Where team a attacks, or None while that may still change."""
+        mode = self.tracker.orientation
+        return self.tracker.direction if self.tracker.teams and (mode.manual or (mode.settled and not mode.conflict)) else None
 
     def find_header(self,now,stop):
         body = self.tracker.body
@@ -1029,6 +1054,7 @@ class MatchPatterns:
         columns = {key:value for key,value in stats.items() if key.startswith(("sampai_kotak","serangan_lengkap","lewat_","tembus_","gol_papan_","menit_papan"))}
         columns.update(quality_columns(stats,attack,guard))
         columns.update(keeper_columns(self.keeper_report(end)))
+        columns.update(self.story.stats(end))
         return columns,attack,guard
 
     def report_15(self,end):

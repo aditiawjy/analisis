@@ -62,6 +62,47 @@ class SwitchTests(unittest.TestCase):
         self.assertFalse(self.b.observe_board(row("PSS","VAL","69:58",(2,0)),105))
         self.assertEqual(self.b.names,("PSG","VAL"))
 
+    def test_broken_name_is_corrected_and_the_match_stays_seen(self):
+        """GE RR - POL was never corrected, so ESP - RUS got its four shots and its best player."""
+        self.b.names = "GE RR","ESP"
+        self.assertFalse(self.b.observe_board(row("GER","ESP","69:50",(2,0)),103))
+        self.assertEqual((self.b.names,self.b.score,self.b.names_seen),(("GER","ESP"),(2,0),103))
+        self.b.observe_board(row("GER","ESP","69:58",(2,0)),105)
+        self.assertEqual(self.b.names_seen,105)
+        # A real code is never replaced, nor a broken one when the clock is of another match or unread.
+        self.assertFalse(self.b.observe_board(row("ITA","ESP","70:06",(2,0)),107))
+        self.b.names = "GE RR","ESP"
+        for name,clock in (("GER","12:00"),("GER",None),("RUS","70:12")):
+            self.assertFalse(self.b.observe_board(row(name,"ESP",clock),109))
+            self.assertEqual(self.b.names,("GE RR","ESP"))
+
+    def test_a_name_misread_all_along_still_proves_the_match(self):
+        for t,clock in ((110,"70:30"),(120,"71:30"),(130,"72:30")):
+            self.assertFalse(self.b.observe_board(row("GER","EST",clock,(2,0)),t))
+            self.assertEqual((self.b.names,self.b.names_seen),(("GER","ESP"),t))
+        self.b.observe_board(row("GER","ITA","12:00"),132)
+        self.b.observe_board(row("USA","CAN","73:00"),134)
+        # A known name may be the next match of the same team.
+        self.b.observe_board(row("GER","BRA","73:20"),136)
+        self.assertEqual(self.b.names_seen,130)
+
+    def test_counts_of_a_broken_name_do_not_reach_the_next_match(self):
+        """The whole way: Kenali ulang, a broken first name, the right one, and then another match."""
+        b = ScoreTracker()
+        for t,clock in ((101,"53:20"),(103,"53:32")):
+            b.observe_board(row("GE RR","POL",clock,(0,0)),t)
+        p = MatchPatterns()
+        p.reset(("Merah","Putih"))
+        p.tracker.locked_at,p.began = 104,103
+        p.shots.done.append((130,"a",9.))
+        for t in range(105,300,4):
+            total = 3212+(t-103)*5
+            self.assertFalse(b.observe_board(row("GER","POL",f"{total//60:02d}:{total%60:02d}",(0,0)),t))
+        found = [b.observe_board(row("ESP","RUS",None,(3,0)),t) for t in (320,322,325)]
+        self.assertEqual((found[-1],b.left_at),(True,297))
+        ReportClock(p,TempoTracker(),Mock(),0,b).next_match(TempoTracker(),325)
+        self.assertEqual((p.shots.done,p.resumed),([],None))
+
     def test_release_then_other_match_is_a_new_one(self):
         self.b.release()
         self.b.release()

@@ -6,6 +6,7 @@ with the sign as it was shown earlier, so cek_peluang.py can test the sign.
 from bisect import bisect_right
 from collections import deque
 
+from goal_pattern import story_columns
 from weak_spots import live_signal, stuck_text, weak_text, words
 
 
@@ -220,6 +221,9 @@ class GoalWatch:
             patterns.weak.conceded(moment,"ba"["ab".index(shooter)])
             patterns.shots.scored(moment,shooter)
             patterns.results.scored(moment,shooter,patterns.shots.done,now)
+        story = patterns.story.goal(moment,shooter,patterns.sure_direction(),patterns.shots.done,patterns.corners.done) if shooter else None
+        rival = names[1-side] or (teams["ba".index(shooter)] if shooter and teams else "")
+        row.update(story_columns(story,row["pencetak"],rival))
         patterns.chances.restart(now)
         return row
 
@@ -232,4 +236,6 @@ def goal_text(row):
         rival = "ba"["ab".index(row["tim"])]
         name = row["nama_2" if row["pencetak"]==row["nama_1"] else "nama_1"] or row["warna_"+rival]
         text += f"  Titik lemah {name} sebelum gol: {row[f'titik_lemah_{rival}_15d'] or 'belum terbaca'}."
+    if row.get("cara_gol"):
+        text += f"  Pola: {row['cara_gol']}."
     return text

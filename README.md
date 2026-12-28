@@ -220,10 +220,20 @@ Baris kuning bertanda ⚠ muncul kalau pembacaan buruk, beserta cara mengatasiny
 - **Lawan bebas:** tidak ada orang lain dalam jarak 4 meter dari penyerang di kotak, minimal 0,6 detik.
 - Nilai serangan dan pertahanan menggambarkan yang sudah terjadi, untuk seluruh tim. Itu bukan ramalan gol: di catatan laga, tidak ada satu angka pun yang bisa menebak siapa yang mencetak gol berikutnya.
 
+## Pola gol
+
+Untuk tiap gol dan tembakan, gerakan bola, penyerang, dan bek selama 12 detik sebelumnya dibaca dalam meter.
+
+- Saat gol, terminal menulis polanya, misalnya `Pola: umpan terobosan dari kanan, 3 detik dari tengah lapangan, bek BRA semua sudah terlewati`.
+- **Cara**: umpan silang, umpan terobosan, bola panjang, tusukan dari sayap, sepak pojok, bola pantul, tembakan jauh, serangan cepat, lewat tengah, atau lewat sayap. Kiri dan kanan dilihat dari tim yang menyerang.
+- **Penyerang lawan bek**: jumlah di kotak, bek yang masih di depan bola, jarak lawan terdekat ke penembak, dan kecepatan lari kedua tim. Yang tidak terlihat tidak ditulis.
+- `POLA GOL` dan `POLA TEMBAKAN` di terminal menghitung cara tiap tim selama laga. Di CSV: `pola_gol_a`, `pola_tembakan_a`. Tiap gol disimpan di `analisis_..._gol.csv` (`cara_gol` dan kolom `gol_...`) dan ditulis di halaman ringkasan.
+- Batasnya baru dicocokkan dengan tiga tembakan di rekaman, salah satunya gol.
+
 ## Nilai kiper
 
 - **BAGUS / BIASA / JELEK** untuk kiper tiap tim di bawah tabel, di terminal, di **Detail**, di halaman ringkasan (hanya BAGUS dan JELEK), dan di CSV (`kiper_nilai_a`, `kiper_alasan_a`). Baru dinilai setelah 3 tembakan ke kiper, 2 gol, atau 2 penyelamatan.
-- **BAGUS** kalau minimal 2 penyelamatan jelas dan minimal 3 penyelamatan untuk tiap gol.
+- **BAGUS** kalau minimal 3 penyelamatan jelas dan minimal 3 penyelamatan untuk tiap gol.
 - **JELEK** kalau kebobolan minimal 2 gol dan golnya tidak kurang dari tembakan yang gagal. Gol yang terjadi tepat sesudah bek dilewati tidak dibebankan ke kiper.
 - Gol di papan skor yang tidak sempat ditonton mencegah nilai BAGUS, tetapi tidak membuat kiper JELEK, karena penyelamatannya saat itu juga tidak terlihat.
 - Tembakan yang hasilnya belum jelas bukan gol, jadi mencegah nilai JELEK, tetapi tidak pernah dipakai untuk memberi nilai BAGUS.

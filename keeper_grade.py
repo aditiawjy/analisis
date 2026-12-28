@@ -8,6 +8,7 @@ from bisect import bisect_right
 
 
 FEWEST = 3          # shots at the keeper before he is judged; two goals or two clear saves also do
+PROOF = 3           # clear saves a good keeper needs at least; two without a goal are common for any keeper
 SAVED = 3           # clear saves per goal that make a keeper good
 KEPT = 2            # and as many keep him good, or the verdict would come and go
 EASE = .75          # the same for a bad one: goals per save
@@ -46,7 +47,7 @@ def keeper_grade(goals,saves,unclear=0,alone=0,before="",earlier=0):
     # A shot that turns out to go wide does not end a verdict at once.
     if goals+kept<FEWEST-bool(before) and goals<2 and saves<2:
         return "",reason
-    if saves>=2 and saves>=(KEPT if before=="BAGUS" else SAVED)*(goals+earlier):
+    if saves>=PROOF and saves>=(KEPT if before=="BAGUS" else SAVED)*(goals+earlier):
         return "BAGUS",reason
     blame = goals-alone
     if blame>=2 and blame>=(EASE if before=="JELEK" else 1)*kept:

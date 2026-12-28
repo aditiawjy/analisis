@@ -106,7 +106,8 @@ def quality_text(columns,names):
     lines = []
     for title,word,extra,lead in (("SERANGAN","serangan_{}_laga","pola_serangan_{}",""),
                                   ("PERTAHANAN","pertahanan_{}_laga","ditembus_dari_{}","sering ditembus dari "),
-                                  ("KIPER","kiper_nilai_{}","kiper_alasan_{}","")):
+                                  ("KIPER","kiper_nilai_{}","kiper_alasan_{}",""),
+                                  ("POLA GOL","pola_gol_{}","",""),("POLA TEMBAKAN","pola_tembakan_{}","","")):
         found = []
         for key,name in zip("ab",names):
             verdict,more = columns.get(word.format(key)),columns.get(extra.format(key))

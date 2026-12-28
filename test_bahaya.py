@@ -2,6 +2,7 @@ import unittest
 from types import SimpleNamespace as NS
 
 from chance_tracker import ChanceTracker, GoalWatch, chance_text
+from goal_pattern import GoalStory
 from weak_spots import WeakSpots
 from shot_result import ShotResults
 from shot_tracker import ShotTracker
@@ -333,7 +334,8 @@ class DangerTests(unittest.TestCase):
 class LineTests(unittest.TestCase):
     def setUp(self):
         self.shots = ShotTracker()
-        self.p = NS(paused="",shots=self.shots,results=ShotResults(),chances=ChanceTracker(),weak=WeakSpots(),
+        self.p = NS(paused="",story=GoalStory(),sure_direction=lambda:1,corners=NS(done=[]),
+                    shots=self.shots,results=ShotResults(),chances=ChanceTracker(),weak=WeakSpots(),
                     entries=NS(events=[]),attacks=NS(done=[]),
                     tracker=NS(direction=1,teams=("Merah","Putih"),
                                orientation=NS(manual=False,confirmed=True,conflict=False)))

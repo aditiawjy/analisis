@@ -15,7 +15,7 @@ def shots(p,kinds,key="a"):
 
 class KeeperTests(unittest.TestCase):
     def test_verdicts(self):
-        for figures,word in (((0,0),""),((1,0),""),((0,1),""),((0,0,2),""),((0,2),"BAGUS"),((1,3),"BAGUS"),((1,2),"BIASA"),
+        for figures,word in (((0,0),""),((1,0),""),((0,1),""),((0,0,2),""),((0,2),"BIASA"),((0,3),"BAGUS"),((1,3),"BAGUS"),((1,2),"BIASA"),
                              ((2,0),"JELEK"),((2,1,1),"JELEK"),((2,1,2),"BIASA"),((3,3),"JELEK"),((0,0,5),"BIASA")):
             self.assertEqual(keeper_grade(*figures)[0],word,figures)
 
@@ -27,17 +27,18 @@ class KeeperTests(unittest.TestCase):
         self.assertEqual((exposed(goals,beaten,1,100),exposed(goals,beaten,1,60),exposed(goals,beaten,0,100)),(2,1,0))
 
     def test_verdict_does_not_come_and_go(self):
-        self.assertEqual(keeper_grade(1,2,before="BAGUS")[0],"BAGUS")
+        self.assertEqual(keeper_grade(2,4,before="BAGUS")[0],"BAGUS")
+        self.assertEqual(keeper_grade(0,2,before="BAGUS")[0],"BIASA")      # a save that turned out to be none
         self.assertEqual(keeper_grade(2,1,before="BAGUS")[0],"JELEK")
         self.assertEqual(keeper_grade(3,4,before="JELEK")[0],"JELEK")
         self.assertEqual(keeper_grade(3,5,before="JELEK")[0],"BIASA")
         self.assertEqual([keeper_grade(0,0,n,before="BIASA")[0] for n in (2,1)],["BIASA",""])
 
     def test_report_names_the_keeper_who_faced_the_shots(self):
-        p = shots(match(),("ditangkap","ditepis","melenceng"))
+        p = shots(match(),("ditangkap","ditepis","ditepis","melenceng"))
         columns = p.quality_report(100)[0]
         self.assertEqual((columns["kiper_nilai_a"],columns["kiper_nilai_b"]),("","BAGUS"))
-        self.assertIn("KIPER:  ESP BAGUS (0 gol dari 2 tembakan ke kiper, 2 diselamatkan)",quality_text(columns,("ARG","ESP")))
+        self.assertIn("KIPER:  ESP BAGUS (0 gol dari 3 tembakan ke kiper, 3 diselamatkan)",quality_text(columns,("ARG","ESP")))
         self.assertEqual([signs for signs,_ in p.weak.judge(p,100)],[None,[]])
 
     def test_the_games_own_count_comes_first(self):

@@ -102,7 +102,7 @@ def analyse(rows):
             name,_,seconds = part.rpartition(" ")
             pauses[name] = pauses.get(name,0)+(number(seconds.rstrip("d")) or 0)
     result = dict(resumed=resumed,names=names,start=rows[0]["waktu"],end=rows[-1]["waktu"],seconds=15*len(rows),
-                  runs=runs,entries=entries,attacks=attacks,shots=shots,results=results,aimed=[aimed_seen(whole,k) for k in "ab"],cuts=[cuts_seen(whole,k) for k in "ab"],said=said_by_game(whole),form=names_seen,grades=grades,pushes=pushes,keepers=keepers_seen(whole),moments=moments,players=players,minutes=minutes,scored=scored,swings=list(filter(None,swings)),
+                  runs=runs,entries=entries,attacks=attacks,shots=shots,results=results,aimed=[aimed_seen(whole,k) for k in "ab"],cuts=[cuts_seen(whole,k) for k in "ab"],said=said_by_game(whole),form=names_seen,grades=grades,pushes=pushes,keepers=keepers_seen(whole),ways=[whole[-1].get(f"pola_tembakan_{k}") or "" for k in "ab"],moments=moments,players=players,minutes=minutes,scored=scored,swings=list(filter(None,swings)),
                   motion=sum(motion)/len(motion) if motion else 0,
                   control=sum(control)/len(control) if control else 0,
                   measured=measured,active=len(active),pauses=pauses,
@@ -265,6 +265,19 @@ def keeper_verdict(d):
                     if word in ("BAGUS","JELEK"))
 
 
+def ways_verdict(d):
+    """How the shots of each team came about, when that was seen."""
+    return " ".join(f"Tembakan {name}: {ways}." for name,ways in zip(d["names"],d.get("ways") or ()) if ways)
+
+
+def goals_html(goals):
+    """Every goal of this session with the way it came about."""
+    items = "".join(f"<li>{escape(g.get('nama_1') or '')} {escape(g['skor'])} {escape(g.get('nama_2') or '')}"
+                    f"{' (menit '+escape(g['menit'])+')' if g.get('menit') else ''}: gol {escape(g.get('pencetak') or 'belum pasti')}, "
+                    f"{escape(g['cara_gol'] or 'gerakannya tidak terbaca')}</li>" for g in goals if g.get("cara_gol") is not None)
+    return f"<section><h2>Bagaimana gol terjadi</h2><ul>{items}</ul></section>" if items else ""
+
+
 def defence_verdict(d):
     """Name the defence that lets attacks through, or say nothing."""
     if all(d["grades"]):
@@ -416,7 +429,7 @@ def section_html(d,index,many):
                   f"<th>Keadaan</th><th>Skor</th></tr></thead><tbody>{cells}</tbody></table></details>")
     title = f"Bagian {index}: {head}" if many else head
     return f"""<section><h2>{title}</h2><p class="soft">{' · '.join(facts)}</p>
-<p class="verdict">{escape(attack_verdict(d))} {escape(openness_verdict(d))} {escape(exchange_verdict(d))} {escape(push_verdict(d))} {escape(defence_verdict(d))} {escape(keeper_verdict(d))}</p>
+<p class="verdict">{escape(attack_verdict(d))} {escape(openness_verdict(d))} {escape(exchange_verdict(d))} {escape(push_verdict(d))} {escape(defence_verdict(d))} {escape(keeper_verdict(d))} {escape(ways_verdict(d))}</p>
 <p><strong>Kepercayaan data: {d['trust'].lower()}.</strong> {trust}</p>
 <table><thead><tr><th></th><th>{a}</th><th>{b}</th></tr></thead><tbody>{table}</tbody></table>
 {figure}{moments}
@@ -442,7 +455,7 @@ h.addEventListener('mousemove',e=>{tip.textContent=h.dataset.tip;tip.style.displ
 h.addEventListener('mouseleave',()=>tip.style.display='none')})"""
 
 
-def page(rows,date=""):
+def page(rows,date="",goals=()):
     parts = sections(rows)
     # A wrong first guess of the kits lasts only a few reports.
     kept = [p for p in parts if len(p)>=4 and any(r["pola"]!="JEDA" for r in p)]
@@ -458,7 +471,7 @@ def page(rows,date=""):
     note = "".join(f"<p class='soft'>{n}</p>" for n in notes)
     return (f'<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             f"<title>Ringkasan pertandingan</title><style>{STYLE}</style></head><body><main><h1>Ringkasan pertandingan</h1>"
-            f"<p class='soft'>{escape(date)}</p>{note}{body}</main><div id='tip'></div><script>{SCRIPT}</script></body></html>")
+            f"<p class='soft'>{escape(date)}</p>{note}{body}{goals_html(goals)}</main><div id='tip'></div><script>{SCRIPT}</script></body></html>")
 
 
 def write(log):
@@ -475,7 +488,11 @@ def write(log):
     if len(digits)>1 and digits[1].isdigit() and len(digits[1])==8:
         date = f"{digits[1][6:]}/{digits[1][4:6]}/{digits[1][:4]}"
     target = log.with_name(stem+"_ringkasan.html")
-    target.write_text(page(rows,date),encoding="utf-8")
+    scored,goals = log.with_name(stem+"_gol.csv"),[]
+    if scored.exists():
+        with scored.open(newline="",encoding="utf-8-sig") as file:
+            goals = list(csv.DictReader(file))
+    target.write_text(page(rows,date,goals),encoding="utf-8")
     return target
 
 

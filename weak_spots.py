@@ -27,6 +27,7 @@ STILL = .7          # once found it stays above this share, or it would come and
 SHOWN = 8.          # seconds that a newly found weakness stays on the screen
 THROUGH = 8.,40.    # metres from the goal line between which defenders can be left behind
 WIDE = 20.          # metres beside the middle; further out defenders inside still cover the goal
+CHASE = 5.          # metres the ball may roll ahead of the attacker who chases it
 LEFT = 1            # defenders still in front of the ball, without the keeper
 TIMES = 3           # so often in a match is a weakness
 TRIED = 4           # finished attacks before an attack can be called stuck
@@ -55,7 +56,7 @@ class WeakSpots:
     def clear(self):
         self.team = None        # the defending team of the attack going on
         self.rows = []          # time, metres from the goal line, room
-        self.open = deque(maxlen=3)     # time, defending team, defenders in front of the ball
+        self.open = deque(maxlen=3)     # time, defending team, defenders in front of the ball, who is near it, its depth
 
     def close(self,until=float("inf")):
         rooms = [room for t,_,room in self.rows if t<=until]
@@ -79,13 +80,14 @@ class WeakSpots:
             return
         if stop or self.rows and now-self.rows[-1][0]>2.5:
             self.close()
-        if stop or ball is None or now<self.after or len(people)<8:
+        if stop or ball is None or now<self.after:
             return
         team = 0 if relative(ball[0],direction)<52.5 else 1
         way = direction if team==0 else -direction
         depth = relative(ball[0],way)
+        # Before the count of people: on a break the camera shows only five to seven.
         self.left_behind(now,team,depth,ball,players,people,way)
-        if not NEAR<=depth<=FAR or abs(ball[1]-34)>26:
+        if len(people)<8 or not NEAR<=depth<=FAR or abs(ball[1]-34)>26:
             return
         if self.team!=team:
             open_goal = self.open
@@ -116,9 +118,12 @@ class WeakSpots:
             self.open.clear()
             return
         near = min(hypot(x-ball[0],y-ball[1]) for x,y in mates)
-        self.open.append((now,team,len(front)-1,near))
+        rival = min(hypot(x-ball[0],y-ball[1]) for i,x,y in players if i==team)
+        self.open.append((now,team,len(front)-1,near,near<=min(CHASE,rival),depth))
+        # MEX scored against BRA with the ball three to five metres ahead of the runner for a second.
         if (len(self.open)<3 or now-self.open[0][0]>1.2 or any(row[1]!=team for row in self.open)
-                or min(row[3] for row in self.open)>2):
+                or min(row[3] for row in self.open)>2 and not
+                (all(row[4] for row in self.open) and self.open[0][5]-self.open[-1][5]>=1)):
             return
         count = max(row[2] for row in self.open)
         if not any(i==team and now-t<6 for t,i in self.beaten[-3:]):

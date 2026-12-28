@@ -732,7 +732,10 @@ class Dashboard:
                               for (key,name),found in zip(names.items(),push)),
                             *(grade_text(name,found,columns[f"ditembus_dari_{key}"])
                               for (key,name),found in zip(names.items(),guard)),
-                            *map(keeper_text,names.values(),p.keeper_report(now))))
+                            *map(keeper_text,names.values(),p.keeper_report(now)),
+                            *(f"Pola {name}: "+(f"gol dari {columns[f'pola_gol_{key}']}  ·  " if columns[f"pola_gol_{key}"] else "")
+                              +f"tembakan dari {columns[f'pola_tembakan_{key}']}"
+                              for key,name in names.items() if columns[f"pola_tembakan_{key}"])))
         said = self.official.text(self.board_names) if self.official else ""
         self.full.config(text=(said+"\n\n" if said else "")+"\n\n".join((grades,attacks+"\n"+defense_text(p.defense,names.values(),now),
                                            players+"\n"+runs,balls)))

@@ -94,6 +94,19 @@ class LeftBehindTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(self.through(**case).beaten,[])
 
+    def test_ball_played_ahead_of_the_runner(self):
+        """MEX against BRA: only seven people in the picture and the ball up to five metres in front."""
+        for name,near,speed,rival,seen in (("through",4.7,8,9.,True),("lies still",4.7,0,9.,False),
+                                           ("defender first",4.7,8,2.,False),("too far",7.,8,9.,False)):
+            with self.subTest(name):
+                s = WeakSpots()
+                for i in range(5):
+                    x = 78+speed*i*.2
+                    mates,rivals = [(x-near,34.),(70.,22.)],[(x-rival,35.),(72.,49.),(66.,20.),(60.,30.)]
+                    s.observe(10+i*.2,(x,34.),[(0,*p) for p in mates]+[(1,*p) for p in rivals],mates+rivals+[(100.,34.)],1)
+                self.assertEqual(bool(s.beaten),seen)
+                self.assertEqual(s.attacks+s.rows,[])       # too few people to judge the room
+
     def test_one_breakthrough_is_one_signal(self):
         s = self.through(n=20)
         self.assertEqual(len(s.beaten),1)

@@ -13,7 +13,7 @@ import os
 import time
 
 from defense_tracker import Attack
-from scoreboard_reader import misread
+from scoreboard_reader import mended
 
 
 VERSION = 1
@@ -40,6 +40,7 @@ def snapshot(patterns):
                  for t,k,kind,a in p.attacks.done],
         losses=p.mistakes.losses,free=p.mistakes.free,headers=p.headers.done,
         spaces=p.weak.attacks,conceded=p.weak.goals,beaten=p.weak.beaten,
+        stories=[[t,k,story] for (t,k),story in p.story.done.items()],goal_stories=p.story.goals,
         corners=p.corners.done,cuts=p.cuts.done,form=p.form.dump())
 
 
@@ -82,6 +83,8 @@ def restore(patterns,data,shift,swapped=False):
     p.weak.attacks[:0] = [(at(t),team(i),room) for t,i,room in data.get("spaces",())]
     p.weak.goals[:0] = [(at(t),team(i)) for t,i in data.get("conceded",())]
     p.weak.beaten[:0] = [(at(t),team(i)) for t,i in data.get("beaten",())]
+    p.story.done = {**{(at(t),key(k)):story for t,k,story in data.get("stories",())},**p.story.done}
+    p.story.goals[:0] = [(at(t),key(k),story) for t,k,story in data.get("goal_stories",())]
     p.corners.done[:0] = [(at(t),key(k)) for t,k in data.get("corners",())]
     p.cuts.done[:0] = [(at(t),team(i)) for t,i in data.get("cuts",())]
     p.form.count += len(done)
@@ -93,7 +96,7 @@ def restore(patterns,data,shift,swapped=False):
 
 def same_match(old,names,score,seconds,seen):
     """Whether the board now shows the saved match. seen is when, in wall time."""
-    if not all(a==b or misread(a,b) or misread(b,a) for a,b in zip(old["names"],names)):
+    if not all(a==b or mended(a,b) or mended(b,a) for a,b in zip(old["names"],names)):
         return False
     if any(now<before for now,before in zip(score,old["score"])):
         return False

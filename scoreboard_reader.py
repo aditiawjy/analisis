@@ -35,6 +35,9 @@ TEAM_CODES = set("ALB ALG ARG AUS AUT BEL BIH BOL BRA BUL CAN CHI CHN CIV CMR CO
                  "SVK SVN SWE THA TUN TUR UAE UKR URU USA VEN WAL "
                  # Clubs, and countries by another code, seen on a real board. Add a code only once it was seen.
                  "ARS ASM ATM BAR CHE INT KOL LEI LEV LIL MIL MUN NAP OSA PSG RMA ROM RSO TOR UDI URY VAL".split())
+# Seen less often. Two letters stand for one of these only when none of the others fits: TA is ITA, not ATA.
+RARER = set("ATA BHR BVB CRI DZA EVE FCB JOR LAZ LIV MCI MLI MOS PHL TOT".split())
+TEAM_CODES |= RARER
 
 
 def misread(text,code):
@@ -43,15 +46,34 @@ def misread(text,code):
             and sum(a!=b for a,b in zip(text,code))==1)
 
 
+def inside(short,text):
+    """Whether these letters stand in the text in this order."""
+    rest = iter(text)
+    return all(letter in rest for letter in short)
+
+
+def mended(text,code):
+    """The same name, only read better: a letter wrong, or no code at all, like GE RR for GER.
+
+    Every name on the boards has three letters. Two of them must agree, or GE RR would become any team.
+    """
+    letters = re.sub("[^A-Z]","",text)
+    broken = not re.fullmatch("[A-Z]{3}",text) and re.fullmatch("[A-Z]{3}",code)
+    return misread(text,code) or bool(broken and len(letters)>=2 and (inside(code,letters) or inside(letters,code)))
+
+
 def whole(text):
     """The only known code that two letters can belong to, like ITA for TA.
 
     A thin I is often too pale to be read, and the first or last letter may be
     cut off; a wide letter in the middle does not get lost.
     """
-    codes = [code for code in TEAM_CODES if len(text)==2 and any(
-        code[:i]+code[i+1:]==text and (i!=1 or code[i]=="I") for i in range(3))]
-    return codes[0] if len(codes)==1 else text
+    for known in (TEAM_CODES-RARER,RARER):
+        codes = [code for code in known if len(text)==2 and any(
+            code[:i]+code[i+1:]==text and (i!=1 or code[i]=="I") for i in range(3))]
+        if codes:
+            return codes[0] if len(codes)==1 else text
+    return text
 
 
 def unbroken(text):
