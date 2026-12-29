@@ -716,7 +716,7 @@ class Dashboard:
                         cell.grid(row=row,column=col,pady=5)
                         cells.append(cell)
             label(panel,"Satu hitungan per indikator per serangan. Jangan jumlahkan baris.",13,MUTED).pack()
-            self.def_verdict = label(panel,"",14,TEXT,True,justify="left")
+            self.def_verdict = label(panel,"",13,TEXT,True,justify="left",wraplength=460)
             self.def_verdict.pack(pady=(6,0))
             self.def_note = label(panel,"",13,GOLD)
             self.def_note.pack(pady=(4,12))
@@ -741,8 +741,13 @@ class Dashboard:
         if p.paused or p.tracker.offline or self.blocked:
             return f"Bek {seconds} d | Analisis dijeda"
         teams = p.tracker.teams or ("Tim A","Tim B")
-        return f"Bek {seconds} d | "+"  |  ".join(
-            f"{self.named(name)} {p.exposures.verdict(now,seconds,i)}" for i,name in enumerate(teams))
+        parts = []
+        for i,name in enumerate(teams):
+            verdict = p.exposures.verdict(now,seconds,i)
+            level = p.exposures.confidence(now,seconds,i)
+            detail = f" (keyakinan {level})" if level!="-" else ""
+            parts.append(f"{self.named(name)} {verdict}{detail}")
+        return f"Bek {seconds} d | "+"  |  ".join(parts)
 
     def update_defense(self,now):
         p = self.patterns

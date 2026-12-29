@@ -32,6 +32,71 @@ class DefenseTests(unittest.TestCase):
         self.assertEqual(m.verdict(41,30,1),"Ada celah")
         self.assertEqual(m.verdict(101,60,1),"Data kurang")
 
+    def test_unconfirmed_both_directions_and_confidence(self):
+        for attacker in (0,1):
+            for direction in (-1,1):
+                side = 1-attacker
+                m = DefenseWindows()
+                x = 90 if direction==1-2*attacker else 15
+                players = [(attacker,x,34,2),(side,x,40,3),(side,x,44,4)]
+                for t in (1,1.15,40,40.15):
+                    m.observe(t,(x,34),players,[],direction,-1,crossed={side})
+                self.assertEqual(m.verdict(41,60,side),"MUDAH DITEMBUS (2x)")
+                self.assertEqual(m.confidence(41,60,side),"sedang")
+                self.assertEqual(m.verdict(41,30,side),"Ada celah")
+                self.assertEqual(m.confidence(41,30,attacker),"-")
+                self.assertEqual(m.verdict(101,60,side),"Data kurang")
+
+    def test_attack_entry_with_runner_but_no_shooting_room(self):
+        m = DefenseWindows()
+        players = [(0,94,47,1),(1,94,49,2),(1,92,41,3)]
+        for t in (1,1.1):
+            m.observe(t,(94,47),players,[],1,-1,entered=0)
+        self.assertEqual(m.verdict(2,30,1),"Ada celah")
+        self.assertEqual(m.counts(2,30,1),(0,)*5)
+
+    def test_reject_own_build_up_contested_and_bad_tracking(self):
+        m = DefenseWindows()
+        players = [(0,90,34,2),(1,90,41,3),(1,90,44,4)]
+        for t in (1,1.1):
+            m.observe(t,(90,34),players,[],1,-1,touch=1)
+            m.observe(t,(90,34),players,[],1,-1,reliable=False)
+            m.observe(t,(90,34),players+[(1,90,34.5,5)],[],1,-1)
+            m.observe(t,(90,34),players,[],1,1)
+            m.observe(t+.01,(90,34),players,[],1,-1)
+        self.assertFalse(m.events)
+        self.assertFalse(m.samples)
+
+    def test_confidence_requires_direct_control_for_high(self):
+        m = DefenseWindows()
+        players = [(0,90,34,2),(1,90,41,3),(1,90,44,4)]
+        for t in (1,1.1):
+            m.observe(t,(90,34),players,[],1,-1)
+        self.assertEqual(m.confidence(2,30,1),"rendah")
+        for i in range(10):
+            m.observe(2+i/10,(90,34),players,[],1,0)
+        self.assertEqual(m.confidence(4,30,1),"tinggi")
+        self.assertEqual(m.verdict(4,30,1),"Ada celah")
+
+    def test_live_pipeline_keeps_possession_unknown(self):
+        from match_patterns import MatchPatterns
+        from types import SimpleNamespace as NS
+        p = MatchPatterns()
+        p.reset(("Merah","Putih"))
+        p.tracker.orientation.manual = True
+        p.tracker.direction = 1
+        p.tracker.body = NS(pitch=NS(view=NS(ground=lambda x,y:(x,y))),people=[])
+        p.tracker.feet = lambda: [(0,90,34),(1,90,41),(1,91,44)]
+        p.defense.crossings.append((1,1))
+        for t in (1,1.15):
+            s = NS(time=t,seen=True,absolute=90,lateral=34,confidence=.85,owner=-1)
+            p.possession.history.append(s)
+            p.follow_mistakes(None,t,False)
+            self.assertEqual(s.owner,-1)
+        self.assertEqual(p.exposures.verdict(2,30,1),"Ada celah")
+        self.assertEqual(p.exposures.confidence(2,30,1),"sedang")
+        self.assertEqual(p.exposures.verdict(2,30,0),"Data kurang")
+
     def test_unknown_stop_and_flank(self):
         m = DefenseWindows()
         players = [(0,88,10,1),(1,94,34,2),(1,90,44,3)]

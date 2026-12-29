@@ -604,7 +604,20 @@ class MatchPatterns:
         self.cuts.observe(now,touch,ball,players,people,self.shots.done,stop)
         owner = getattr(sample,'owner',-1)
         self.weak.observe(now,ball,players,people,way,self.shots.done,stop,owner)
-        self.exposures.observe(now,ball,tracked,people,way,owner,stop)
+        crossed = {i for t,i in reversed(self.defense.crossings) if 0<=now-t<=.85}
+        entered = None
+        own_box = False
+        if self.entries.events:
+            t,key = self.entries.events[-1]
+            if 0<=now-t<=1.2:
+                origin = self.entries.origin(t,key,now)
+                own_box = origin=="sendiri"
+                if origin=="serangan":
+                    entered = "ab".index(key)
+        reliable = (not own_box and getattr(sample,"confidence",0)>=.65 and
+                    getattr(sample,"reason","") not in ("Diperebutkan","Lintasan terputus"))
+        self.exposures.observe(now,ball,tracked,people,way,owner,stop,
+                               crossed=crossed,entered=entered,touch=touch,reliable=reliable)
 
     def follow_story(self,now,stop):
         """Where ball and players are, kept until the board shows whether it became a goal."""

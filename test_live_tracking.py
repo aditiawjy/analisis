@@ -12,6 +12,19 @@ from vision_yolo import dark_kit_votes, dark_red_votes, is_pink, red_or_orange, 
 
 
 class LiveTrackingTests(unittest.TestCase):
+    def test_close_up_keeper_is_not_a_ball_search_scene(self):
+        from vision_yolo import close_up
+        self.assertTrue(close_up(np.array([[320,300,135,170,.9]])))
+        self.assertFalse(close_up(np.array([[320,300,22,51,.9]])))
+
+    def test_receiver_after_short_occlusion(self):
+        tracker = BallTracker()
+        tracker.update([(200,150,.91)],1,(0,0))
+        tracker.update([],1.29,(0,0),rows=[(264,136,12,30,.9)],
+                       local_search=lambda xy:[(264,150,.9)] if xy[0]>250 else [])
+        self.assertTrue(tracker.measured)
+        self.assertEqual(tracker.point,(264,150))
+
     def test_navy_and_charcoal(self):
         for color in [(34,51,105),(51,48,54)]:
             self.assertGreater(dark_kit_votes(np.full((8,6,3),color,np.uint8)),0)

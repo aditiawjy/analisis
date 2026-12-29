@@ -225,6 +225,8 @@ class ReportTests(unittest.TestCase):
         self.board.update_numbers(42)
         self.assertIn("MUDAH DITEMBUS (2x)",self.board.def_lines[60].cget("text"))
         self.assertIn("Ada celah",self.board.def_lines[30].cget("text"))
+        for line in self.board.def_lines.values():
+            self.assertIn("keyakinan rendah",line.cget("text"))
         self.assertNotIn("MUDAH DITEMBUS",self.board.form.cget("text"))
 
     def test_table_fits_the_narrowest_window(self):

@@ -91,6 +91,14 @@ def lying_people(output, field):
     return found
 
 
+def close_up(raw):
+    """YOLO person boxes in the padded 640 px detector image."""
+    people = raw[(raw[:,4]>=.48) & (raw[:,0]>30) & (raw[:,0]<610)
+                 & (raw[:,1]>180) & (raw[:,1]<460)]
+    return bool(np.any((people[:,3]>=95) & (people[:,2]>=28)) and
+                np.count_nonzero((people[:,3]>=12) & (people[:,3]<=54))<4)
+
+
 def people(rgb, engine, balls=None, airborne=None, lying=None, low=None):
     """Everybody on the pitch. low: gets everyone surely seen at the bottom of the picture, also beside the pitch."""
     hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
@@ -105,6 +113,9 @@ def people(rgb, engine, balls=None, airborne=None, lying=None, low=None):
     edges = end_lines(cv2.cvtColor(rgb,cv2.COLOR_RGB2GRAY),grass)
     output = pending.result()[0][0].T
     raw = output[:,:5]
+    # Filter before normal player-height limits discard the close-up keeper.
+    if close_up(raw):
+        return None
     raw = raw[(raw[:,4]>.1) & (raw[:,3]>=12) & (raw[:,3]<=54)]
     boxes = raw[:,:4].copy()
     boxes[:,:2] -= boxes[:,2:]/2
