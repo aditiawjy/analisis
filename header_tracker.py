@@ -10,6 +10,7 @@ from math import atan2, degrees, hypot
 HEAD,FOOT = .42,.46     # from the middle of the player, in player heights
 REACH = .6              # how far the turn may be from the head
 FAST = 3.               # player heights per second, before and after
+SLOW,RISE = 1.5,1.      # afterwards less will do when it goes up; from the chest it falls to his feet
 TURN = 40.              # degrees
 
 
@@ -75,7 +76,7 @@ class HeaderTracker:
         if not heads or heads[0][0]>REACH:
             return None
         distance,team,px,py,h = heads[0]
-        if (gap>1.2*h or hypot(*before)<FAST*h or hypot(*after)<FAST*h
+        if (gap>1.2*h or hypot(*before)<FAST*h or hypot(*after)<(SLOW if after[1]<-RISE*h else FAST)*h
                 or any(hypot(x-u,y-v-FOOT*k)<.5*k for _,u,v,k in players if k)):
             return None
         rival = next((r[0] for r in heads if r[1]!=team),9.)

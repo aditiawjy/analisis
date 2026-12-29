@@ -167,6 +167,61 @@ class StoryTests(unittest.TestCase):
         self.assertEqual(story.kick(106.,"a",1),106.)
 
 
+class RecordingTests(unittest.TestCase):
+    """Found in recordings of PES: two goals that were told wrong or not at all."""
+
+    def test_shot_noted_before_the_ball_flew(self):
+        """ATM against LIL, minute 76: struck from 21 metres, noted while still at the foot."""
+        tape = play([(0,60,34),(8,84,33),(8.5,99,28),(8.7,104,28)])
+        self.assertEqual(told(tape,8.2,distance=17.)["jenis"],"TEMBAKAN JAUH")
+        self.assertEqual(told(play([(0,60,34),(8,93,33),(8.5,99,30),(8.7,104,30)]),8.2,distance=12.)["jenis"],"LEWAT TENGAH")
+
+    def test_cross_still_on_its_way(self):
+        """LEV against INT, minute 58: the goal was counted as a shot in the middle of the cross."""
+        tape = play([(0,45,10),(6,87,3),(7,95,9),(7.8,99,30),(8.4,102,34),(10,102,34)])
+        for row in range(len(tape.tape)):
+            tape.tape[row] = (*tape.tape[row][:4],1,tape.tape[row][5])
+        shots = [(107.,"a",float("inf"))]
+        story = tape.goal(107.,"a",None,shots,())    # the direction is in doubt again by then
+        self.assertEqual((story["jenis"],story["sisi"]),("UMPAN SILANG","kiri"))
+        # The same shot is not described a second time, so it stays one shot.
+        tape.follow(shots,(),None,112.)
+        self.assertEqual(list(tape.done),[(107.,"a")])
+
+
+    def test_the_line_of_the_defence(self):
+        """How high the last four stood three seconds before the shot, and at the shot; the keeper is not one."""
+        backs = [lambda t,v=v:(60+4*t,v) for v in (20,30,40,50)]+[stay(103,34)]
+        story = told(play([(0,45,34),(9,92,34)],MEN,backs),8.)
+        self.assertAlmostEqual(story["garis_bek_3d"],25,delta=1)
+        self.assertAlmostEqual(story["garis_bek"],13,delta=1)
+        self.assertIsNone(told(play([(0,45,34),(9,92,34)],MEN,backs[2:]),8.)["garis_bek"])
+
+    def test_wrong_sighting_right_before_the_shot(self):
+        """LIV against TOT, minute 27: shot from inside the box, but the last ball seen was 13 metres back."""
+        tape = play([(0,60,34),(8,88,35),(8.4,88,35)],until=9)
+        n = next(i for i,row in enumerate(tape.tape) if row[0]>=108.7)
+        tape.tape[n] = (tape.tape[n][0],(78,45),*tape.tape[n][2:])
+        self.assertEqual(told(tape,8.8,distance=28.8)["jenis"],"LEWAT TENGAH")
+        # A pass back at a normal pace, and then a shot from there, is still one from far out.
+        tape = play([(0,60,34),(8,88,35),(8.8,78,40)])
+        self.assertEqual(told(tape,8.8,distance=27.6)["jenis"],"TEMBAKAN JAUH")
+
+    def test_the_one_who_crosses_is_not_the_free_shooter(self):
+        """LEV against INT: 14 metres of room on the wing, but a crowd where the cross arrived."""
+        ball = [(0,45,10),(8,90,8),(9,97,30)]
+        winger = lambda t:(45+45*t/8,10-t/4) if t<=8 else (90,8)
+        story = told(play(ball,[winger,stay(97,31)],[stay(97,28),stay(96,33),stay(95,36),stay(101,34)]),8.8)
+        self.assertEqual(story["jenis"],"UMPAN SILANG")
+        self.assertLess(story["ruang"] or 0,3)
+        self.assertNotIn("bebas",story_text(story))
+        # Halfway through the cross it is no long shot either.
+        self.assertNotEqual(told(play(ball),8.4,distance=None)["jenis"],"TEMBAKAN JAUH")
+        # Somebody alone in front of the goal is still free.
+        story = told(play([(0,45,34),(9,92,34)],[lambda t:(45+47*t/9,34)],[stay(101,34),stay(80,20),stay(80,48),stay(78,34)]),8.8)
+        self.assertIn("penembak bebas",story_text(story))
+
+
 class MatchTests(unittest.TestCase):
     def setUp(self):
         self.p = match(shots=[(109.4,"a")])

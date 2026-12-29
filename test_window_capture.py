@@ -1,4 +1,5 @@
 ﻿import unittest
+import sys
 from collections import Counter
 from types import SimpleNamespace as NS
 
@@ -48,6 +49,13 @@ class FakeDesktop:
         if window==1:
             image[:,:,:3] = 40,120+self.n%50,50
         return image
+
+
+class SpeedTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform=="win32","only Windows has saving cores to avoid")
+    def test_windows_accepts_the_wish_for_full_speed(self):
+        from window_capture import full_speed
+        self.assertIs(full_speed(),True)
 
 
 class SourceTests(unittest.TestCase):

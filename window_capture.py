@@ -9,6 +9,24 @@ import mss
 import numpy as np
 
 
+def full_speed():
+    """Ask Windows not to move this program to the slow, saving cores. True when it agreed.
+
+    It does so with a program that is not in front, and then a picture takes up
+    to 1.7 times as long: too few of them to see short passes and headers.
+    """
+    class Throttling(ctypes.Structure):
+        _fields_ = [(name,wintypes.ULONG) for name in ("version","control","state")]
+    try:
+        kernel = ctypes.WinDLL("kernel32")
+        kernel.GetCurrentProcess.restype = wintypes.HANDLE
+        kernel.SetProcessInformation.argtypes = [wintypes.HANDLE,ctypes.c_int,ctypes.c_void_p,wintypes.DWORD]
+        wish = Throttling(1,1,0)        # version 1; decide about execution speed: no throttling
+        return bool(kernel.SetProcessInformation(kernel.GetCurrentProcess(),4,ctypes.byref(wish),ctypes.sizeof(wish)))
+    except (AttributeError,OSError):    # an older Windows, or another system
+        return False
+
+
 def turf_share(image):
     """Share of grass-coloured pixels in a BGR(A) image."""
     h,w = image.shape[:2]

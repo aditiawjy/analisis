@@ -42,6 +42,7 @@ class Sample:
     ball_speed: float | None = None
     player_speed: float | None = None
     close_opponent: bool = False
+    supported_touch: int | None = None
 
 
 def defensive_shape(players,side,direction):
@@ -193,11 +194,13 @@ class PossessionTracker:
                     if identity is not None and distance<=.38:
                         offset = ((bx-x)/h,(by-y)/h-.46)
                         self.screen_touch = (now,near,identity,offset)
-                        if previous_touch and pos is None:
+                        if previous_touch:
                             t,team,player,(u,v) = previous_touch
                             if (0<now-t<=.25 and team==near and identity==player
                                     and hypot(offset[0]-u,offset[1]-v)<=.22):
-                                s.screen_owner = near
+                                s.supported_touch = identity
+                                if pos is None:
+                                    s.screen_owner = near
             if view and distinct and tracker.visible and all(tracker.visible):
                 players = [(i,x,y,p) for i,x,y in tracker.feet() if (p:=view.ground(x,y))]
                 identities = {(x,y+.46*body.sizes[x,y][1]):identity
@@ -290,6 +293,10 @@ class PossessionTracker:
         isolated = (identity is not None and distance<=.85 and s.confidence>=.8
                     and s.ball_speed is not None and speed<=7 and nearest[1-i]
                     and nearest[1-i][0]>=3.5)
+        if (identity is not None and s.supported_touch==identity and distance<=1.6
+                and s.ball_speed is not None and speed<=12 and nearest[1-i]
+                and nearest[1-i][0]>=distance+1.3):
+            isolated = True
         if not same and not isolated and (not self.pending or self.pending[0]!=i or s.time-self.pending[1]>.45
                 or (len(self.pending)>2 and self.pending[2] is not None and identity!=self.pending[2])):
             self.pending = (i,s.time,identity)

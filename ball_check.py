@@ -148,6 +148,12 @@ class BallCheck:
         found = [(a,b,.82) for (a,b),score in zip(spots,values) if score>=AT_FEET]
         if found:
             return found
+        far = sorted((hypot(a-x,b-y),a,b) for a,b in spots if b<145 and hypot(a-x,b-y)<=24)[:5]
+        if far and hasattr(self,"vectors"):
+            scores = self.patch_scores([crop(source,a,b,.67) for _,a,b in far])
+            found = [(a,b,.82) for (_,a,b),score in zip(far,scores) if score>=AT_FEET+.15]
+            if found:
+                return found
         nearby = sorted((hypot(a-x,b-y),a,b) for (a,b),score in zip(spots,values)
                         if score>=REJECT and hypot(a-x,b-y)<=16)[:3]
         offsets = [(a+u,b+v) for _,a,b in nearby for u,v in ((1,0),(-1,0),(0,1),(0,-1))]

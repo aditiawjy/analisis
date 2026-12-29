@@ -240,6 +240,8 @@ class BoardTests(unittest.TestCase):
         board = ScoreTracker()
         for t in range(0,8,2):
             board.observe_clock(f"21:{t*5:02d}",t)
+        board.expire_clock(7)
+        self.assertEqual(board.shown_clock(),"~21:35")
         board.expire_clock(10)
         self.assertEqual(board.shown_clock(),"~21:50")
         self.assertEqual(board.clock,"21:30")

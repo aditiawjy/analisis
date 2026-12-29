@@ -13,6 +13,7 @@ from statistics import median
 
 SAME = 4.           # seconds between a goal and the shot it came from
 STRAY = 6.          # metres; a single sighting this far off the path is not the ball
+BACKWARD = 22.      # metres a second; no pass back is that fast
 KEEP = 185.         # seconds; the board follows a goal by up to 150
 AFTER = 1.5         # seconds after a shot before it is described
 BACK = 12.          # seconds of play before it that belong to it
@@ -39,7 +40,7 @@ SHORT = {"SEPAK POJOK":"sepak pojok","BOLA PANTUL":"bola pantul","UMPAN SILANG":
          "UMPAN TEROBOSAN":"umpan terobosan","BOLA PANJANG":"bola panjang","TUSUKAN SAYAP":"tusukan dari sayap",
          "TEMBAKAN JAUH":"tembakan jauh","SERANGAN CEPAT":"serangan cepat","LEWAT TENGAH":"lewat tengah",
          "LEWAT SAYAP":"lewat sayap","LARI SENDIRI":"lari sendiri membawa bola","LOLOS":"lolos dari semua bek"}
-FIELDS = ("jenis","sisi","cepat","penyerang_kotak","bek_kotak","bek_depan","ruang","lari_penyerang","lari_bek")
+FIELDS = ("jenis","sisi","cepat","penyerang_kotak","bek_kotak","bek_depan","ruang","lari_penyerang","lari_bek","garis_bek_3d","garis_bek")
 SIDED = ("UMPAN SILANG","UMPAN TEROBOSAN","BOLA PANJANG","TEMBAKAN JAUH","LARI SENDIRI")
 
 
@@ -64,25 +65,50 @@ class GoalStory:
 
     def follow(self,shots,corners,direction,now):
         """Describe each new shot once the ball has left the foot. shots: ShotTracker.done."""
+        # A shot is often added during the replay, when the direction is in doubt again.
+        direction = direction or self.noted()
         for t,key,distance in shots[-12:]:
             if direction and AFTER<=now-t<KEEP-BACK and (t,key) not in self.done:
                 self.done[t,key] = self.describe(t,key,direction,distance,shots,corners)
 
     def goal(self,moment,key,direction,shots,corners):
         """The board gave this team a goal. Returns its story, or None when nothing was seen of it."""
+        direction = direction or self.noted()
         known = lambda:[t for t,k in self.done if k==key and abs(t-moment)<=SAME]
         near = known()
         if not near and direction:
+            # The goal itself may just have been counted as a shot that is not described yet.
+            own = [s[0] for s in shots if s[1]==key and abs(s[0]-moment)<=SAME]
             # Without a shot the moment is only when the celebration began.
-            moment = self.kick(moment,key,direction)
-            near = known()
-        if not near and direction:
-            self.done[moment,key] = self.describe(moment,key,direction,None,shots,corners)
-            near = [moment]
+            kicked = self.kick(max(own,default=moment),key,direction)
+            near = known() if not own else []
+            if not near:
+                others = [s for s in shots if s[1]!=key or s[0] not in own]
+                moment = max(own,default=kicked)
+                self.done[moment,key] = self.describe(kicked,key,direction,None,others,corners)
+                near = [moment]
         moment = max(near,default=moment)
+        if direction:
+            self.arrive(moment,key,direction,shots,corners)
         story = self.done.get((moment,key))
         self.goals.append((moment,key,story))
         return story
+
+    def noted(self):
+        """Where team a attacked the last time that was sure."""
+        return next((row[4] for row in reversed(self.tape) if row[4]),None)
+
+    def arrive(self,moment,key,direction,shots,corners):
+        """A shot read while a cross was still on its way says nothing about the cross."""
+        path = [ball for _,ball,*_ in self.scene(moment,self.way(moment,key,direction)) if ball]
+        if not path or path[-1][0]<DEEP or FLANK<path[-1][1]<68-FLANK:
+            return
+        later = self.kick(moment,key,direction)
+        if later>moment:
+            others = [s for s in shots if (s[0],s[1])!=(moment,key)]
+            story = self.describe(later,key,direction,None,others,corners)
+            if story and story["jenis"]=="UMPAN SILANG":
+                self.done[moment,key] = story
 
     def swapped(self):
         """The user turned the direction round, so what was noted about it is wrong."""
@@ -124,10 +150,18 @@ class GoalStory:
         team = "ab".index(key)
         rows = self.scene(t,self.way(t,key,direction))
         path = steady([(now,*ball) for now,ball,*_ in rows if ball])
+        if len(path)>1 and thrown_back(*path[-2:]):
+            # Something else was taken for the ball, and the shot was measured from there.
+            wrong = path.pop()[0]
+            rows = [(row[0],None,*row[2:]) if row[0]==wrong else row for row in rows]
+            distance = hypot(105-path[-1][1],34-path[-1][2])
         if len(path)<3:
             return None
         middle = [now for now,u,_ in path if u<=52.5]
         quick = round(t-middle[-1],1) if middle else None
+        # The ball often leaves the foot only after the moment noted for the shot.
+        flight = steady([(now,*ball) for now,ball,*_ in self.scene(t+.35,self.way(t,key,direction)) if ball])
+        distance = max((d for d in (distance,struck(flight,t)) if d is not None and isfinite(d)),default=None)
         kind,side = self.kind(path,rows,team,t,distance,
                               any(k==key and 0<t-c<=CORNER for c,k in corners),
                               any(k==key and 0<t-s<=REBOUND for s,k,_ in shots))
@@ -159,7 +193,7 @@ class GoalStory:
         found = through(path,rows,team,t)
         if found:
             return found[0],lane(found[1])
-        if distance is not None and FAR<=distance and isfinite(distance):
+        if distance is not None and FAR<=distance:
             return "TEMBAKAN JAUH",side
         return "",side
 
@@ -185,7 +219,8 @@ class GoalStory:
                      bek_kotak=half([sum(i!=team and box(u,v) for i,u,v,_ in row[2]) for row in last]),
                      bek_depan=half([n for row in still if (n := behind(row,team)) is not None]),
                      ruang=half([r for row in last if (r := room(row,team)) is not None]),
-                     lari_penyerang=max(speeds[0]) if known else None,lari_bek=half(speeds[1]) if known else None)
+                     lari_penyerang=max(speeds[0]) if known else None,lari_bek=half(speeds[1]) if known else None,
+                     garis_bek_3d=line(rows,team,t-3),garis_bek=line(rows,team,t))
         return {k:None if v is None else round(float(v),1) for k,v in found.items()}
 
     def stats(self,end):
@@ -205,10 +240,32 @@ def steady(path):
                                                  max(STRAY,gap(path[i-1],path[i+1])))]
 
 
+def thrown_back(before,after):
+    """Whether the ball would have gone back faster than anybody passes it, just before a shot."""
+    far = hypot(after[1]-before[1],after[2]-before[2])
+    return before[1]-after[1]>STRAY and far>BACKWARD*(after[0]-before[0])
+
+
 def flying(path,spot):
     """Whether the ball only came past this spot, on its way from a pass played earlier."""
     before = next((p for p in reversed(path) if .3<=spot[0]-p[0]<=1.2),None)
     return before is not None and spot[1]-before[1]>4 and hypot(spot[1]-before[1],spot[2]-before[2])>=1.3*QUICK*(spot[0]-before[0])
+
+
+def struck(path,t):
+    """Metres from the goal where the ball that is flying at it was struck, or None."""
+    j = len(path)-1
+    if j<1 or path[j][0]<t-.3 or path[j][1]<DEEP:
+        return None
+    while j:
+        (a,u,v),(b,w,z) = path[j-1],path[j]
+        if w<=u or hypot(w-u,z-v)<QUICK*(b-a):
+            break
+        j -= 1
+    _,u,v = path[j]
+    if j==len(path)-1 or u>=DEEP and not FLANK<v<68-FLANK:
+        return None             # from beside the penalty area it is a cross
+    return hypot(105-u,34-v)
 
 
 def plate(rows,t):
@@ -284,10 +341,23 @@ def behind(row,team):
     return sum(i!=team and u>ball[0]+.5 and not (u>=99 and abs(v-34)<=8) for i,u,v,_ in players)
 
 
+def line(rows,team,t):
+    """Metres from their goal line to the last four defenders seen around that time, without the keeper."""
+    depths = []
+    for now,_,players,*_ in rows:
+        last = sorted((105-u for i,u,v,_ in players if i!=team and not (u>=99 and abs(v-34)<=8)))[:4]
+        if abs(now-t)<=.45 and len(last)==4:
+            depths.append(sum(last)/4)
+    return half(depths)
+
+
 def room(row,team):
-    """Metres from the ball to the nearest opponent while an attacker has it."""
+    """Metres from the ball to the nearest opponent while an attacker has it.
+
+    Beside the penalty area it is the one who crosses, not the one who shoots.
+    """
     _,ball,players,*_ = row
-    if not ball:
+    if not ball or not FLANK<ball[1]<68-FLANK:
         return None
     gap = lambda u,v:hypot(u-ball[0],v-ball[1])
     mates = [gap(u,v) for i,u,v,_ in players if i==team]
@@ -302,7 +372,7 @@ def counted(kinds):
 def story_columns(story,attack,defence):
     """For the file of goals; the same columns also when nothing was seen."""
     return dict(cara_gol=story_text(story,attack or "penyerang",defence or "lawan"),
-                **{f"gol_{field}":"" if not story or story[field] is None else story[field] for field in FIELDS})
+                **{f"gol_{field}":"" if not story or story.get(field) is None else story[field] for field in FIELDS})
 
 
 def story_text(story,attack="penyerang",defence="lawan"):

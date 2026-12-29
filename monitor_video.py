@@ -26,14 +26,15 @@ import rekap
 import ringkasan
 from chance_tracker import GoalWatch, goal_text
 from weak_spots import signal_text
-from signal_log import FIELDS as SIGNAL_FIELDS, SignalWatch
+from goal_chance import another_goal, minute_of, prediction_text, stalled, stalled_text
+from signal_log import FIELDS as SIGNAL_FIELDS, SHOT_FIELDS, ShotWatch, SignalWatch
 from attack_grade import quality_text
 from match_memory import MatchMemory
 from official_stats import OfficialStats, fields as official_fields
 from pace import Pace, pace_text
 from scoreboard_reader import TEAM_CODES, BoardReader, LayoutFinder, board_crops, kit_reading, load_profile, mended, misread
 
-from window_capture import VideoSource
+from window_capture import VideoSource, full_speed
 from pilih_area_video import AREA_PATH, SCOREBOARD_PATHS, STAT_PATHS, enable_dpi_awareness
 
 
@@ -906,7 +907,7 @@ class ScoreTracker:
             self._last_transition = now
         if self.clock_seen is not None and now-self.clock_seen>8:
             self.clock = None
-        elif self.clock and len(self.rates)>=2 and now-self.clock_seen>2.5:
+        elif self.clock and len(self.rates)>=2 and now-self.clock_seen>=.5 and not self.standing(now):
             speed = float(np.median(self.rates))
             if max(self.rates)-min(self.rates)<=.35*speed:
                 total = self._clock_seconds+round((now-self.clock_seen)*speed)
@@ -1305,12 +1306,17 @@ class ReportClock:
             entries.update(self.patterns.headers.stats(end))
             entries.update(self.patterns.chances.stats(end))
             entries.update(self.patterns.weak.stats(end))
+            entries.update(self.patterns.exposures.stats(end))
             entries.update(self.patterns.possession.held_by(end))
             row.update(entries)
             old = self.patterns.resumed
             row["dilanjutkan_sejak"] = time.strftime("%H:%M",time.localtime(old[0])) if old else ""
             # Too few analysed pictures make the ball and shots disappear.
             row["gambar_per_detik"] = round(sum(end-15<s[0]<=end for s in self.patterns.samples)/15,1)
+            chance = another_goal(minute_of(row["menit"]))
+            row["peluang_gol_lagi"] = "" if chance is None else chance
+            why = stalled([row,*self.history])
+            row["mandek_60s"] = "" if why is None else "YA" if why else "TIDAK"
             self.history.appendleft(row)
             board_line = board.board_text()+"\n" if board and (board.clock or board.score or any(names)) else ""
             unsure = " (belum yakin)" if row["keyakinan"]=="RENDAH" else ""
@@ -1334,6 +1340,10 @@ class ReportClock:
                     print(f"{stamp}  {openness_text(opening,names=dict(zip((row['warna_a'],row['warna_b']),(row['tim_a'],row['tim_b']))))}  |  {pace_text(row)}",flush=True)
                     for line in filter(None,quality_text(quality,(row["tim_a"],row["tim_b"])).split("\n")):
                         print(f"{stamp}  {line}",flush=True)
+                    if stalled_text(self.history):
+                        print(f"{stamp}  {stalled_text(self.history)}",flush=True)
+                    if prediction_text(row["menit"]):
+                        print(f"{stamp}  {prediction_text(row['menit'])}",flush=True)
                     print(flush=True)
                 try:
                     self.logger.write_60(summary)
@@ -1404,21 +1414,21 @@ class AnalysisLogger:
         self._scored.writerow(dict(waktu=time.strftime("%H:%M:%S"),laga=self.match_number,**row))
         self._goals.flush()
 
-    def write_signals(self,watch):
+    def write_signals(self,watch,name="sinyal",fields=SIGNAL_FIELDS):
         """The whole small file again, because the outcome of a signal comes later."""
         if not self.path or not watch.changed:
             return
-        path = self.path.with_name(self.path.stem+"_sinyal.csv")
+        path = self.path.with_name(self.path.stem+f"_{name}.csv")
         fresh = path.with_suffix(".tmp")
         try:
             with fresh.open("w",newline="",encoding="utf-8") as file:
-                writer = csv.DictWriter(file,fieldnames=SIGNAL_FIELDS)
+                writer = csv.DictWriter(file,fieldnames=fields)
                 writer.writeheader()
                 writer.writerows(watch.rows)
             fresh.replace(path)
         except OSError as error:            # open in another program; the next poll tries again
             if not watch.failed:
-                print(f"Gagal menyimpan catatan sinyal: {error}",flush=True)
+                print(f"Gagal menyimpan catatan {name}: {error}",flush=True)
             watch.failed = True
         else:
             watch.changed = watch.failed = False
@@ -2097,6 +2107,7 @@ def main():
     tempo = TempoTracker(window_sec=args.jendela)
     analyzer = MatchAnalyzer(window_sec=max(60.0, args.jendela * 4))
 
+    full_speed()
     if args.rekam:
         from rekam_latihan import TrainingRecorder
         saving = TrainingRecorder()
@@ -2165,7 +2176,7 @@ def main():
 
         first_half_seen = False
         goals = GoalWatch(score_tracker)
-        signals = SignalWatch()
+        signals,attempts = SignalWatch(),ShotWatch()
 
         def poll_board():
             nonlocal first_half_seen, pending_board, last_clock_ocr,tempo,analyzer,reader,pending,previous,previous_pitch
@@ -2204,7 +2215,7 @@ def main():
                 crops = {}
             if "skor" in crops:
                 update_score(detector, score_tracker, crops["skor"])
-            again = .5 if score_tracker.goal_seen_once(now) else 2
+            again = .5 if score_tracker.goal_seen_once(now) else 1.25
             if tesseract and pending_board is None and now-last_clock_ocr>=again and not dashboard.blocked:
                 last_clock_ocr = now
                 kit_teams = players[0].tracker.teams
@@ -2248,6 +2259,8 @@ def main():
                     print(f"Gagal menyimpan catatan gol: {error}",flush=True)
             signals.poll(players[0],score_tracker,goal,now,logger.match_number)
             logger.write_signals(signals)
+            attempts.poll(players[0],score_tracker,goal,now,logger.match_number)
+            logger.write_signals(attempts,"tembakan",SHOT_FIELDS)
             score_tracker.expire_clock(now,players[0].paused or dashboard.blocked)
             seconds = score_tracker._clock_seconds if score_tracker.clock else None
             if seconds is not None:
@@ -2281,7 +2294,7 @@ def main():
                 signal = signal_text(*queue.pop(0),[dashboard.named(team) for team in players[0].tracker.teams])
                 print(f"{time.strftime('%H:%M:%S')}  SINYAL  {signal}",flush=True)
             score_label.config(text=score_tracker.status_text())
-            root.after(500 if pending_board else 1000, poll_board)
+            root.after(250 if pending_board else 500, poll_board)
 
         cadence = LiveCadence()
 

@@ -42,6 +42,28 @@ class InterceptionTests(unittest.TestCase):
     def test_it_counts_once_however_long_the_rival_keeps_it(self):
         self.assertEqual(play(passing(took=12))["potong_operan_b_laga"],1)
 
+    def test_a_mark_taken_for_the_ball_is_no_interception(self):
+        """MUN - RMA, 70:18: a moment later the ball was seen 35 metres away."""
+        rows = passing()
+        last = rows[-1][0]
+        for places,counted in ((((20.,5.),(21.,5.)),0),(((20.,5.),(57.,30.)),1),(((58.,30.),(60.,30.)),1)):
+            after = [(last+.3*(i+1),None,place,[(0,40.,30.5)]) for i,place in enumerate(places)]
+            self.assertEqual(play(rows+after)["potong_operan_b_laga"],counted)
+
+    def test_a_race_beside_the_ball_is_no_interception(self):
+        """MUN - RMA, 70:22: the winner ran along with it for two seconds."""
+        for beside,counted in ((3.,0),(6.,1)):
+            cut = Interceptions()
+            for i in range(9):
+                cut.observe(i/10,0,(40.,30.),[(0,40.,30.5),(1,40.+beside,30.)])
+            for i in range(9,24):
+                x = 40.+(i-8)*.8
+                cut.observe(i/10,None,(x,30.),[(0,35.,30.5),(1,x+beside,30.)])
+            for i in (24,25):
+                cut.observe(i/10,1,(52.8,30.),[(0,35.,30.5),(1,52.8,30.5)])
+            cut.settle(9.,())
+            self.assertEqual(len(cut.done),counted)
+
     def test_a_tackle_is_no_interception(self):
         self.assertEqual(play(passing(free=.8,seconds=2.5))["potong_operan_b_laga"],0)      # the rival was beside it
         self.assertEqual(play(passing(length=4.))["potong_operan_b_laga"],0)        # it hardly moved

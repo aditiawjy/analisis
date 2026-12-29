@@ -43,6 +43,14 @@ class HeaderTests(unittest.TestCase):
         kicker = (1,302.,172.,30.)
         self.assertEqual(self.feed(IN+[None]+OUT,(MAN,kicker)),[])
 
+    def test_a_soft_header_goes_up_and_a_ball_off_the_chest_goes_down(self):
+        """MUN - RMA, 67:20 and 74:33."""
+        for rise,counted in ((-1,1),(1,0)):
+            self.setUp()
+            start = 170 if rise<0 else 188
+            after = [(292+2*i,start+rise*9*i) for i in range(3)]
+            self.assertEqual(len(self.feed(IN+[None]+after)),counted)
+
     def test_ball_brought_under_control(self):
         self.assertEqual(self.feed(IN+[None,(298,188),(297,190),(296,192)]),[])
 

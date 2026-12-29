@@ -147,7 +147,7 @@ Baris kuning bertanda ⚠ muncul kalau pembacaan buruk, beserta cara mengatasiny
 - Setelah tembakan, bola diikuti sampai 10 detik. Hasilnya: gol, ditangkap kiper, ditepis kiper, mental, melenceng, atau belum jelas.
 - **Gol** hanya dari papan skor. **Mental** berarti bola berbalik di depan gawang, tetapi tidak terlihat menyentuh kiper (bisa bek atau tiang).
 - **Belum jelas** sering muncul karena bola mudah hilang di dekat gawang. Bola yang hilang lalu muncul lagi di depan gawang tidak dianggap ditepis, karena bola yang melenceng juga mental dari dinding di belakang gawang.
-- **Permainan dimulai lagi:** kalau hasil tembakan belum jelas sampai ada jeda (minimal 3 detik), cara permainan dimulai lagi ikut dibaca. Bola yang diletakkan diam di kotak gawang berarti tendangan gawang, jadi tembakannya **melenceng**. Sepak pojok untuk tim yang menembak berarti **mental**. Ini juga jalan kalau nama pemain tidak terbaca.
+- **Permainan dimulai lagi:** kalau hasil tembakan belum jelas sampai ada jeda (minimal 3 detik), cara permainan dimulai lagi ikut dibaca. Bola yang diletakkan diam di kotak gawang berarti tendangan gawang, jadi tembakannya **melenceng**. Sepak pojok untuk tim yang menembak berarti **mental**, atau **ditepis** kalau kiper terlihat menjatuhkan diri dalam 2,5 detik setelah tembakan, di dua gambar atau di satu gambar dan bolanya sempat terlihat di badannya. Ini juga jalan kalau nama pemain tidak terbaca.
 - **Permainan berjalan terus:** kalau bola terlihat di badan kiper sesudah tembakan, lalu 10 detik tidak ada jeda dan bola terlihat lagi jauh dari gawang, itu dihitung penyelamatan (**ditangkap** atau **ditepis**).
 - **Ditangkap:** bola di tangan kiper tidak terlihat, jadi tangkapan baru terbaca saat kiper melemparnya keluar, biasanya 2 sampai 5 detik setelah tembakan.
 - **Tepat sasaran** adalah gol, ditangkap, dan ditepis. **Melenceng** adalah tembakan yang keluar. Mental dan belum jelas tidak masuk keduanya.
@@ -180,8 +180,12 @@ Baris kuning bertanda ⚠ muncul kalau pembacaan buruk, beserta cara mengatasiny
 ## Interception
 
 - Dihitung untuk tim yang memotong operan lawan: bola lepas dari satu tim, bergerak bebas, lalu dikuasai tim lain. Tekel, tembakan yang ditahan, dan operan yang sempat sampai ke kawan tidak dihitung.
+- Adu lari di samping bola juga tidak dihitung. Begitu juga kalau sesaat kemudian bola terlihat jauh dari tempat itu, karena berarti yang terbaca tadi bukan bola.
 - Hanya yang terlihat jelas yang masuk, jadi angkanya lebih kecil daripada jumlah sebenarnya.
 - Ada di tabel, halaman ringkasan, rekap laga, dan CSV (`potong_operan_a_laga`).
+
+- Operan satu sentuhan sengaja tidak dihitung. Kandidatnya di empat video rekaman ternyata operan tim itu sendiri, lemparan kiper ke bek, atau sapuan bola.
+- **Kecepatan baca menentukan.** Data rekaman yang sama kehilangan sebagian interception dan sundulan kalau dibaca 7 gambar per detik atau kurang, bukan 10. Karena itu aplikasi meminta Windows memakai inti prosesor yang cepat. Periksa kolom `gambar_per_detik` di CSV 15 detik; idealnya mendekati 10.
 
 ## Angka resmi gim
 
@@ -228,15 +232,28 @@ Untuk tiap gol dan tembakan, gerakan bola, penyerang, dan bek selama 12 detik se
 - **Cara**: umpan silang, umpan terobosan, bola panjang, tusukan dari sayap, sepak pojok, bola pantul, tembakan jauh, lari sendiri, lolos dari semua bek, serangan cepat, lewat tengah, atau lewat sayap. Kiri dan kanan dilihat dari tim yang menyerang.
 - **Lari sendiri**: nama yang sama tetap di papan nama bawah selama bola dibawa maju minimal 18 meter. Papan kiri milik tim yang menyerang ke kanan. Tanpa Tesseract papan nama tidak dibaca, jadi pola ini tidak muncul.
 - **Umpan terobosan** juga dikenali dari umpan pendek yang melewati minimal 2 bek sekaligus. Umpan tidak dihitung lagi kalau sesudahnya bola mundur lebih dari 5 meter.
+- **Tembakan jauh** juga dikenali dari titik bola mulai melesat ke gawang, karena gambar pertama tembakan sering sudah beberapa meter di depan penendang.
+- Kalau waktu tembakan jatuh saat umpan silang masih melayang, polanya dibaca saat bola sampai. Arah serangan yang ragu sesudah tayangan ulang memakai arah terakhir yang pasti.
 - Kalau tembakannya tidak terbaca, waktunya diambil dari saat terakhir bola terlihat sebelum masuk gawang, bukan dari awal selebrasi.
-- **Penyerang lawan bek**: jumlah di kotak, bek yang masih di depan bola, jarak lawan terdekat ke penembak, dan kecepatan lari kedua tim. Yang tidak terlihat tidak ditulis.
+- **Penyerang lawan bek**: jumlah di kotak, bek yang masih di depan bola, jarak lawan terdekat ke penembak, dan kecepatan lari kedua tim. Yang tidak terlihat tidak ditulis. Jarak ke penembak hanya diukur selebar kotak penalti, supaya pengumpan di sayap tidak dikira penembak.
 - `POLA GOL` dan `POLA TEMBAKAN` di terminal menghitung cara tiap tim selama laga. Di CSV: `pola_gol_a`, `pola_tembakan_a`. Tiap gol disimpan di `analisis_..._gol.csv` (`cara_gol` dan kolom `gol_...`) dan ditulis di halaman ringkasan.
+- Tiap tembakan, gol atau bukan, disimpan di `analisis_..._tembakan.csv` bersama perilaku beknya: `garis_bek_3d` dan `garis_bek` (rata-rata jarak empat bek terakhir ke garis gawang sendiri, 3 detik sebelum dan saat tembakan), bek di depan bola, bek di kotak, jarak ke penembak, dan kecepatan lari bek. `jadi_gol` diisi seperti pada catatan sinyal. `cek_peluang.py` membandingkan gol dengan tembakan lain; perlu paling sedikit 30 gol sebelum bisa disimpulkan.
 - Batasnya disetel dengan melihat gambar 31 gol di rekaman, lalu dibandingkan dengan 13 tembakan lain. Lari sendiri kadang terlewat dan disebut umpan terobosan, dan serangan yang bolanya jarang terlihat tetap hanya disebut lewat tengah atau lewat sayap.
+
+## Prediksi akan ada gol
+
+- `PELUANG` muncul di bawah video dan tiap menit di terminal: peluang masih ada minimal satu gol lagi (tim mana pun) sampai menit 90, dan dalam 15 menit ke depan. Di CSV 15 detik: `peluang_gol_lagi`.
+- Dasarnya hanya sisa waktu: 79 gol dalam 3.030 menit yang ditonton, kira-kira 2,35 gol per 90 menit. Tembakan, keterbukaan, tempo, dan jumlah gol sebelumnya sudah diuji dan tidak membuat tebakannya lebih tepat, jadi tidak dipakai.
+- Kekuatan tim (109 laga, 82 tim) dan selisih skor (130 laga) juga sudah diuji pada 29 Desember 2026 dan belum terbukti membantu. Kebanyakan tim baru tercatat 1 sampai 3 laga. Gol per 90 menit: 2,9 saat seri, 2,4 saat beda satu, 1,8 saat beda dua atau lebih. Layak diuji ulang kalau catatannya sudah jauh lebih banyak.
+- Angkanya sama untuk semua laga pada menit yang sama. Ini peluang, bukan kepastian. `cek_peluang.py` membandingkannya dengan kenyataan.
+
+- **PERMAINAN MANDEK** muncul kalau dalam 1 menit bola tidak masuk kotak dan tidak ada tembakan, sementara temponya lambat atau bola lama di tengah. Di CSV 15 detik: `mandek_60s` (YA, TIDAK, atau kosong kalau kurang terbaca). Ini keterangan, dan tidak mengubah `PELUANG`: di catatan lama tempo lambat cenderung lebih jarang diikuti gol (5% dibanding 8% dalam semenit, belum pasti), sedangkan bola yang lama di tengah tidak ada bedanya.
 
 ## Tanda sebelum gol
 
 Tidak ada tanda yang memastikan gol. Yang ada hanya tanda yang membuat gol lebih mungkin, dan munculnya hanya beberapa detik sebelum tendangan.
 
+- **BAHAYA! (tim) MENGANCAM** berkedip merah di kotak atas, dengan nama tim yang menyerang, saat salah satu dari tiga sinyal ini muncul: BEK KALAH LARI, BEK KETINGGALAN, atau RUANG KOSONG. Kedipan berhenti sekitar 4 sampai 6 detik setelah bahayanya lewat, dan langsung berhenti saat jeda atau tayangan ulang. Kebanyakan tidak berujung gol: di catatan 29 Desember 2026, 4 dari 38 ancaman jadi gol (sekitar 1 dari 10).
 - **BEK KALAH LARI**: bola melaju lebih dari 5 meter per detik ke gawang, 8 sampai 45 meter dari garis gawang, dan paling banyak 1 orang di depannya. Ini muncul saat garis bek terlalu maju atau bek kalah cepat.
 - **BEK KETINGGALAN**: penyerang sudah lolos dan yang tersisa kiper dan paling banyak 1 bek. Ini lebih dekat ke tendangan.
 - Semenit sebelumnya gol tidak bisa ditebak: di 57 laga yang tercatat tidak ada angka yang lebih baik daripada kebetulan, juga kalau semuanya digabung.
@@ -276,7 +293,8 @@ Tidak ada tanda yang memastikan gol. Yang ada hanya tanda yang membuat gol lebih
 - Bola yang hanya lewat di belakang kepala pemain tidak dihitung.
 - Kalau kepala pemain kedua tim sama dekatnya, dicatat sebagai "duel udara" tanpa nama tim.
 - Sundulan ke arah gawang juga dihitung sebagai tembakan.
-- Sundulan yang pelan, hanya membelokkan bola sedikit, atau bolanya tidak terlihat sebelum dan sesudahnya tidak tercatat.
+- Sundulan pelan yang memantul naik juga dihitung. Kalau bolanya jatuh ke kaki pemain itu sendiri, itu kontrol dada dan tidak dihitung.
+- Sundulan pelan yang lain, yang hanya membelokkan bola sedikit, atau bolanya tidak terlihat sebelum dan sesudahnya tidak tercatat.
 
 ## Peluang gol (uji coba)
 

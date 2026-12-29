@@ -5,6 +5,9 @@ python cek_peluang.py            all logs in the rekaman folder
 import argparse
 import csv
 from pathlib import Path
+from statistics import median
+
+from goal_chance import another_goal, minute_of, stalled
 
 FOLDER = Path(__file__).resolve().parent/"rekaman"
 LEVELS = ("RENDAH","SEDANG","TINGGI")
@@ -154,6 +157,85 @@ def signal_report(rows,goals):
     return "\n".join(lines)
 
 
+DEFENCE = {"garis_bek_3d":"garis bek 3 detik sebelumnya (m)","garis_bek":"garis bek saat tembakan (m)",
+           "bek_depan":"bek di depan bola","bek_kotak":"bek di kotak","ruang":"jarak bek ke penembak (m)","lari_bek":"lari bek (m/detik)"}
+
+
+def by_shot(folder):
+    return [row for path in sorted(Path(folder).glob("*_tembakan.csv")) for row in read(path)]
+
+
+def shot_report(rows):
+    """What the defenders did before goals, beside the shots that were no goal."""
+    lines = ["","Bek sebelum tembakan (nilai tengah)      gol      bukan gol"]
+    goals = sum(r["jadi_gol"]=="ya" for r in rows)
+    if not any(r["jadi_gol"] in ("ya","tidak") for r in rows):
+        return "\n".join(lines[:1]+["Bek sebelum tembakan","Belum ada data. Terisi setelah laga dipantau dengan versi ini."])
+    for key,name in DEFENCE.items():
+        text = ""
+        for outcome in ("ya","tidak"):
+            values = [float(r[key]) for r in rows if r["jadi_gol"]==outcome and r.get(key)]
+            text += f"{f'{median(values):.1f} ({len(values)})' if values else '-':>12}"
+        lines.append(f"{name:<36}{text}")
+    if goals<FEW:
+        lines.append(f"Belum bisa disimpulkan, baru {goals} gol. Perlu paling sedikit {FEW}, sebaiknya {GOOD}.")
+    return "\n".join(lines)
+
+
+def by_stall(folder):
+    """Every report that can be judged: whether play was going nowhere, and whether a goal soon followed."""
+    found = []
+    for path in sorted(Path(folder).glob("*_15s.csv")):
+        rows,other = read(path),path.with_name(path.name.replace("_15s.csv","_gol.csv"))
+        goals = read(other) if other.is_file() else []
+        for i,row in enumerate(rows):
+            why = stalled(rows[max(0,i-3):i+1][::-1])
+            if row["pola"]=="JEDA" or why is None or after(row["waktu"],rows[-1]["waktu"])<SOON[0]:
+                continue
+            found.append((why,any(g["laga"]==row["laga"] and SOON[0]<=after(row["waktu"],g["waktu"])-float(g["detik_sebelum_papan"])<=SOON[1]
+                                  for g in goals)))
+    return found
+
+
+def stall_report(found):
+    lines = ["","Permainan mandek: diikuti gol dalam 1 menit"]
+    for name,test in (("mandek",bool),("  temponya lambat",lambda w:"lambat" in w),("  bola lama di tengah",lambda w:"tengah" in w),
+                      ("tidak mandek",lambda w:not w)):
+        hits = [hit for why,hit in found if test(why)]
+        lines.append(f"{name:<24}"+(f"{100*sum(hits)/len(hits):.0f}% ({sum(hits)} dari {len(hits)} laporan)" if hits else "-"))
+    return "\n".join(lines)
+
+
+def by_minute(folder):
+    """Per minute asked the matches seen from there to the end, and whether another goal fell."""
+    asked = {m:[] for m in (45,60,70,80)}
+    for path in sorted(Path(folder).glob("*_15s.csv")):
+        matches = {}
+        for row in read(path):
+            minute,score = minute_of(row.get("menit")),row.get("skor") or ""
+            if minute is not None and score.replace("-","").isdigit() and row.get("nama_1") and row.get("nama_2"):
+                matches.setdefault(row.get("laga"),[]).append((minute,sum(map(int,score.split("-")))))
+        for rows in matches.values():
+            run = rows[:1]
+            for minute,goals in rows[1:]:       # a clock or score read wrong never goes back
+                if minute>=run[-1][0]-.5 and 0<=goals-run[-1][1]<=2:
+                    run.append((minute,goals))
+            if run[-1][0]>=88:
+                for m,found in asked.items():
+                    before = [goals for minute,goals in run if minute<=m]
+                    if before:
+                        found.append(run[-1][1]>before[-1])
+    return asked
+
+
+def chance_report(asked):
+    lines = ["","Prediksi akan ada gol lagi     perkiraan   kenyataan"]
+    for minute,found in asked.items():
+        lines.append(f"mulai menit {minute:<18}{another_goal(minute):>7}%   "+
+                     (f"{100*sum(found)/len(found):>6.0f}% ({sum(found)} dari {len(found)} laga)" if found else "     -"))
+    return "\n".join(lines)
+
+
 def team_report(signs):
     lines = ["","Khusus gol oleh tim yang ditandai (hanya laga yang timnya dikenali)"]
     if not signs:
@@ -203,6 +285,9 @@ def main():
     print(weakness_report(by_weakness(folder)))
     print(possession_report(by_possession(folder)))
     print(signal_report(*by_signal(folder)))
+    print(shot_report(by_shot(folder)))
+    print(chance_report(by_minute(folder)))
+    print(stall_report(by_stall(folder)))
 
 
 if __name__ == "__main__":

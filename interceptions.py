@@ -24,6 +24,8 @@ KNOWN = .6          # seconds a team is seen on the ball before the pass is its 
 NEARBY = 1.         # seconds to a touch whose place is known
 SETTLED = 3.        # a shot that was stopped is recognised a little later
 STILL,WITHIN = 3,2.     # touches of the first team right after it, and in how many seconds: it never lost the ball
+NEXT,LEEWAY = 1.,3.     # seconds after it, and metres of error, in which the ball must still be near that place
+BESIDE,RACE = 4.,1.     # metres from the ball and seconds: he ran along with it, a duel and no pass
 MEMORY = 8.
 
 
@@ -77,8 +79,18 @@ class Interceptions:
                 del after[0]        # it may have been one touch more
             if len(after)>=STILL and team not in after[:STILL]:
                 continue
+            if self.misplaced(t):
+                continue
             if not any(key=="ab"[1-team] and left-1<=at<=t for at,key,*_ in shots):
                 self.done.append((t,team))
+
+    def misplaced(self,t):
+        """The next two sightings are out of reach from there: a mark was taken for the ball."""
+        place = next((row[2] for row in self.touches if row[0]==t),None)
+        seen = [(at,ball) for at,_,ball,*_ in self.touches]+[(at,ball) for at,ball,*_ in self.flight]
+        later = sorted(row for row in seen if row[1] is not None and t<row[0]<=t+NEXT)[:2]
+        return place is not None and len(later)==2 and all(
+            hypot(ball[0]-place[0],ball[1]-place[1])>FASTEST*(at-t)+LEEWAY for at,ball in later)
 
     def cut_off(self,winner):
         """When the ball left the other team, or None if this was no such pass."""
@@ -109,6 +121,8 @@ class Interceptions:
         way = [(t-start,hypot(ball[0]-left[0],ball[1]-left[1]),near[1-winner],near[winner],near[2])
                for t,ball,*near in self.flight if start<t<end]
         if any(t>=.5 and mate<=ARRIVED for t,_,mate,*_ in way):
+            return
+        if way and spent-way[0][0]>=RACE and all(rival<=BESIDE for _,_,_,rival,_ in way):
             return
         # Still at the feet of the man who dribbles, it is not on its way yet.
         gone = any(t<=SOON and (gone>=max(SHORT,QUICK*t) or rival>=ALONE and min(mate,anybody)>ARRIVED)

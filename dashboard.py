@@ -1,10 +1,12 @@
 """Screen monitor layout. Pixel fonts keep controls legible at different DPI."""
 from pathlib import Path
 import tkinter as tk
+from defense_windows import METRICS, WINDOWS
 import time
 
 import cv2
 import numpy as np
+from goal_chance import prediction_text, stalled_text
 from defense_tracker import attack_text
 from peringatan import Warning as Advice, diagnose
 from player_tracker import visible_motion
@@ -16,7 +18,7 @@ from shot_result import result_text
 from attack_grade import attack_grade_text, quality_text
 from keeper_grade import keeper_text
 from defense_grade import grade_text
-from weak_spots import weak_detail
+from weak_spots import goal_near, weak_detail
 from official_stats import SHORT
 
 CAMERA_FILE = Path(__file__).with_name("kamera_saba.txt")
@@ -248,6 +250,15 @@ def draw_ball(frame, patterns, now, debug=False, overlay_state=None):
         cv2.ellipse(frame,pixel(*patterns.possession.carrier),(12,5),0,0,360,(76,255,151),2)
 
 
+ALARM = 4.                  # seconds the card goes on blinking after the danger was last seen
+FLASH,ALERT = .25,"#c62828"     # half a blink; two blinks a second, as faster ones can harm sensitive people
+
+
+def lit(now,since):
+    """Whether the blinking card is red at this moment; it starts red."""
+    return int((now-since)/FLASH+1e-6)%2==0
+
+
 def label(parent, text="", size=14, color=TEXT, bold=False, **kwargs):
     return StableLabel(parent, text=text, bg=parent["bg"], fg=color, bd=0,
                     font=("Segoe UI", -size, "bold" if bold else "normal"), **kwargs)
@@ -337,7 +348,7 @@ class Dashboard:
         self.yolo_status.pack(side="right")
         self.board = label(score_row,"Papan skor: menunggu pembacaan",15,MINT,True,anchor="w")
         self.board.pack(side="left",fill="x",expand=True)
-        card = tk.Frame(root,bg=CARD)
+        card = self.card = tk.Frame(root,bg=CARD)
         card.pack(fill="x",padx=16,pady=(6,6))
         self.now_title = label(card,"MEMBACA PERMAINAN",24,TEXT,True,anchor="w")
         self.now_title.pack(fill="x",padx=12,pady=(5,0))
@@ -409,10 +420,18 @@ class Dashboard:
                 field.grid(row=row,column=j,sticky="ew",padx=(12,0) if not j else 0,pady=(0,5))
                 cells.append(field)
             self.rows.append(cells)
+        self.def_strip = tk.Frame(root,bg=CARD)
+        self.def_strip.pack(side="bottom",fill="x",padx=16,pady=(4,0))
+        self.def_lines = {}
+        for seconds in WINDOWS:
+            line = label(self.def_strip,f"Bek {seconds} d | Menunggu data",13,MUTED,True,anchor="w",justify="left")
+            line.pack(fill="x",padx=8,pady=1)
+            self.def_lines[seconds] = line
         self.moves = None
         self.preview = tk.Label(root, bg="#080f19", bd=0, highlightthickness=0)
         self.preview.pack(fill="both",expand=True,padx=16)
         self.blocked = False
+        self.alarm = None               # when the danger of a goal began, when it was last seen, attacking team
         self.notice = ""
         self.last_update = -1
         self.compact = False
@@ -430,6 +449,8 @@ class Dashboard:
         button(self.controls,"Balik babak",swap)
         button(self.controls,"Kenali ulang",reset)
         button(self.controls,"Detail",self.details.deiconify)
+        button(self.controls,"Bek (P)",self.show_defense)
+        self.root.bind("<KeyPress-p>",lambda _:self.show_defense())
         self.profile = tk.StringVar(self.root,camera_choice(CAMERA_FILE))
         def change_profile(value,save=True):
             if save:
@@ -449,6 +470,9 @@ class Dashboard:
         menu = tk.OptionMenu(self.controls,self.profile,"Auto","16","15/20",command=change_profile)
         menu.config(bg=CARD,fg=TEXT,highlightthickness=0,font=("Segoe UI",-13))
         menu.pack(side="left")
+        for widget in self.controls.winfo_children():
+            if isinstance(widget,tk.Button):
+                widget.config(padx=4)
 
     def overlaps(self):
         a = self.area
@@ -482,6 +506,10 @@ class Dashboard:
             lines.append(f"Laporan {r['waktu']}   {text if len(text)<=72 else text[:70]+'…'}")
         if minute:
             lines.insert(0,"Ringkasan 1 menit:  "+minute.split("\n")[-1].split(" | ")[0])
+        if prediction_text(row.get("menit")):
+            lines.insert(0,prediction_text(row["menit"]))
+        if stalled_text(history):
+            lines.insert(0,stalled_text(history))
         self.stats.config(text="\n".join(lines))
 
     def refresh(self, tempo, now):
@@ -491,10 +519,13 @@ class Dashboard:
         if self.details.winfo_viewable() and len(samples)>1:
             span = samples[-1][0]-samples[0][0]
             ms = sum(s[1] for s in samples)/len(samples)
+            frames = list(p.video_frames)
+            elapsed = frames[-1][0]-frames[0][0] if frames else 0
+            changed = sum(active for _,active in frames[1:])/elapsed if elapsed>0 else 0
             extra = max(0,samples[-1][2]-samples[0][2])/span
             method = body.ball.method if body else "Tanpa YOLO"
             self.performance.config(text=f"{body.device if body else 'Warna'} | Pelacakan {ms:.0f} ms | {(len(samples)-1)/span:.1f} FPS"
-                                         f" | YOLO tambahan {extra:.1f}/d | Bola: {method}")
+                                         f" | Gambar aktif {changed:.1f} FPS | YOLO tambahan {extra:.1f}/d | Bola: {method}")
         self.yolo_status.config(text=yolo_status(p.tracker,now),
                                 fg="#ff7777" if p.tracker.offline else MUTED)
         span = p.samples[-1][0]-p.samples[0][0] if p.samples else 0
@@ -531,7 +562,7 @@ class Dashboard:
         """Update the ball state and headline together with every preview frame."""
         p = self.patterns
         engine = self.ball_line()
-        compact = self.compact
+        compact,strength = self.compact,""
         if not self.blocked:
             sample = p.possession.history[-1] if p.possession.history else None
             evidence = (engine, sample.owner if sample else -1)
@@ -553,7 +584,36 @@ class Dashboard:
         if p.tracker.offline:
             engine = "YOLO terputus"
             self.chance.config(text="TITIK LEMAH dijeda selama pemulihan YOLO",fg="#ff7777",bg=CARD)
+        if p.paused=="Gambar diam" and not p.tracker.offline:
+            engine = "Video diam | Analisis dijeda"
+            self.yolo_status.config(text="YOLO dijeda | FPS --")
         self.engine.config(text=engine,fg="#ff7777" if p.tracker.offline else MUTED)
+        self.blink(now,strength=="SINYAL" and "!" in text)       # the other signals are about a weakness, not about now
+
+    def blink(self,now,signal):
+        """Flash the whole card while a goal may be coming, and say for whom."""
+        p = self.patterns
+        near = goal_near(p.weak,now) if signal else None
+        if near:
+            began = self.alarm[0] if self.alarm and self.alarm[2]==near[1] else now
+            self.alarm = began,now,near[1]
+        owner = p.possession.history[-1].owner if p.possession.history else -1
+        if self.alarm and owner in (0,1) and owner!=self.alarm[2]:
+            self.alarm = None
+        if self.alarm and (self.blocked or p.paused or p.tracker.offline or not 0<=now-self.alarm[1]<=ALARM):
+            self.alarm = None
+        red = self.alarm is not None and lit(now,self.alarm[0])
+        self.paint(red)
+        if self.alarm:
+            team = self.named((p.tracker.teams or ("Tim A","Tim B"))[self.alarm[2]])
+            self.now_title.config(text=f"BAHAYA!  {team} MENGANCAM",fg="#ffffff" if red else GOLD,font=("Segoe UI",-24,"bold"))
+
+    def paint(self,red):
+        for field in (self.card,self.now_title,self.now_text):
+            field.config(bg=ALERT if red else CARD)
+        self.now_text.config(fg="#ffffff" if red else MUTED)
+        if self.alarm:
+            self.now_text.config(text="Kira-kira 1 dari 10 ancaman seperti ini jadi gol.")      # 4 of 38 in the logs
 
     def ball_line(self):
         p = self.patterns
@@ -601,6 +661,8 @@ class Dashboard:
                 self.warning.pack_forget()
 
     def show_problem(self,title,text):
+        self.alarm = None
+        self.paint(False)
         self.now_title.config(text=title,fg=GOLD,font=("Segoe UI",-24,"bold"))
         self.now_text.config(text=text,wraplength=max(470,self.root.winfo_width()-60))
         self.situation = Situation()
@@ -630,7 +692,78 @@ class Dashboard:
                 self.said.pack_forget()
         self.said.config(wraplength=max(490,self.root.winfo_width()-38))
 
+    def show_defense(self):
+        if getattr(self,"def_panel",None) is None:
+            panel = self.def_panel = tk.Toplevel(self.root,bg=BG)
+            panel.title("Pertahanan kedua tim")
+            panel.protocol("WM_DELETE_WINDOW",panel.withdraw)
+            grid = tk.Frame(panel,bg=CARD,padx=15,pady=12)
+            grid.pack(padx=16,pady=(16,8))
+            label(grid,"Tim yang bertahan",16,TEXT,True).grid(row=0,column=0,sticky="w")
+            self.def_names,self.def_cells = [],{}
+            for i in range(2):
+                name = label(grid,"",15,MINT,True)
+                name.grid(row=0,column=1+i*2,columnspan=2)
+                self.def_names.append(name)
+                for j,seconds in enumerate(WINDOWS):
+                    col = 1+i*2+j
+                    label(grid,f"{seconds} d",13,MUTED,width=7).grid(row=1,column=col)
+                    cells = self.def_cells[i,seconds] = []
+                    for row,(_,title) in enumerate(METRICS,2):
+                        if col==1:
+                            label(grid,title,14).grid(row=row,column=0,sticky="w",padx=(0,12))
+                        cell = label(grid,"",17,TEXT,True)
+                        cell.grid(row=row,column=col,pady=5)
+                        cells.append(cell)
+            label(panel,"Satu hitungan per indikator per serangan. Jangan jumlahkan baris.",13,MUTED).pack()
+            self.def_verdict = label(panel,"",14,TEXT,True,justify="left")
+            self.def_verdict.pack(pady=(6,0))
+            self.def_note = label(panel,"",13,GOLD)
+            self.def_note.pack(pady=(4,12))
+            panel.update_idletasks()
+            width,height = panel.winfo_reqwidth(),panel.winfo_reqheight()
+            # Keep the panel on the monitor side of the capture area.
+            x = max(0,min(self.root.winfo_rootx(),panel.winfo_screenwidth()-width-12))
+            y = max(32,min(self.root.winfo_rooty()+50,panel.winfo_screenheight()-height-60))
+            area = self.area
+            if x+width>area["left"] and x<area["left"]+area["width"]:
+                if area["left"]>=width+16:
+                    x = area["left"]-width-16
+                elif area["left"]+area["width"]+width+16<=panel.winfo_screenwidth():
+                    x = area["left"]+area["width"]+8
+            panel.geometry(f"+{x}+{y}")
+        self.def_panel.deiconify()
+        self.def_panel.lift()
+        self.update_defense(time.monotonic())
+
+    def defense_line(self,now,seconds):
+        p = self.patterns
+        if p.paused or p.tracker.offline or self.blocked:
+            return f"Bek {seconds} d | Analisis dijeda"
+        teams = p.tracker.teams or ("Tim A","Tim B")
+        return f"Bek {seconds} d | "+"  |  ".join(
+            f"{self.named(name)} {p.exposures.verdict(now,seconds,i)}" for i,name in enumerate(teams))
+
+    def update_defense(self,now):
+        p = self.patterns
+        for i,t in enumerate(p.tracker.teams or ("Tim A","Tim B")):
+            self.def_names[i].config(text=self.named(t))
+        for (side,seconds),cells in self.def_cells.items():
+            counts = p.exposures.counts(now,seconds,side)
+            for j,cell in enumerate(cells):
+                value = counts[j] if counts else None
+                cell.config(text=str(value) if value is not None else "—",fg=GOLD if value else MUTED)
+        lines = [self.defense_line(now,s) for s in WINDOWS]
+        self.def_verdict.config(text="\n".join(lines),fg=GOLD if any("MUDAH" in line for line in lines) else TEXT)
+        self.def_note.config(text=p.paused or "Jendela waktu video berjalan. Garis berarti data belum cukup.")
+
     def update_numbers(self,now):
+        for seconds,line in self.def_lines.items():
+            summary = self.defense_line(now,seconds)
+            color = "#ff8585" if "MUDAH DITEMBUS" in summary else GOLD if "Ada celah" in summary else TEXT
+            line.config(text=summary,fg=color,wraplength=max(460,self.root.winfo_width()-54))
+        if getattr(self,"def_panel",None) and self.def_panel.winfo_viewable():
+            self.update_defense(now)
         """The table under the video, and every other number in the detail window."""
         p = self.patterns
         entries,shots = p.entries.stats(now),p.shots.stats(now)
@@ -678,6 +811,7 @@ class Dashboard:
         if now-self.form_at>=2 or now<self.form_at:
             self.form_at = now
             quality = quality_text(p.quality_report(now)[0],names.values())
+            quality = quality.replace("PERTAHANAN:", "PERTAHANAN LAGA:")
             self.form.config(text=(quality+"\n" if quality else "")+form_text(p.standouts(),names,self.root.winfo_width()<660),wraplength=max(490,self.root.winfo_width()-38))
         last = "belum ada"
         if p.entries.events:
@@ -776,7 +910,10 @@ class Dashboard:
     def draw(self, rgb, tempo, now=None):
         if now is None:
             now = time.monotonic()
-        if now-self.last_update>=.25:
+        shots = self.patterns.shots
+        stamp = (len(shots.done),shots.told)
+        if now-self.last_update>=.25 or stamp!=getattr(self,"last_shots",None):
+            self.last_shots = stamp
             self.refresh(tempo,now)
             self.update_numbers(now)
             self.last_update=now

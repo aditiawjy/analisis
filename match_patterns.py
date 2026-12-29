@@ -12,6 +12,7 @@ from defense_grade import DefenceRecord, defence_grades
 from keeper_grade import keeper_columns, keeper_grades
 from goal_pattern import GoalStory
 from exchange import exchange as attack_exchange
+from defense_windows import DefenseWindows
 from weak_spots import WeakSpots
 from player_tracker import PlayerTracker, MarkerTracker, PenaltyTracker
 from possession_tracker import BallHolder, PossessionTracker, nearby_team, relative
@@ -238,7 +239,7 @@ class SceneFilter:
             self.menu_since = now
         if menu and now-self.menu_since>=.6:
             self.reason = "Turun minum"
-        elif now-self.still_since>=1.5:
+        elif now-self.still_since>=1.:
             self.reason = "Gambar diam"
         elif now<self.hold_until:
             self.reason = ("Dugaan replay" if len(self.cuts)>=2 else
@@ -285,6 +286,7 @@ class MatchPatterns:
         self.tracker.orientation.manual = bool(teams)
         self.samples = deque()
         self.performance = deque(maxlen=18)
+        self.video_frames = deque(maxlen=30)
         self._live = {}
         if not keep_tempo:
             self.tempo = deque()
@@ -305,6 +307,7 @@ class MatchPatterns:
         self.last_view = LastView()
         self.mistakes = DefenceRecord()
         self.weak = WeakSpots()
+        self.exposures = DefenseWindows()
         self.story = GoalStory()    # how the ball and both teams moved before each shot and goal
         self.board = None       # goals of a and b on the scoreboard, and the minute
         self.verdicts = ("",""),("","")     # on the attack and the defence of a and b, until now
@@ -349,6 +352,7 @@ class MatchPatterns:
         self.possession.our_direction = side
 
     def swap(self):
+        self.exposures.clear()
         self._live.clear()
         self.tracker.direction *= -1
         self.tracker.orientation.manual = True
@@ -450,6 +454,7 @@ class MatchPatterns:
         while self.samples[0][0] < now-185:
             self.samples.popleft()
         body = self.tracker.body
+        self.video_frames.append((now,not again and not pause))
         self.performance.append((now,1000*(time.perf_counter()-started),body.tile_count if body else 0))
 
     def observe_blocked(self,now):
@@ -464,6 +469,7 @@ class MatchPatterns:
         self.cuts.observe(now,None,None,(),shots=self.shots.done,stop=True)
         self.mistakes.clear()
         self.weak.close()
+        self.exposures.clear()
         self.story.observe(now,None,(),(),True)
         self.headers.clear()
         self.holder.observe(now,None,stop=True)
@@ -484,6 +490,7 @@ class MatchPatterns:
         view = getattr(body.pitch,"view",None) if body and not stop else None
         carried = self.last_view.update(now,view,getattr(body,"shift",None) if not stop else None)
         if carried and keeper_down(carried,getattr(body,"lying",()),getattr(body,"people",())):
+            self.results.fell(now,1 if carried.field_x>52.5 else -1)
             self.shots.dived(now,1 if carried.field_x>52.5 else -1,self.tracker.direction if sure else None)
         if view:
             spots = [view.ground(x,y) for x,y,near in getattr(body.ball,"airborne",()) if not near]
@@ -581,17 +588,23 @@ class MatchPatterns:
     def follow_mistakes(self,touch,now,stop):
         """Where everybody stands, for balls lost at the back and free attackers."""
         sample,mode,body = self.possession.history[-1],self.tracker.orientation,self.tracker.body
-        sure = self.tracker.teams and (mode.manual or (mode.settled and not mode.conflict))
+        sure = len(set(self.tracker.teams or ()))==2 and (mode.manual or (mode.settled and not mode.conflict))
         view = getattr(getattr(body,"pitch",None),"view",None)
         ball = (sample.absolute,sample.lateral) if sample.seen and sample.absolute is not None else None
-        players,people = [],[]
+        players,people,tracked = [],[],[]
         if view and ball and not stop:
-            players = [(i,*p) for i,x,y in self.tracker.feet() if (p:=view.ground(x,y))]
+            ids = getattr(body,"ids",None)
+            feet = {(x,y+.46*body.sizes[x,y][1]):k for (x,y),k in ids.items()
+                    if (x,y) in body.sizes} if isinstance(ids,dict) else {}
+            tracked = [(i,*p,feet.get((x,y))) for i,x,y in self.tracker.feet() if (p:=view.ground(x,y))]
+            players = [(i,x,y) for i,x,y,_ in tracked]
             people = [p for x,y,_,h,*_ in getattr(body,"people",()) if (p:=view.ground(x,y+.46*h))]
         way = self.tracker.direction if sure else None
         self.mistakes.observe(now,touch,ball,players,people,way,stop)
         self.cuts.observe(now,touch,ball,players,people,self.shots.done,stop)
-        self.weak.observe(now,ball,players,people,way,self.shots.done,stop)
+        owner = getattr(sample,'owner',-1)
+        self.weak.observe(now,ball,players,people,way,self.shots.done,stop,owner)
+        self.exposures.observe(now,ball,tracked,people,way,owner,stop)
 
     def follow_story(self,now,stop):
         """Where ball and players are, kept until the board shows whether it became a goal."""

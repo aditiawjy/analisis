@@ -18,6 +18,18 @@ class ReportTests(unittest.TestCase):
         self.board = Dashboard(self.root,dict(left=0,top=0,width=802,height=454),details)
         self.root.withdraw()
 
+    def test_defense_panel(self):
+        from match_patterns import MatchPatterns
+        board = self.board
+        board.patterns = MatchPatterns()
+        board.show_defense()
+        board.patterns.exposures.samples.extend([(1,1),(2,1)])
+        board.patterns.exposures.events.append((2,1,"bebas"))
+        board.update_defense(35)
+        self.assertEqual(board.def_cells[1,60][0].cget("text"),"1")
+        self.assertEqual(board.def_cells[1,30][0].cget("text"),"\u2014")
+        board.def_panel.withdraw()
+
     def test_reports_from_the_clock_are_shown(self):
         # ReportClock keeps its reports in a deque, newest first.
         history = deque(maxlen=4)
@@ -29,6 +41,38 @@ class ReportTests(unittest.TestCase):
         self.assertIn("Kesimpulan menit",older)
         self.assertIn("Laporan ke-4.",older)
         self.assertNotIn("Laporan ke-5.",older)
+
+    def test_blinks_only_while_a_goal_may_be_coming(self):
+        from match_patterns import MatchPatterns
+        from dashboard import ALERT, CARD
+        board = self.board
+        p = board.patterns = MatchPatterns()
+        p.reset(("Merah","Putih"))
+        p.tracker.orientation.confirmed = True
+        board.names = {"Merah":"NOR","Putih":"ARG"}
+        def colour(now):
+            board.sync_play(now)
+            return board.card.cget("bg")
+        self.assertEqual(colour(9),CARD)
+        p.weak.told = 10.,1,5.
+        self.assertEqual([colour(10+i/4) for i in range(5)],[ALERT,CARD]*2+[ALERT])
+        self.assertEqual(board.now_title.cget("text"),"BAHAYA!  ARG MENGANCAM")
+        colour(12.4)
+        self.assertEqual(colour(16),ALERT)              # seen until 12.5 at the latest, and four seconds more
+        self.assertEqual(colour(17),CARD)
+        self.assertNotIn("MENGANCAM",board.now_title.cget("text"))
+        # A weak keeper is a signal too, but not a danger of this moment.
+        p.weak.news = 20.,0,"kiper","2 gol dari 2 tembakan ke kiper"
+        self.assertEqual([colour(20+i/4) for i in range(3)],[CARD]*3)
+        p.weak.through = 40.,0,1
+        self.assertEqual(colour(40),ALERT)
+        self.assertEqual(board.now_title.cget("text"),"BAHAYA!  NOR MENGANCAM")
+        p.paused = "Dugaan replay"
+        self.assertEqual(colour(40.5),CARD)
+        p.paused = ""
+        self.assertEqual(colour(41),ALERT)
+        board.show_problem("VIDEO TIDAK BISA DIBACA","")
+        self.assertEqual(board.card.cget("bg"),CARD)
 
     def test_compact_monitor(self):
         from match_patterns import MatchPatterns
@@ -162,24 +206,26 @@ class ReportTests(unittest.TestCase):
                      "Gabungan","Pemain masuk kotak","Lari maju"):
             self.assertIn(text,full)
 
-    def test_nothing_else_stands_under_the_video(self):
-        below = self.root.pack_slaves()
-        self.assertEqual(below[-1],self.board.preview)
-        bottom = [w for w in below if w.pack_info()["side"]=="bottom"]
-        self.assertEqual(len(bottom),4)             # buttons, one line, players in form, the table
-
-    def test_no_short_time_windows_on_the_main_screen(self):
-        def texts(widget):
-            if widget is self.board.details:
-                return
-            if "text" in widget.keys():
-                yield widget.cget("text")
-            for child in widget.winfo_children():
-                yield from texts(child)
+    def test_defense_always_directly_under_preview(self):
         self.show()
-        shown = "\n".join(texts(self.root))
-        for text in ("30 detik","60 detik","1 menit","30 d","60 d"):
-            self.assertNotIn(text,shown)
+        below = self.root.pack_slaves()
+        self.assertEqual(below[-2:],[self.board.def_strip,self.board.preview])
+        self.assertEqual(self.board.def_strip.pack_info()["side"],"bottom")
+        for seconds in (30,60):
+            line = self.board.def_lines[seconds]
+            self.assertIn(f"Bek {seconds} d",line.cget("text"))
+            self.assertIn("Data kurang",line.cget("text"))
+        self.assertIsNone(getattr(self.board,"def_panel",None))
+
+    def test_warning_visible_without_popup(self):
+        self.show()
+        p = self.board.patterns
+        p.exposures.samples.extend([(1,1),(2,1),(40,1),(41,1)])
+        p.exposures.breaches.extend([(2,1,1,"bebas"),(40,1,2,"ruang")])
+        self.board.update_numbers(42)
+        self.assertIn("MUDAH DITEMBUS (2x)",self.board.def_lines[60].cget("text"))
+        self.assertIn("Ada celah",self.board.def_lines[30].cget("text"))
+        self.assertNotIn("MUDAH DITEMBUS",self.board.form.cget("text"))
 
     def test_table_fits_the_narrowest_window(self):
         self.show()

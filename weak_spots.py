@@ -48,6 +48,7 @@ class WeakSpots:
         self.goals = []         # time, team that conceded
         self.history = deque()  # time, signs of a, signs of b; as shown then
         self.beaten = []        # time, team whose defenders were left behind
+        self.last_space = {}
         self.told = None        # when an attacker had room, his team, metres
         self.through = None     # when an attacker got through, his team, defenders left
         self.race = None        # when the defence was outrun, the attacking team, defenders left
@@ -79,13 +80,15 @@ class WeakSpots:
             self.attacks.append((self.rows[0][0],self.team,float(median(rooms))))
         self.clear()
 
-    def observe(self,now,ball,players,people,direction,shots=(),stop=False):
+    def observe(self,now,ball,players,people,direction,shots=(),stop=False,owner=None):
         """ball, players (team, x, y) and people (x, y) are in metres.
 
         people are all persons seen, also those of an unknown team: a marker
         easily gets no colour. shots is ShotTracker.done.
         """
         new,self.count = shots[self.count:],len(shots)
+        if stop or not direction or new or (self.told and owner is not None and owner!=self.told[1]):
+            self.told = None
         if new and self.rows:
             self.close(new[-1][0]+.1)       # the flight of the ball says nothing about marking
         if new:
@@ -100,6 +103,9 @@ class WeakSpots:
         team = 0 if relative(ball[0],direction)<52.5 else 1
         way = direction if team==0 else -direction
         depth = relative(ball[0],way)
+        lane = abs(ball[1]-34)<=min(16,.85*depth) and hypot(depth,ball[1]-34)<=24
+        if not lane:
+            self.told = None
         # Before the count of people: on a break the camera shows only five to seven.
         self.outrun(now,team,depth,ball,players,people,way)
         self.left_behind(now,team,depth,ball,players,people,way)
@@ -115,10 +121,11 @@ class WeakSpots:
                     if all(hypot(x-u,y-v)>.8 for u,v in mates)),default=9.)
         self.rows.append((now,depth,room))
         last = [row for row in self.rows if now-row[0]<=.8]
-        if (mates and len(last)>=4 and now-last[0][0]>=.5 and all(d<=25 and r>=ALONE for _,d,r in last)
+        if (lane and owner in (None,1-team) and mates and len(last)>=4 and now-last[0][0]>=.5 and all(d<=25 and r>=ALONE for _,d,r in last)
                 and min(hypot(x-ball[0],y-ball[1]) for x,y in mates)<=2):
-            if not self.told or now-self.told[0]>6:
+            if now-self.last_space.get(team,float('-inf'))>6:
                 self.fire(now,SPACE,team,min(r for *_,r in last),depth,ball,players,way)
+            self.last_space[team] = now
             self.told = now,1-team,min(r for *_,r in last)
 
     def outrun(self,now,team,depth,ball,players,people,way):
@@ -286,12 +293,18 @@ def signal_text(kind,team,value,names):
     return f"{title}:  {value}"
 
 
+def goal_near(weak,now):
+    """The danger of this moment: its kind, the attacking team and the value, or None. The most urgent one comes first."""
+    return next(((kind,*row[1:3]) for kind,row in ((BEHIND,weak.through),(OUTRUN,weak.race),(SPACE,weak.told))
+                 if row and 0<=now-row[0]<=2.5),None)
+
+
 def live_signal(weak,names,now,playing):
-    """The signal to show now, or nothing. The most urgent one comes first."""
-    if playing:
-        for kind,row in ((BEHIND,weak.through),(OUTRUN,weak.race),(SPACE,weak.told)):
-            if row and 0<=now-row[0]<=2.5:
-                return signal_text(kind,1-row[1],row[2],names)
+    """The signal to show now, or nothing."""
+    near = goal_near(weak,now) if playing else None
+    if near:
+        kind,team,value = near
+        return signal_text(kind,1-team,value,names)
     if weak.news and 0<=now-weak.news[0]<=SHOWN:
         _,team,sign,reason = weak.news
         return signal_text(sign+"!",team,reason,names)

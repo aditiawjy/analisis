@@ -1,5 +1,6 @@
 import unittest
 from types import SimpleNamespace as NS
+from unittest.mock import patch
 
 from match_patterns import MatchPatterns
 from pitch_mapper import Projection
@@ -88,7 +89,7 @@ class ResultTests(unittest.TestCase):
                 self.r = ShotResults()
                 self.assertEqual(self.play(**case),"tak_jelas")
 
-    def restart(self,laid,held=(),pause=(3.,18.),wait=0.,corner=None,key="a"):
+    def restart(self,laid,held=(),pause=(3.,18.),wait=0.,corner=None,key="a",falls=()):
         """A shot that is lost from sight, a replay, and then the ball at these places; seconds after the shot."""
         t,shots = 10.,[(10.,key,12.)]
         while t<60:
@@ -96,6 +97,9 @@ class ResultTests(unittest.TestCase):
             p = laid[i] if 0<=i<len(laid) else (8,41) if t==10 else None
             stop = pause[0]<t-10<=pause[1]
             self.r.observe(t,p and (105-p[0] if key=="a" else p[0],p[1]),i in held,shots,1,stop)
+            for after,side in falls:
+                if round(t-10,1)==after:
+                    self.r.fell(t,side)
             if corner and round(t-10,1)==corner[0]:
                 self.r.corner(t,corner[1],t)
             t = round(t+.2,1)
@@ -118,6 +122,21 @@ class ResultTests(unittest.TestCase):
             with self.subTest(name):
                 self.r = ShotResults()
                 self.assertEqual(self.restart(**case),kind)
+
+    def test_a_corner_after_the_keeper_dived_is_a_parry(self):
+        """TOT - LIV, 19:15: he tipped the ball wide, and it was lost from sight on the way."""
+        down = [(1.2,1),(1.4,1),(1.6,1)]
+        for falls,kind in ((down,"ditepis"),(down[:1],"mental"),([(t,-1) for t,_ in down],"mental"),
+                           ([(t+5,1) for t,_ in down],"mental")):
+            self.r = ShotResults()
+            self.assertEqual(self.restart([],corner=(20.,"a"),falls=falls),kind)
+        for touched,falls,kind in ((True,down[:1],"ditepis"),(True,[],"mental")):
+            self.r = ShotResults()
+            with patch.object(self.r,"observe",side_effect=lambda t,p,held,*rest,r=self.r.observe:
+                              r(t,(104,34) if t==11. else p,held or touched and t==11.,*rest)):
+                self.assertEqual(self.restart([],corner=(20.,"a"),falls=falls),kind)
+        self.r = ShotResults()
+        self.assertEqual(self.restart([],falls=down),"tak_jelas")       # without the corner nobody knows
 
     def test_one_picture_is_no_break(self):
         shots = [(10.,"a",12.)]

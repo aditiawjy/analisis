@@ -5,9 +5,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from cek_peluang import by_signal, signal_report
+from cek_peluang import by_shot, by_signal, shot_report, signal_report
 from monitor_video import AnalysisLogger
-from signal_log import NO, UNKNOWN, YES, SignalWatch
+from goal_pattern import GoalStory
+from signal_log import NO, SHOT_FIELDS, UNKNOWN, YES, ShotWatch, SignalWatch
 from weak_spots import BEHIND, OUTRUN, WeakSpots
 
 
@@ -114,6 +115,66 @@ class SignalWatchTests(unittest.TestCase):
         self.assertIn("Gol yang didahului sinyal: 1 dari 1",text)
         self.assertIn("Belum bisa disimpulkan",text)
         self.assertIn("Belum ada data",signal_report([],0))
+
+
+class ShotWatchTests(unittest.TestCase):
+    def setUp(self):
+        self.p = SimpleNamespace(tracker=SimpleNamespace(teams=("Biru","Merah")),story=GoalStory())
+        self.board,self.watch = Board(),ShotWatch()
+
+    def shot(self,t,key="a",line=20.):
+        self.p.story.done[t,key] = dict(jenis="LEWAT TENGAH",sisi="tengah",garis_bek=line)     # as from an older version
+        self.poll(t+2)
+
+    def poll(self,now,goal=None,match=1):
+        self.watch.poll(self.p,self.board,goal,now,match)
+
+    def goal(self,now,t,key="a",tim="a"):
+        self.board.score = (1,0)
+        self.p.story.goals.append((t,key,self.p.story.done.get((t,key))))
+        self.poll(now,dict(detik_sebelum_papan=now-t,tim=tim,skor="1-0"))
+
+    def results(self):
+        return [r["jadi_gol"] for r in self.watch.rows]
+
+    def test_only_the_shot_that_went_in(self):
+        self.shot(100.)
+        self.shot(104.,line=12.)
+        self.shot(106.,"b")
+        self.goal(140.,104.)
+        self.assertEqual(self.results(),["",YES,""])
+        self.poll(260.)
+        self.assertEqual(self.results(),[NO,YES,NO])
+        self.assertEqual([r["tim"] for r in self.watch.rows],["ARG","ARG","ESP"])
+
+    def test_goal_whose_shot_was_noted_with_the_board(self):
+        self.p.story.done[100.,"a"] = dict(jenis="UMPAN SILANG",sisi="kiri",garis_bek=9.)
+        self.goal(145.,100.)
+        self.assertEqual(self.results(),[YES])
+
+    def test_unknown_when_nobody_can_tell(self):
+        self.shot(100.)
+        self.goal(140.,100.,tim="")
+        self.shot(200.)
+        self.p.story = GoalStory()              # teams recognised again
+        self.poll(210.)
+        self.assertEqual(self.results(),[UNKNOWN,UNKNOWN])
+        self.p.story.done[100.,"a"] = dict(jenis="LEWAT TENGAH",sisi="tengah")     # from before a restart
+        self.poll(211.)
+        self.assertEqual(len(self.watch.rows),2)
+
+    def test_file_and_report(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with AnalysisLogger(str(Path(folder)/"x.csv")) as logger:
+                self.shot(100.)
+                self.shot(104.,line=12.)
+                self.goal(140.,104.)
+                self.poll(260.)
+                logger.write_signals(self.watch,"tembakan",SHOT_FIELDS)
+            text = shot_report(by_shot(folder))
+        self.assertRegex(text,r"garis bek saat tembakan \(m\) +12\.0 \(1\) +20\.0 \(1\)")
+        self.assertIn("baru 1 gol",text)
+        self.assertIn("Belum ada data",shot_report([]))
 
 
 if __name__ == "__main__":

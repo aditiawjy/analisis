@@ -33,6 +33,7 @@ RUNNING = 12.       # seconds of play without a break after which the shot is hi
 HALT = 3.           # seconds that play stands still before it counts as a break; one picture is no break
 LYING = 1.          # seconds the ball lies in the goal area before a goal kick
 AREA = 3.5,7.5,10.5 # metres from the goal line, and beside the middle, where it is laid for one
+DOWN = 2.5          # seconds after the shot in which a keeper who went to ground did so for it
 TOUCH = 2.          # seconds after the shot in which the keeper stops it
 AWAY = 20.          # metres from the goal line; seen out there the ball is in play again
 CLEARED = 25.       # metres per second at most from the keeper to there, or it is a wrong find
@@ -50,6 +51,8 @@ class ShotResults:
         self.path = deque()      # time, ball in metres
         self.hands = deque()     # times at which the ball was at the keeper's body
         self.released = deque()  # times at which it was there or just next to him
+        self.falls = deque()     # times at which a keeper lay near his goal, and its side
+        self.reached = False     # whether the ball was at the keeper's body after the unclear shot
         self.pending = None      # an unclear shot whose restart may tell: (time, team), side
         self.broke = False       # whether play has stood still after it
         self.halted = None       # since when it stands still now
@@ -109,6 +112,7 @@ class ShotResults:
                 self.results[shot] = self.judge(shot[0],side)
                 self.told = now,shot[1],self.results[shot]
             if self.results[shot]=="tak_jelas":
+                self.reached = any(shot[0]<=t<=shot[0]+DOWN for t in self.hands)
                 self.pending,self.broke,self.halted,self.last,self.played,self.laid = (shot,side),False,None,(now,None),0.,[]
 
     def restart(self,now,point,held,stop):
@@ -145,11 +149,23 @@ class ShotResults:
                         and 2*sum(row[3] for row in self.laid)<len(self.laid)):
                     self.settle("melenceng",now)
 
+    def fell(self,now,side):
+        """The keeper is stretched out near the goal on this side."""
+        self.falls.append((now,side))
+        while now-self.falls[0][0]>RESTART+DOWN:
+            self.falls.popleft()
+
     def corner(self,t,key,now):
-        """A corner for the side that shot: the ball was turned away, nobody saw by whom."""
+        """A corner for the side that shot: the ball was turned away.
+
+        By the keeper if he dived for it; otherwise nobody saw by whom.
+        """
         if (self.pending and self.pending[0][1]==key and self.results.get(self.pending[0])=="tak_jelas"
                 and 0<t-self.pending[0][0]<=RESTART):
-            self.settle("mental",now)
+            (start,_),side = self.pending
+            # One picture of him on the ground is not enough by itself.
+            down = sum(start<=at<=start+DOWN and s==side for at,s in self.falls)
+            self.settle("ditepis" if down and down+self.reached>=2 else "mental",now)
 
     def settle(self,kind,now):
         shot,self.pending = self.pending[0],None

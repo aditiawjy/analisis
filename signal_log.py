@@ -1,10 +1,14 @@
 """Write every signal down with whether that team then scored, to find out what the signals are worth."""
 import time
 
+from goal_pattern import FIELDS as STORY_FIELDS
+
 BEFORE,LATE = 12.,3.    # a goal belongs to signals from this long before it; its moment is an estimate, so also just after
 WAIT = 150.             # the board changes after the celebration and replays, at most this much later
 FIELDS = ["waktu","laga","menit","skor","sinyal","tim","warna","orang_di_depan","jarak_gawang","teman_ikut",
           "jadi_gol","detik_ke_gol","skor_gol"]
+SHOT_FIELDS = ["waktu","laga","menit","skor","tim","warna",*STORY_FIELDS,"jadi_gol","skor_gol"]
+NEW = 20.               # seconds; an older shot comes from before a restart
 YES,NO,UNKNOWN = "ya","tidak","tidak diketahui"
 
 
@@ -61,3 +65,60 @@ class SignalWatch:
                 known = score and board.score and sum(board.score)-sum(score)==goals
                 self.settle(entry,NO if known else UNKNOWN)
         return self.changed
+
+
+class ShotWatch(SignalWatch):
+    """Every shot with what the defenders did before it, so goals can be compared with the other shots."""
+    def __init__(self):
+        super().__init__()
+        self.story = None
+        self.seen = set()       # time and team of the shots written down
+        self.last = None        # the newest goal of GoalStory
+
+    def poll(self,patterns,board,goal,now,match):
+        story = patterns.story
+        if self.match!=match or self.story is not story:
+            for entry in list(self.open):       # a goal could no longer be linked to it
+                self.settle(entry,UNKNOWN)
+            self.match,self.story,self.last = match,story,None
+            self.seen = set()
+        told = story.goals[-1] if goal and story.goals and story.goals[-1] is not self.last else None
+        self.last = story.goals[-1] if story.goals else None
+        scored = told[:2] if told and goal["tim"]==told[1] else None
+        teams,names = patterns.tracker.teams,board.display_names()
+        order = board.team_order(patterns) if teams else None
+        for (t,key),found in list(story.done.items()):
+            if (t,key) in self.seen or not found or not teams or now-t>NEW and (t,key)!=scored:
+                continue
+            self.seen.add((t,key))
+            team = "ab".index(key)
+            side = None if not order else team if order==1 else 1-team
+            row = dict.fromkeys(SHOT_FIELDS,"")
+            row.update(waktu=time.strftime("%H:%M:%S",time.localtime(time.time()-(now-t))),laga=match,menit=board.shown_clock(),
+                       skor="-".join(map(str,board.score)) if board.score else "",
+                       tim="" if side is None else names[side] or "",warna=teams[team])
+            self.tell(row,found)
+            self.rows.append(row)
+            self.open.append([t,row,board.score and tuple(board.score),0,key])
+            self.changed = True
+        if goal:
+            moment = now-goal["detik_sebelum_papan"]
+            for entry in list(self.open):
+                t,row,_,_,key = entry
+                entry[3] += 1
+                if (t,key)==scored:
+                    self.tell(row,story.done.get(scored))       # it may have been told better at the goal
+                    row["skor_gol"] = goal["skor"]
+                    self.settle(entry,YES)
+                elif not scored and -LATE<=moment-t<=BEFORE:
+                    self.settle(entry,UNKNOWN)
+        for entry in list(self.open):
+            t,_,score,goals,_ = entry
+            if now-t>WAIT:
+                known = score and board.score and sum(board.score)-sum(score)==goals
+                self.settle(entry,NO if known else UNKNOWN)
+        return self.changed
+
+    @staticmethod
+    def tell(row,story):
+        row.update({k:"" if story.get(k) is None else story[k] for k in STORY_FIELDS} if story else {})
