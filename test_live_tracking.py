@@ -181,6 +181,25 @@ class LiveTrackingTests(unittest.TestCase):
         check.scores = lambda source,spots:[.7 if (x,y)==(201,150) else .1 for x,y in spots]
         self.assertEqual(check.near_track(image,(200,150)),[(201,150,.81)])
 
+    def test_half_hidden_ball_is_kept_only_where_it_is_expected(self):
+        image = np.full((360,640,3),(54,115,43),np.uint8)
+        cv2.circle(image,(200,150),2,(175,175,175),-1)
+        check = BallCheck.__new__(BallCheck)
+        check.scores = lambda source,spots:[0.]*len(spots)
+        self.assertEqual(check.near_track(image,(203,151)),[(200,150,.81)])
+        self.assertEqual(check.sweep(image),[])                         # elsewhere it has to be clear
+        self.assertEqual(check.at_feet(image,[(200,138,12,26,.9)]),[])
+        check.scores = lambda source,spots:[-.2]*len(spots)
+        self.assertEqual(check.near_track(image,(203,151)),[])
+
+    def test_clear_ball_goes_before_a_half_hidden_one(self):
+        image = np.full((360,640,3),(54,115,43),np.uint8)
+        cv2.circle(image,(200,150),2,(175,175,175),-1)
+        cv2.circle(image,(214,150),2,(175,175,175),-1)
+        check = BallCheck.__new__(BallCheck)
+        check.scores = lambda source,spots:[.5 if x>207 else 0. for x,y in spots]
+        self.assertEqual(check.near_track(image,(200,150)),[(214,150,.82)])
+
     def test_far_touchline_player_requires_turf(self):
         from vision_yolo import people
         image = np.full((360,640,3),(54,115,43),np.uint8)

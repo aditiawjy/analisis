@@ -376,6 +376,32 @@ class MatchTests(unittest.TestCase):
         self.assertEqual(o.said,{"pojok":said(3,1,5.,"70"),"tembakan":said(4,1,-20.,"61")})
 
 
+class LastMinutesTests(unittest.TestCase):
+    """NED - MAR, 88th minute: the game showed 5 - 0 shots for the last minutes, not for the match."""
+    def panel(self):
+        o = O.OfficialStats()
+        o.said = {"penguasaan":O.Said(61,38,100.,"88"),"tembakan":O.Said(5,0,100.,"88"),"operan":O.Said(88,111,50.,"77")}
+        return o
+
+    def test_a_panel_that_misses_shots_is_dropped_with_its_possession(self):
+        o = self.panel()
+        self.assertEqual(o.refute([(10.,1),(20.,1),(30.,0)]),["penguasaan","tembakan"])
+        self.assertEqual(list(o.said),["operan"])
+        self.assertEqual(o.refute([(10.,1),(20.,1)]),[])
+
+    def test_one_shot_too_many_or_later_ones_prove_nothing(self):
+        o = self.panel()
+        self.assertEqual(o.refute([(10.,1),(101.,1),(102.,1)]+[(t,0) for t in range(6)]),[])
+        self.assertEqual(len(o.said),3)
+
+    def test_sides_follow_the_scoreboard(self):
+        for order,left in ((1,3),(-1,1),(None,3)):
+            board = NS(official=self.panel(),team_order=lambda p:order)
+            shots = NS(shots=NS(done=[(10.,"a",9.),(20.,"a",9.),(30.,"a",9.)]))      # team a shot three times
+            ScoreTracker.check_official(board,shots)
+            self.assertEqual(len(board.official.said),left)
+
+
 class ProgramTests(unittest.TestCase):
     def test_only_another_match_ends_them(self):
         b = ScoreTracker()

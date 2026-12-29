@@ -17,6 +17,12 @@ class WarningTests(unittest.TestCase):
         self.fill(30)
         self.assertEqual(diagnose(self.p,30),"")
 
+    def test_slow_reading(self):
+        self.p.quality.extend((i*.24,True,True,False,"") for i in range(126))
+        self.assertIn("Pembacaan lambat",diagnose(self.p,30))
+        self.p.tracker.orientation.conflict = True      # what the user can settle at once comes first
+        self.assertIn("sisi gawang",diagnose(self.p,30))
+
     def test_frozen_video(self):
         self.fill(20)
         self.fill(10,False,False,"Gambar diam",20)

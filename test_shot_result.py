@@ -113,6 +113,8 @@ class ResultTests(unittest.TestCase):
                      in_his_arms=(dict(laid=kick,held=range(12)),"tak_jelas"),
                      rolling=(dict(laid=[(4+.3*i,40) for i in range(12)]),"tak_jelas"),
                      too_short=(dict(laid=kick[:4]),"tak_jelas"),
+                     lost_for_a_moment=(dict(laid=kick[:3]+[None]*6+kick[:3]),"melenceng"),
+                     elsewhere_after_it=(dict(laid=kick[:3]+[None]*6+[(4,30)]*3),"tak_jelas"),
                      penalty=(dict(laid=[(11,34)]*12),"tak_jelas"),
                      no_break=(dict(laid=kick,pause=(0,0),wait=12),"tak_jelas"),
                      play_went_on=(dict(laid=kick,wait=14),"tak_jelas"),

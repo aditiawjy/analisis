@@ -176,6 +176,14 @@ class RecordingTests(unittest.TestCase):
         self.assertEqual(told(tape,8.2,distance=17.)["jenis"],"TEMBAKAN JAUH")
         self.assertEqual(told(play([(0,60,34),(8,93,33),(8.5,99,30),(8.7,104,30)]),8.2,distance=12.)["jenis"],"LEWAT TENGAH")
 
+    def test_the_pass_before_the_shot_is_not_the_shot(self):
+        """NED against MAR, minute 88: SIMONS plays it from 24 metres and DEPAY shoots from close."""
+        ball = [(0,60,34),(8,79,33),(8.6,87,33),(9.2,94,34),(9.6,99,34)]
+        for left in (False,True):
+            for name,kind in ((lambda t:5 if t<8.5 else 12,"LEWAT TENGAH"),(None,"TEMBAKAN JAUH")):
+                tape = play(ball,plate=name,turned=left)
+                self.assertEqual(told(tape,9.2,distance=11.,direction=-1 if left else 1)["jenis"],kind)
+
     def test_cross_still_on_its_way(self):
         """LEV against INT, minute 58: the goal was counted as a shot in the middle of the cross."""
         tape = play([(0,45,10),(6,87,3),(7,95,9),(7.8,99,30),(8.4,102,34),(10,102,34)])

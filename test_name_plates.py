@@ -67,6 +67,9 @@ class PlateTests(unittest.TestCase):
             self.assertEqual(spelled(read),(read[0],right))
         for other in ((10,"SILVA"),(12,"L. MODRIC"),(9,"BAREY"),(9,"HAALAND"),(7,"B. SAKA"),None):
             self.assertEqual(spelled(other),other)
+        for read,right in (((20,"GANGELO"),"CANCELO"),((23,"DUIKY"),"DJIKU"),((3,"QOCI"),"ODOI"),
+                           ((21,"AOU"),"ADLI"),((17,"BUND"),"BLIND"),((4,"VAN DUK"),"VAN DIJK")):
+            self.assertEqual(spelled(read),(read[0],right))     # POR - GHA and NED - MAR, letters of the same shape
         names = [(n,name) for n,all_ in spellings().items() for name in all_]
         self.assertGreater(len(names),70)
         self.assertEqual([spelled(p) for p in names],names)

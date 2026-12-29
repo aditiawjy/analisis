@@ -6,7 +6,7 @@ import time
 
 import cv2
 import numpy as np
-from goal_chance import fading_text, prediction_text, stalled_text
+from goal_chance import fading_text, goalless_text, headline, prediction_text, sides_text, stalled_text
 from defense_tracker import attack_text
 from peringatan import Warning as Advice, diagnose
 from player_tracker import visible_motion
@@ -14,7 +14,7 @@ from chance_tracker import chance_text
 from pace import pace_text
 from support import support_text
 from situasi import Situation, openness_text, plain, read as read_situation
-from player_form import deeds_list, deeds_text, player_text
+from player_form import GOOD, POOR, comma, deeds_list, deeds_text, player_text, reasons
 from shot_result import result_text
 from attack_grade import attack_grade_text, quality_text
 from keeper_grade import keeper_text
@@ -312,6 +312,8 @@ def form_text(standouts,names,short=False):
     return "\n".join(lines)
 
 
+SQUAD = 16          # eleven and the substitutes a match can see
+
 # Column titles of the table under the video: in full, and for a narrow window.
 TITLES = {False:("Tim dan arah","Masuk kotak","Tembakan (tepat)","Interception","Tangkap / tepis","Pojok"),
           True:("Tim dan arah","Masuk kotak","Tembakan","Interception","Kiper","Pojok")}
@@ -360,7 +362,9 @@ class Dashboard:
         self.advice = Advice()
         self.covered = False
         self.warning = label(root,"",13,GOLD,True,anchor="w",justify="left")
+        self.next_goal = label(root,"",19,GOLD,True,anchor="w")
         self.head = label(root,"",15,TEXT,True,anchor="w",justify="left")
+        self.next_goal.pack(fill="x",padx=16)
         self.head.pack(fill="x", padx=16)
         self.hint = label(root, "Laporan 15 detik pertama sedang dikumpulkan.", 13, MUTED, anchor="w",justify="left",height=2)
         self.hint.pack(fill="x", padx=16, pady=(1, 9))
@@ -429,6 +433,7 @@ class Dashboard:
             line.pack(fill="x",padx=8,pady=1)
             self.def_lines[seconds] = line
         self.moves = None
+        self.list_panel = None          # the window with all players, once it was opened
         self.preview = tk.Label(root, bg="#080f19", bd=0, highlightthickness=0)
         self.preview.pack(fill="both",expand=True,padx=16)
         self.blocked = False
@@ -450,8 +455,10 @@ class Dashboard:
         button(self.controls,"Balik babak",swap)
         button(self.controls,"Kenali ulang",reset)
         button(self.controls,"Detail",self.details.deiconify)
-        button(self.controls,"Bek (P)",self.show_defense)
+        button(self.controls,"Bek",self.show_defense)
         self.root.bind("<KeyPress-p>",lambda _:self.show_defense())
+        button(self.controls,"Pemain",self.show_players)
+        self.root.bind("<KeyPress-n>",lambda _:self.show_players())
         self.profile = tk.StringVar(self.root,camera_choice(CAMERA_FILE))
         def change_profile(value,save=True):
             if save:
@@ -473,7 +480,8 @@ class Dashboard:
         menu.pack(side="left")
         for widget in self.controls.winfo_children():
             if isinstance(widget,tk.Button):
-                widget.config(padx=4)
+                widget.config(padx=3)
+                widget.pack_configure(padx=(0,4))
 
     def overlaps(self):
         a = self.area
@@ -491,6 +499,7 @@ class Dashboard:
         latest = history[0] if history else {}
         self.pace.config(text=pace_text(latest),
                          fg={"CEPAT":MINT,"SEDANG":GOLD,"LAMBAT":"#ff8894"}.get(latest.get("tempo_laga"),MUTED))
+        self.next_goal.config(text="" if self.blocked or not latest else headline(latest) or "PELUANG GOL:  menunggu menit laga terbaca")
         if self.blocked:
             return
         if not history:
@@ -508,11 +517,13 @@ class Dashboard:
         if minute:
             lines.insert(0,"Ringkasan 1 menit:  "+minute.split("\n")[-1].split(" | ")[0])
         if prediction_text(row.get("menit")):
-            lines.insert(0,prediction_text(row["menit"]))
+            lines[:0] = filter(None,(prediction_text(row["menit"]),sides_text(row)))
         if stalled_text(history):
             lines.insert(0,stalled_text(history))
         if fading_text(row):
             lines.insert(0,fading_text(row))
+        if goalless_text(row):
+            lines.insert(0,goalless_text(row))
         self.stats.config(text="\n".join(lines))
 
     def refresh(self, tempo, now):
@@ -723,21 +734,79 @@ class Dashboard:
             self.def_verdict.pack(pady=(6,0))
             self.def_note = label(panel,"",13,GOLD)
             self.def_note.pack(pady=(4,12))
-            panel.update_idletasks()
-            width,height = panel.winfo_reqwidth(),panel.winfo_reqheight()
-            # Keep the panel on the monitor side of the capture area.
-            x = max(0,min(self.root.winfo_rootx(),panel.winfo_screenwidth()-width-12))
-            y = max(32,min(self.root.winfo_rooty()+50,panel.winfo_screenheight()-height-60))
-            area = self.area
-            if x+width>area["left"] and x<area["left"]+area["width"]:
-                if area["left"]>=width+16:
-                    x = area["left"]-width-16
-                elif area["left"]+area["width"]+width+16<=panel.winfo_screenwidth():
-                    x = area["left"]+area["width"]+8
-            panel.geometry(f"+{x}+{y}")
+            self.place_panel(panel)
         self.def_panel.deiconify()
         self.def_panel.lift()
         self.update_defense(time.monotonic())
+
+    def place_panel(self,panel):
+        """Keep a panel on the monitor side of the capture area."""
+        panel.update_idletasks()
+        width,height = panel.winfo_reqwidth(),panel.winfo_reqheight()
+        x = max(0,min(self.root.winfo_rootx(),panel.winfo_screenwidth()-width-12))
+        y = max(32,min(self.root.winfo_rooty()+50,panel.winfo_screenheight()-height-60))
+        area = self.area
+        if x+width>area["left"] and x<area["left"]+area["width"]:
+            if area["left"]>=width+16:
+                x = area["left"]-width-16
+            elif area["left"]+area["width"]+width+16<=panel.winfo_screenwidth():
+                x = area["left"]+area["width"]+8
+        panel.geometry(f"+{x}+{y}")
+
+    def show_players(self):
+        """Everybody whose name came up, with his mark."""
+        if self.list_panel is None:
+            panel = self.list_panel = tk.Toplevel(self.root,bg=BG)
+            panel.title("Pemain dan nilainya")
+            panel.protocol("WM_DELETE_WINDOW",panel.withdraw)
+            grid = tk.Frame(panel,bg=CARD,padx=12,pady=8)
+            grid.pack(padx=12,pady=(12,6))
+            self.list_names,self.list_cells = [],[]
+            for i,color in enumerate(("#50f5eb","#ffcb4a")):
+                side = tk.Frame(grid,bg=CARD)
+                side.grid(row=0,column=i,sticky="n",padx=(0,14) if not i else 0)
+                name = label(side,"",16,color,True,anchor="w")
+                name.grid(row=0,column=0,columnspan=3,sticky="w",pady=(0,3))
+                self.list_names.append(name)
+                rows = []
+                for row in range(1,SQUAD+1):
+                    # Fixed widths: the window must not jump while names come and go.
+                    cells = [label(side,"",13,TEXT,True,anchor="w",width=21),label(side,"",15,TEXT,True,anchor="e",width=4),
+                             label(side,"",12,MUTED,anchor="w",width=37)]
+                    for column,cell in enumerate(cells):
+                        cell.grid(row=row,column=column,sticky="w",padx=(0,8))
+                    rows.append(cells)
+                self.list_cells.append(rows)
+            self.list_note = label(panel,"",13,MUTED,justify="left",wraplength=700)
+            self.list_note.pack(padx=12,pady=(0,10))
+            self.place_panel(panel)
+        self.list_panel.deiconify()
+        self.list_panel.lift()
+        self.update_players()
+
+    def update_players(self):
+        p = self.patterns
+        everybody = p.form.roster(p.results.results)
+        now_up = {i for i in p.form.shown if i is not None}
+        for i,team in enumerate(p.tracker.teams or ("Tim A","Tim B")):
+            mine = [r for r in everybody if r["team"]=="ab"[i]]
+            marks = [r["mark"] for r in mine if r["mark"] is not None]
+            self.list_names[i].config(text=self.named(team)+(f"   rata-rata {comma(sum(marks)/len(marks))}" if marks else ""))
+            for k,cells in enumerate(self.list_cells[i]):
+                r = mine[k] if k<len(mine) else None
+                if r is None:
+                    texts,colors = ("","",""),(TEXT,TEXT,MUTED)
+                else:
+                    mark = r["mark"]
+                    texts = (f"{'▸' if r['index'] in now_up else ' '} {r['number']} {r['name']}{' (K)' if r['keeper'] else ''}",
+                             "—" if mark is None else comma(mark),
+                             reasons(r["did"]) if mark is not None else "baru sebentar terlihat")
+                    colors = (TEXT,MUTED if mark is None else MINT if mark>=GOOD else "#ff8894" if mark<=POOR else TEXT,MUTED)
+                for cell,text,color in zip(cells,texts,colors):
+                    cell.config(text=text,fg=color)
+        self.list_note.config(text="Nama pemain belum terbaca. Daftar terisi saat pemain memegang bola." if not everybody else
+                              "▸ namanya sedang tampil di layar  ·  (K) kiper  ·  — belum cukup terlihat untuk dinilai\n"
+                              "Nilai dari 3 sampai 10, mulai dari 6. Ini perkiraan aplikasi, bukan nilai resmi gim.")
 
     def defense_line(self,now,seconds):
         p = self.patterns
@@ -818,6 +887,8 @@ class Dashboard:
                 cell.config(text=text)
         if now-self.form_at>=2 or now<self.form_at:
             self.form_at = now
+            if self.list_panel is not None and self.list_panel.winfo_viewable():
+                self.update_players()
             quality = quality_text(p.quality_report(now)[0],names.values())
             quality = quality.replace("PERTAHANAN:", "PERTAHANAN LAGA:")
             joined = support_text(p.support.stats(now),names.values())

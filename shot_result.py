@@ -31,6 +31,7 @@ BOX = 16.5
 RESTART = 60.       # seconds after a shot in which the restart still belongs to it
 RUNNING = 12.       # seconds of play without a break after which the shot is history
 HALT = 3.           # seconds that play stands still before it counts as a break; one picture is no break
+STILL = 3.          # seconds out of sight after which a ball on the very same spot was lying there all along
 LYING = 1.          # seconds the ball lies in the goal area before a goal kick
 AREA = 3.5,7.5,10.5 # metres from the goal line, and beside the middle, where it is laid for one
 DOWN = 2.5          # seconds after the shot in which a keeper who went to ground did so for it
@@ -126,9 +127,9 @@ class ShotResults:
         before,halt = self.last
         self.last = now,now if stop else halt
         if stop:
-            self.laid = []
             self.halted = now if self.halted is None else self.halted
             if now-self.halted>=HALT:
+                self.laid = []
                 self.broke,self.played = True,0.
         else:
             if halt is None or now-halt>1:      # a glimpse of the pitch between two replays is no play
@@ -141,7 +142,7 @@ class ShotResults:
                 if not near<=ShotTracker.depth(point[0],side)<=far or abs(point[1]-GOAL)>beside:
                     self.laid = []
                     return
-                if self.laid and hypot(point[0]-self.laid[0][1],point[1]-self.laid[0][2])>.7 or self.laid and now-self.laid[-1][0]>GAP:
+                if self.laid and hypot(point[0]-self.laid[0][1],point[1]-self.laid[0][2])>.7 or self.laid and now-self.laid[-1][0]>STILL:
                     self.laid = []
                 self.laid.append((now,*point,held))
                 # In the keeper's arms it may be just as still.

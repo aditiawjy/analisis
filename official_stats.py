@@ -405,6 +405,21 @@ class OfficialStats:
         self.said[name] = new
         return old is None or old[:2]!=new[:2]
 
+    def refute(self,shots):
+        """Drop a shots panel that cannot be about the whole match. shots: (time, 0 or 1 for the name on the board).
+
+        EA FC also shows the last minutes alone: 5 - 0 in the 88th minute of NED - MAR, after MAR had
+        shot six times. One shot too many may be a misreading of ours. The panel shares its time with
+        the possession it stood under, and that is about the same minutes.
+        """
+        said = self.said.get("tembakan")
+        if not said or all(sum(k==side and t<said.time for t,k in shots)<said[side]+2 for side in (0,1)):
+            return []
+        gone = [name for name,s in self.said.items() if s.time==said.time]
+        for name in gone:
+            del self.said[name]
+        return gone
+
     def counted(self,name,order,events,late=0.):
         """What teams a and b have by now: the game's own number and the events seen since, or None.
 

@@ -22,6 +22,7 @@ CROSS = 5.          # seconds from a cross in front of goal to the replay of the
 LAID = .6           # seconds a ball lies still before a free kick
 CORNER = 27.        # metres beside the goal; from further out it is a corner or a cross
 MOUTH = 5.          # half the goal, and room for a ball that is not quite placed right
+APART = 4.          # metres between a highlight and the ball that is seen meanwhile
 STILL = .6          # metres; a highlight seen twice this close together is no flying ball
 DART = 6.           # metres; from closer a ball that jumps to the line may be a loose one
 DIVE = 3.           # seconds from the ball in front of goal to the keeper on the ground
@@ -495,12 +496,26 @@ class ShotTracker:
             side = 1 if x>52.5 else -1
             if self.depth(x,side)<=14:
                 path = self.flight([(now,x,y)],len(self.air)-1)
-                if len(path)>=3 and self.on_target(path,side) and (best is None or len(path)>len(best[1])):
+                if len(path)>=3 and self.on_target(path,side) and not self.elsewhere(path) and (best is None or len(path)>len(best[1])):
                     best = side,path
         self.air.append((now,tuple(spots)))
         if best:
             side,path = best
             self.add(path[-1][0],side,self.distance(path[-1],side),direction)
+
+    def elsewhere(self,path):
+        """The ball itself was seen moving somewhere else during that flight.
+
+        Two specks of turf and a boot lined up like a shot while the ball was cleared:
+        GER - MEX, 90:00. A boot taken for the ball stays put, so it proves nothing.
+        """
+        seen = []
+        for t,x,y in self.path:
+            if path[-1][0]<=t<=path[0][0]:
+                _,u,v = min(path,key=lambda p:abs(p[0]-t))
+                if hypot(x-u,y-v)>APART:
+                    seen.append((x,y))
+        return len(seen)>=2 and hypot(seen[-1][0]-seen[0][0],seen[-1][1]-seen[0][1])>=2
 
     def flight(self,path,k):
         """Extend a path backwards in time as long as its speed stays even."""

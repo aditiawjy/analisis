@@ -174,6 +174,18 @@ class DangerTests(unittest.TestCase):
                 self.setUp()
                 self.assertEqual(self.fly(path),[])
 
+    def test_specks_in_a_line_while_the_ball_is_elsewhere(self):
+        flight = [(84,34.),(89,33.),(94,32.),(99,31.)]
+        for name,balls,expected in (("bola dihalau",[(90,23.),(89,29.),(88,32.),(87,35.)],[]),
+                                    ("sepatu yang diam",[(90,23.)]*4,[("a",21)]),
+                                    ("bola itu sendiri",flight,[("a",21)])):
+            with self.subTest(name):
+                self.setUp()
+                for i,(spot,ball) in enumerate(zip(flight,balls)):
+                    self.s.observe(10+i/6,ball,None,1)
+                    self.s.flying(10+i/6,[spot],1)
+                self.assertEqual(self.shots(),expected)
+
     def test_ball_laid_for_a_goal_kick_is_no_flight(self):
         # The penalty spot, the ball and a speck beside the post, on one line.
         spots = [[(11.22,33.88)],[(11.22,33.88),(4.92,30.75)],[(11.22,33.88),(4.92,30.75)],

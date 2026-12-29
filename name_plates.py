@@ -32,6 +32,8 @@ CLOSE = .85         # likeness of the number then, once it is clear that the pla
 READ = 3,8,20,60    # Tesseract reads the plate after it was seen this often
 INK = (.35,.45,0),(.25,.75,.5)      # where ink begins and how soft its edge is, and sharpening; used in turn, as each fails on other letters
 SPELLING = Path(__file__).with_name("nama_pemain.txt")      # names as a person read them
+ALIKE = str.maketrans("CDGQVWYJ","OOOOUUUI")      # letters the reader takes for each other on small plates
+ALIKE_NEARLY = .8   # likeness once those count as the same
 NEARLY = .75        # likeness to one of those; KANE and MANE, both 10, reach .71
 
 
@@ -309,7 +311,13 @@ def spelled(player):
     if player is None:
         return None
     letters = lambda text:re.sub(r"[^A-Z]","",text)
-    likeness = lambda name:difflib.SequenceMatcher(None,letters(player[1]),letters(name)).ratio()
+    def likeness(name):
+        read,right = letters(player[1]),letters(name)
+        plain = difflib.SequenceMatcher(None,read,right).ratio()
+        # LI and IJ side by side look like a U.
+        outline = lambda text:re.sub("LI|IJ","U",text).translate(ALIKE)
+        shape = difflib.SequenceMatcher(None,outline(read),outline(right)).ratio()
+        return max(plain,shape if shape>=ALIKE_NEARLY else 0.)
     best = max(spellings().get(player[0],()),key=likeness,default=None)
     return (player[0],best) if best and likeness(best)>=NEARLY else player
 

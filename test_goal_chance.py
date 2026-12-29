@@ -3,23 +3,60 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from cek_peluang import by_minute, by_stall, chance_report, stall_report
-from goal_chance import another_goal, minute_of, prediction_text, stalled, stalled_text, fading, fading_text
+from cek_peluang import by_minute, by_opening, by_stall, opening_report, chance_report, stall_report
+from goal_chance import another_goal, by_side, headline, sides_text, minute_of, prediction_text, stalled, stalled_text, fading, fading_text, goalless, goalless_text
 
 
 class GoalChanceTests(unittest.TestCase):
     def test_less_time_is_less_chance(self):
         found = [another_goal(m) for m in (0,30,60,80,89)]
         self.assertEqual(found,sorted(found,reverse=True))
-        self.assertEqual((another_goal(0),another_goal(60),another_goal(60,15)),(90,54,32))
+        self.assertEqual((another_goal(0),another_goal(60),another_goal(60,15)),(91,58,32))
 
     def test_nothing_without_a_minute_or_after_the_end(self):
-        for clock in ("",None,"--:--","90:00","93:10"):
+        for clock in ("",None,"--:--","93:00","95:10"):
             self.assertEqual(prediction_text(clock),"")
         self.assertEqual(minute_of("~73:30"),73.5)
-        self.assertIn("ada gol lagi 54%, tidak ada gol 46%",prediction_text("60:00"))
+        self.assertIn("ada gol lagi 58%, tidak ada gol 42%",prediction_text("60:00"))
         self.assertIn("15 menit ke depan",prediction_text("60:00"))
         self.assertNotIn("ke depan",prediction_text("80:00"))
+
+    def test_more_shots_take_more_of_the_chance(self):
+        row = dict(menit="60:00",skor="1-0",nama_1="NED",nama_2="MAR",tim_a="NED",tembakan_a_laga=8,tembakan_b_laga=2)
+        self.assertEqual(by_side(row),[46,22])
+        self.assertEqual(headline(row),"PELUANG GOL LAGI 58%   ·   NED 46%   ·   MAR 22%")
+        self.assertIn("NED cetak gol lagi 46%, MAR 22%  (dari tembakan terbaca 8-2)",sides_text(row))
+        # Team a may be the second on the board.
+        turned = dict(row,tim_a="MAR",tembakan_a_laga=2,tembakan_b_laga=8)
+        self.assertEqual((by_side(turned),sides_text(turned)),(by_side(row),sides_text(row)))
+        one,other = by_side(dict(row,tembakan_a_laga=0,tembakan_b_laga=0))
+        self.assertEqual(one,other)
+
+    def test_no_side_without_the_names_or_shots(self):
+        row = dict(menit="60:00",skor="1-0",nama_1="NED",nama_2="MAR",tim_a="NED",tembakan_a_laga=8,tembakan_b_laga=2)
+        for change in (dict(nama_1=""),dict(skor=""),dict(tim_a="Merah"),dict(tembakan_b_laga="")):
+            self.assertIsNone(by_side({**row,**change}))
+            self.assertEqual(sides_text({**row,**change}),"")
+            self.assertEqual(headline({**row,**change}),"PELUANG GOL LAGI 58%")
+        self.assertEqual((by_side(dict(row,menit="")),headline(dict(row,menit=""))),(None,""))
+
+    def test_busy_openings_beside_quiet_ones(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with (Path(folder)/"x_15s.csv").open("w",newline="",encoding="utf-8") as file:
+                writer = csv.writer(file)
+                writer.writerow(("laga","menit","skor","tembakan_a_laga","tembakan_b_laga"))
+                for match,pace,start in ((1,.4,45),(2,0,46),(3,.4,52)):      # the third was seen too late
+                    for m in range(start,91):
+                        writer.writerow((match,f"{m}:00","1-0" if match==1 and m>=70 else "0-0",round(pace*(m-start)),0))
+            found = by_opening(folder)
+        self.assertEqual(found,{"awal babak 1":[],"awal babak 2":[(6,1,30),(0,0,30)]})
+        text = opening_report(found)
+        self.assertIn("ada gol di 1 dari 1 laga (1 gol dalam 30 menit)",text)
+        self.assertIn("Belum bisa disimpulkan",text)
+
+    def test_added_time_is_still_play(self):
+        self.assertGreater(another_goal(90),another_goal(92))
+        self.assertIn("sampai akhir laga:  ada gol lagi 8%",prediction_text("90:00"))
 
     def test_compared_with_what_happened(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -57,6 +94,41 @@ class FadingTests(unittest.TestCase):
             self.assertIsNone(fading(self.rows(**new)),new)
         self.assertIsNone(fading([]))
         self.assertEqual((fading_text({}),fading_text(dict(kendur="TIDAK"))),("",""))
+
+
+class GoallessTests(unittest.TestCase):
+    def rows(self,**new):
+        """POR - GHA 0-0: the newest report and one from 25 match minutes earlier."""
+        now = dict(laga="1",menit="41:25",skor="0-0",nama_1="POR",nama_2="GHA",tim_a="POR",
+                   tembakan_a_laga="3",tembakan_ditangkap_a_laga="0",tembakan_ditepis_a_laga="1",tembakan_melenceng_a_laga="2",
+                   tembakan_b_laga="11",tembakan_ditangkap_b_laga="3",tembakan_ditepis_b_laga="5",tembakan_melenceng_b_laga="1")
+        return [{**now,**new},dict(now,menit="16:00")]
+
+    def few(self,shots,**new):
+        return self.rows(tembakan_a_laga=shots,tembakan_ditepis_a_laga=0,tembakan_melenceng_a_laga=0,skor="0-1",**new)
+
+    def test_keeper_or_aim(self):
+        text = "POR 2 dari 3 tembakan melenceng, 1 ditahan kiper  |  GHA ditahan kiper POR, 8 dari 11 tembakan"
+        self.assertEqual(goalless(self.rows()),text)
+        self.assertEqual(goalless_text(dict(belum_gol=text)),"BELUM GOL:  "+text)
+        # Team a on the right of the board: the names follow their own numbers.
+        self.assertEqual(goalless(self.rows(nama_1="GHA",nama_2="POR")),"  |  ".join(text.split("  |  ")[::-1]))
+
+    def test_a_side_that_scored_is_left_out(self):
+        self.assertEqual(goalless(self.rows(skor="0-1")),"POR 2 dari 3 tembakan melenceng, 1 ditahan kiper")
+        self.assertEqual(goalless(self.rows(skor="1-1")),"")
+
+    def test_few_shots_count_after_twenty_minutes(self):
+        self.assertEqual(goalless(self.few(0)),"POR belum ada tembakan terbaca")
+        self.assertEqual(goalless(self.few(2)),"POR baru 2 tembakan terbaca")
+        self.assertEqual(goalless(self.few(0,menit="30:00")),"")
+        self.assertEqual(goalless(self.few(5)),"")              # most of them unclear: no reason is made up
+
+    def test_silent_when_it_cannot_be_told(self):
+        for new in (dict(skor=""),dict(tim_a="Merah"),dict(nama_2=""),dict(tembakan_ditepis_b_laga="")):
+            self.assertIsNone(goalless(self.rows(**new)),new)
+        self.assertIsNone(goalless([]))
+        self.assertEqual((goalless_text({}),goalless_text(dict(belum_gol="TIDAK"))),("",""))
 
 
 class StalledTests(unittest.TestCase):

@@ -224,6 +224,12 @@ class MarkerTracker:
         self.boxes[i] = corrected[:13]
 
 
+BLOCK = 5.          # seconds of play that count as one piece of evidence for a half
+HELD = 4            # pieces before they can hold a direction
+MIXED = 6           # pieces after which contradicting ones mean doubt
+SURE = 2.5          # how many standard errors the mean gap must be from zero
+
+
 class AttackDirection:
     """Where the teams stand decides; the goalkeeper only helps until then.
 
@@ -241,6 +247,47 @@ class AttackDirection:
         self.trust = self.contrary = 0
         self.scene = None
         self.counted = self.called = float("-inf")
+        self.half = None        # 1 or 2 by the match clock, None around half time or unknown
+        self.resumed = float("-inf")    # end of the last long interruption
+        self.checked = float("-inf")    # when the clock last confirmed the half
+        self.whole = []         # pieces of this half: seconds, and the gap summed over them
+
+    HALVES = ((60,44*60,1),(52*60,95*60,2))     # added time belongs to neither
+
+    def clock(self,seconds,seen):
+        """The match clock as read at `seen`: sides cannot change within a half."""
+        if seen<=self.checked:
+            return
+        half = next((half for start,end,half in self.HALVES if start<=seconds<=end),None)
+        self.checked = seen
+        if half and half!=self.half:
+            self.whole = []
+        self.half = half
+
+    def note_half(self,now,teams):
+        """Add the latest picture to the evidence of the whole half."""
+        if self.half and self.checked>=self.resumed and self.spread and self.spread[-1][0]==now:
+            _,dt,means = self.spread[-1]
+            if all(team in means for team in teams):
+                if not self.whole or self.whole[-1][0]>=BLOCK:
+                    self.whole.append([0.,0.])
+                self.whole[-1][0] += dt
+                self.whole[-1][1] += dt*(means[teams[1]]-means[teams[0]])
+
+    def half_says(self):
+        """1 or -1 as all of this half shows, 0 if it contradicts itself, None if unknown.
+
+        Similar shirts mix up the teams: then the gap changes sign all the time
+        and half a minute of it proves nothing.
+        """
+        gaps = [total/seconds for seconds,total in self.whole if seconds>=BLOCK]
+        if not self.half or self.checked<self.resumed or len(gaps)<HELD:
+            return None
+        mean = sum(gaps)/len(gaps)
+        error = max(10.,float(np.std(gaps,ddof=1)))/len(gaps)**.5
+        if abs(mean)>=SURE*error:
+            return 1 if mean>0 else -1
+        return 0 if len(gaps)>=MIXED else None
 
     def note_positions(self,now,points):
         groups = {}
@@ -252,6 +299,7 @@ class AttackDirection:
             # A long interruption may have been half time: decide afresh.
             self.spread.clear()
             self.settled = False
+            self.resumed = now
         if len(means)>=2:
             self.spread.append((now,min(.35,now-last),means))
         while sum(r[1] for r in self.spread)>30:
@@ -267,6 +315,17 @@ class AttackDirection:
 
     def settle(self,teams,current):
         """Decide from positions. None leaves the decision to the goalkeeper."""
+        half = self.half_says()
+        if half==0:
+            self.conflict = True
+            return current
+        if half:
+            if half!=current:
+                self.scene = None
+            self.trust,self.contrary = max(1,self.trust),0
+            self.settled = self.confirmed = True
+            self.conflict = False
+            return half
         target,seconds,gap = self.positions(teams)
         if seconds>=12 and gap>=18:
             if target!=current and self.settled and not (seconds>=24 and gap>=25):
@@ -323,6 +382,7 @@ class AttackDirection:
                 self.history.append((now,side,medians))
         if not teams:
             return current
+        self.note_half(now,teams)
         settled = self.settle(teams,current)
         if settled is not None:
             return settled
@@ -372,6 +432,7 @@ class AttackDirection:
         self.settled = False
         self.trust = self.contrary = 0
         self.scene = None
+        self.half,self.whole = None,[]
 
 
 def formation_shift(previous,current,dt):

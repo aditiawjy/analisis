@@ -22,7 +22,7 @@ from header_tracker import HeaderTracker, at_goal
 from chance_tracker import ChanceTracker
 from name_plates import NamePlates
 from support import Support
-from player_form import UNREAD, PlayerForm, deeds_list, deeds_text, player_text, sharp_list, standouts
+from player_form import UNREAD, PlayerForm, deeds_list, deeds_text, marks_list, player_text, sharp_list, standouts
 from corner_tracker import CornerTracker
 from interceptions import Interceptions
 
@@ -275,8 +275,9 @@ class MatchPatterns:
         return deeds_text(self.form.actions(self.results.results),dict(zip("ab",names)))
 
     def players_stats(self):
-        did = self.form.actions(self.results.results)
-        return {**{f"pemain_{word}_{key}":"; ".join(map(player_text,rows))
+        did,everybody = self.form.actions(self.results.results),self.form.roster(self.results.results)
+        return {**{f"pemain_nilai_{key}":marks_list(everybody,key) for key in "ab"},
+                **{f"pemain_{word}_{key}":"; ".join(map(player_text,rows))
                    for key,found in self.standouts().items() for word,rows in zip(("bagus","kurang"),found)},
                 **{f"pemain_{what}_{key}":deeds_list(did,key,what) for key in "ab" for what in ("tembakan","dipotong","memotong")},
                 **{f"pemain_tajam_{key}":sharp_list(did,key) for key in "ab"}}
@@ -316,6 +317,7 @@ class MatchPatterns:
         self.mistakes = DefenceRecord()
         self.weak = WeakSpots()
         self.exposures = DefenseWindows()
+        self.away = False           # the camera cut away, and no player was seen on the pitch since
         self.story = GoalStory()    # how the ball and both teams moved before each shot and goal
         self.board = None       # goals of a and b on the scoreboard, and the minute
         self.verdicts = ("",""),("","")     # on the attack and the defence of a and b, until now
@@ -357,6 +359,8 @@ class MatchPatterns:
         self.tracker.orientation.manual = orientation.manual
         self.tracker.orientation.confirmed = orientation.confirmed
         self.tracker.orientation.settled = orientation.settled
+        for name in ("half","resumed","checked","whole"):
+            setattr(self.tracker.orientation,name,getattr(orientation,name))
         self.possession.our_direction = side
 
     def swap(self):
@@ -489,6 +493,14 @@ class MatchPatterns:
     def follow_shots(self,touch,now,stop,cut=False):
         self.began = now if self.began is None else self.began
         sample,mode,body = self.possession.history[-1],self.tracker.orientation,self.tracker.body
+        people = getattr(body,"people",None)
+        if stop:
+            self.away = self.away or cut
+        elif self.away and people is not None and not len(people):
+            # Somebody's back before the grass is no play: ENG - AUT, 28:18, after the header of KANE.
+            stop = cut = True
+        else:
+            self.away = False
         # A shot is rare and kept for good, so wait for the settled direction.
         sure = self.tracker.teams and (mode.manual or (mode.settled and not mode.conflict))
         point = (sample.absolute,sample.lateral) if sample.seen and sample.absolute is not None else None

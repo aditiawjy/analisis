@@ -50,6 +50,45 @@ class PositionDirectionTests(unittest.TestCase):
         self.assertEqual(self.play(14,340,280),-1)
         self.assertTrue(self.d.confirmed and not self.d.conflict)
 
+    def test_a_long_replay_within_a_half_is_not_half_time(self):
+        self.d.clock(55*60,self.now)
+        self.play(60)
+        self.now += 25
+        self.play(.2)
+        self.d.clock(57*60,self.now)
+        self.assertEqual(self.play(14,340,280),1)
+        self.assertTrue(self.d.settled and not self.d.conflict)
+
+    def test_the_whole_half_can_still_correct_a_wrong_start(self):
+        self.d.clock(55*60,self.now)
+        self.play(22,340,300)
+        self.assertEqual(self.way,-1)
+        self.assertEqual(self.play(60),1)
+
+    def test_teams_that_keep_changing_places_leave_it_in_doubt(self):
+        self.d.clock(55*60,self.now)
+        for _ in range(5):
+            self.play(5,280,340)
+            self.play(5,340,280)
+        self.assertTrue(self.d.conflict)
+
+    def test_an_unread_clock_after_a_long_break_holds_nothing(self):
+        self.d.clock(40*60,self.now)
+        self.play(30)
+        self.now += 60
+        self.d.clock(40*60,1.)      # still the old reading
+        self.assertEqual(self.play(14,340,280),-1)
+
+    def test_the_other_half_starts_afresh(self):
+        self.d.clock(40*60,self.now)
+        self.play(40)
+        self.now += 30
+        self.d.clock(47*60,self.now)
+        self.assertIsNone(self.d.half)
+        self.assertEqual(self.play(14,340,280),-1)
+        self.d.clock(53*60,self.now)
+        self.assertEqual((self.d.half,self.d.whole),(2,[]))
+
     def test_level_teams_and_few_players_prove_nothing(self):
         self.play(30,300,305)
         self.play(30,players=2)

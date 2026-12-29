@@ -27,7 +27,7 @@ import ringkasan
 from chance_tracker import GoalWatch, goal_text
 from weak_spots import signal_text
 from support import support_text
-from goal_chance import another_goal, minute_of, prediction_text, stalled, stalled_text, fading, fading_text
+from goal_chance import another_goal, by_side, sides_text, minute_of, prediction_text, stalled, stalled_text, fading, fading_text, goalless, goalless_text
 from signal_log import FIELDS as SIGNAL_FIELDS, SHOT_FIELDS, ShotWatch, SignalWatch
 from attack_grade import quality_text
 from match_memory import MatchMemory
@@ -639,6 +639,11 @@ class ScoreTracker:
         self.reset()
         self.official.leave(seen)
         self.left_at = seen
+
+    def check_official(self,patterns):
+        """Leave out a panel of the game that contradicts the shots that were seen."""
+        order = self.team_order(patterns)
+        return self.official.refute([(t,"ab".index(k) if order==1 else 1-"ab".index(k)) for t,k,_ in patterns.shots.done]) if order else []
 
     def official_said(self):
         """The game's own numbers, without those that may belong to another match already on screen."""
@@ -1260,6 +1265,8 @@ class ReportClock:
                        skor="-".join(map(str,board.score)) if board and board.score else "",
                        nama_1=names[0],nama_2=names[1],
                        warna_a=row["tim_a"],warna_b=row["tim_b"])
+            if board:
+                board.check_official(self.patterns)
             row.update(official_fields(board.official_said() if board else {}))
             order,known = board.team_source(self.patterns) if board else (None,"")
             if order and board.score:
@@ -1319,11 +1326,14 @@ class ReportClock:
             row["gambar_per_detik"] = round(sum(end-15<s[0]<=end for s in self.patterns.samples)/15,1)
             chance = another_goal(minute_of(row["menit"]))
             row["peluang_gol_lagi"] = "" if chance is None else chance
+            row["peluang_gol_1"],row["peluang_gol_2"] = by_side(row) or ("","")
             why = stalled([row,*self.history])
             row["mandek_60s"] = "" if why is None else "YA" if why else "TIDAK"
             self.longer.appendleft(row)
             why = fading(self.longer)
             row["kendur"] = "" if why is None else why or "TIDAK"
+            why = goalless(self.longer)
+            row["belum_gol"] = "" if why is None else why or "TIDAK"
             self.history.appendleft(row)
             board_line = board.board_text()+"\n" if board and (board.clock or board.score or any(names)) else ""
             unsure = " (belum yakin)" if row["keyakinan"]=="RENDAH" else ""
@@ -1353,10 +1363,14 @@ class ReportClock:
                         print(f"{stamp}  {support_text(row,(row['tim_a'],row['tim_b']))}",flush=True)
                     if fading_text(row):
                         print(f"{stamp}  {fading_text(row)}",flush=True)
+                    if goalless_text(row):
+                        print(f"{stamp}  {goalless_text(row)}",flush=True)
                     if stalled_text(self.history):
                         print(f"{stamp}  {stalled_text(self.history)}",flush=True)
                     if prediction_text(row["menit"]):
                         print(f"{stamp}  {prediction_text(row['menit'])}",flush=True)
+                    if sides_text(row):
+                        print(f"{stamp}  {sides_text(row)}",flush=True)
                     print(flush=True)
                 try:
                     self.logger.write_60(summary)
@@ -2281,8 +2295,11 @@ def main():
                 if second_half and first_half_seen:
                     players[0].tracker.orientation.new_half()
                 first_half_seen = not second_half
+                players[0].tracker.orientation.clock(seconds,score_tracker.clock_seen)
             score_tracker.observe_sides(players[0],now)
             news = official.poll(name_reader)
+            gone = score_tracker.check_official(players[0]) if news else []
+            news = [name for name in news if name not in gone]
             if news:
                 print(f"{time.strftime('%H:%M:%S')}  {official.text(score_tracker.display_names(),news)}",flush=True)
             text = memory.poll(players[0],score_tracker,now)

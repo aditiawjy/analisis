@@ -102,7 +102,7 @@ def analyse(rows):
             name,_,seconds = part.rpartition(" ")
             pauses[name] = pauses.get(name,0)+(number(seconds.rstrip("d")) or 0)
     result = dict(resumed=resumed,names=names,start=rows[0]["waktu"],end=rows[-1]["waktu"],seconds=15*len(rows),
-                  runs=runs,entries=entries,attacks=attacks,shots=shots,results=results,aimed=[aimed_seen(whole,k) for k in "ab"],cuts=[cuts_seen(whole,k) for k in "ab"],said=said_by_game(whole),form=names_seen,deeds=[deeds_seen(whole,k) for k in "ab"],grades=grades,pushes=pushes,keepers=keepers_seen(whole),ways=[whole[-1].get(f"pola_tembakan_{k}") or "" for k in "ab"],moments=moments,players=players,minutes=minutes,scored=scored,swings=list(filter(None,swings)),
+                  runs=runs,entries=entries,attacks=attacks,shots=shots,results=results,aimed=[aimed_seen(whole,k) for k in "ab"],cuts=[cuts_seen(whole,k) for k in "ab"],said=said_by_game(whole),form=names_seen,marks=[marks_seen(whole,k) for k in "ab"],deeds=[deeds_seen(whole,k) for k in "ab"],grades=grades,pushes=pushes,keepers=keepers_seen(whole),ways=[whole[-1].get(f"pola_tembakan_{k}") or "" for k in "ab"],moments=moments,players=players,minutes=minutes,scored=scored,swings=list(filter(None,swings)),
                   motion=sum(motion)/len(motion) if motion else 0,
                   control=sum(control)/len(control) if control else 0,
                   measured=measured,active=len(active),pauses=pauses,
@@ -236,6 +236,13 @@ def deeds_seen(rows,k):
     if f"pemain_tembakan_{k}" not in rows[0]:
         return None
     return [next((row[f"pemain_{what}_{k}"] for row in reversed(rows) if row[f"pemain_{what}_{k}"]),"") for what,_ in DID]
+
+
+def marks_seen(rows,k):
+    """Everybody of a team with his mark, as last counted; None in older logs."""
+    if f"pemain_nilai_{k}" not in rows[0]:
+        return None
+    return next((row[f"pemain_nilai_{k}"] for row in reversed(rows) if row[f"pemain_nilai_{k}"]),"")
 
 
 def breakthrough(rows,k):
@@ -407,6 +414,8 @@ def section_html(d,index,many):
     if all(d["form"]):
         rows += [(title,*(escape(f[i]) or "belum ada yang menonjol" for f in d["form"]))
                  for i,title in enumerate(("Pemain bagus (perkiraan)","Pemain kurang (perkiraan)"))]
+    if None not in d["marks"]:
+        rows += [("Nilai semua pemain (perkiraan)",*(escape(text) or "belum cukup terlihat" for text in d["marks"]))]
     if None not in d["deeds"]:
         rows += [(title,*(escape(f[i]) or "belum terlihat" for f in d["deeds"])) for i,(_,title) in enumerate(DID)]
     if all(d["shots"]):

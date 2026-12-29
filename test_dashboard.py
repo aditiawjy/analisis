@@ -30,6 +30,29 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(board.def_cells[1,30][0].cget("text"),"\u2014")
         board.def_panel.withdraw()
 
+    def test_window_with_all_players(self):
+        from match_patterns import MatchPatterns
+        board = self.board
+        p = board.patterns = MatchPatterns()
+        p.reset(("Merah","Putih"))
+        board.names = {"Merah":"NED","Putih":"ENG"}
+        board.show_players()
+        self.assertIn("belum terbaca",board.list_note.cget("text"))
+        p.form.votes = [[300,0],[0,300]]
+        silva,kane = p.form.index((10,"SILVA"),0),p.form.index((9,"KANE"),1)
+        p.form.players[silva].update(sentuhan=20,gol=1)
+        p.form.players[kane].update(sentuhan=3)
+        p.form.shown = [silva,None]
+        board.update_players()
+        texts = [[cell.cget("text") for cell in board.list_cells[i][0]] for i in range(2)]
+        self.assertEqual(texts,[["▸ 10 SILVA","7,2","1 gol"],["  9 KANE","—","baru sebentar terlihat"]])
+        self.assertEqual([name.cget("text") for name in board.list_names],["NED   rata-rata 7,2","ENG"])
+        self.assertEqual(board.list_cells[0][1][0].cget("text"),"")
+        p.reset(("Merah","Putih"))              # the next match
+        board.update_players()
+        self.assertEqual(board.list_cells[0][0][0].cget("text"),"")
+        board.list_panel.withdraw()
+
     def test_reports_from_the_clock_are_shown(self):
         # ReportClock keeps its reports in a deque, newest first.
         history = deque(maxlen=4)

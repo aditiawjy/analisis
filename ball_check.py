@@ -13,6 +13,7 @@ import numpy as np
 MODEL = Path(__file__).with_name("models") / "bola.npz"
 SURE = .25      # confident enough to override the boot rule
 AT_FEET = .30   # boots look similar, so ask for a little more there
+FOLLOW = -.15   # enough right where the ball is expected, when nothing there is clearer
 REJECT = -.25   # below this the spot is something else
 
 _hog = cv2.HOGDescriptor((24,24),(12,12),(6,6),(6,6),9)
@@ -158,7 +159,11 @@ class BallCheck:
                         if score>=REJECT and hypot(a-x,b-y)<=16)[:3]
         offsets = [(a+u,b+v) for _,a,b in nearby for u,v in ((1,0),(-1,0),(0,1),(0,-1))]
         best = max(zip(self.scores(source,offsets),offsets),default=None)
-        return [(*best[1],.81)] if best and best[0]>=AT_FEET else []
+        if best and best[0]>=AT_FEET:
+            return [(*best[1],.81)]
+        # Against a boot or in a shadow the shape is only half there. The place
+        # speaks for the ball then, so less will do than anywhere else.
+        return [(a,b,.81) for (a,b),score in zip(spots,values) if score>=FOLLOW]
 
     def sweep(self,source,limit=90):
         """Look over the whole pitch for a ball far from any player."""

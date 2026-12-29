@@ -162,8 +162,9 @@ class GoalStory:
         middle = [now for now,u,_ in path if u<=52.5]
         quick = round(t-middle[-1],1) if middle else None
         # The ball often leaves the foot only after the moment noted for the shot.
-        flight = steady([(now,*ball) for now,ball,*_ in self.scene(t+.35,self.way(t,key,direction)) if ball])
-        distance = max((d for d in (distance,struck(flight,t)) if d is not None and isfinite(d)),default=None)
+        later = self.scene(t+.35,self.way(t,key,direction))
+        flight = steady([(now,*ball) for now,ball,*_ in later if ball])
+        distance = max((d for d in (distance,struck(flight,t,received(later,t))) if d is not None and isfinite(d)),default=None)
         kind,side = self.kind(path,rows,team,t,distance,
                               any(k==key and 0<t-c<=CORNER for c,k in corners),
                               any(k==key and 0<t-s<=REBOUND for s,k,_ in shots))
@@ -255,8 +256,21 @@ def flying(path,spot):
     return before is not None and spot[1]-before[1]>4 and hypot(spot[1]-before[1],spot[2]-before[2])>=1.3*QUICK*(spot[0]-before[0])
 
 
-def struck(path,t):
-    """Metres from the goal where the ball that is flying at it was struck, or None."""
+def received(rows,t):
+    """When the player who shot at t got the ball from another: his name came on the plate then."""
+    names = [(row[0],row[4]) for row in rows if row[0]<=t+.05 and row[4] is not None]
+    for (_,before),(now,name) in zip(names[::-1][1:],names[::-1]):
+        if before!=name:
+            return now if t-now<=1.5 else float("-inf")
+    return float("-inf")
+
+
+def struck(path,t,since=float("-inf")):
+    """Metres from the goal where the ball that is flying at it was struck, or None.
+
+    since: when the shooter's name came on the plate. What flew before that was the pass to him:
+    NED 1-0 MAR, where a pass from 24 metres and the shot of Depay after it are one straight line.
+    """
     j = len(path)-1
     if j<1 or path[j][0]<t-.3 or path[j][1]<DEEP:
         return None
@@ -265,7 +279,9 @@ def struck(path,t):
         if w<=u or hypot(w-u,z-v)<QUICK*(b-a):
             break
         j -= 1
-    _,u,v = path[j]
+    began,u,v = path[j]
+    if began<since:
+        return None             # the name changes before the pass arrives, so nobody knows where he shot
     if j==len(path)-1 or u>=DEEP and not FLANK<v<68-FLANK:
         return None             # from beside the penalty area it is a cross
     return hypot(105-u,34-v)

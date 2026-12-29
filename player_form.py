@@ -20,6 +20,7 @@ UNREAD = "?"        # a plate is up, but its name has not been read yet
 BLINK = .3          # shorter than this the name says nothing by itself
 NEAR = 19.          # metres; the ball was this close to goal when the keeper's name came up
 MIDDLE = 16.        # metres beside the goal
+ROLLS = 10.         # metres per second; a ball no faster than this rolls to him, the shots reached 12 to 30
 TURNED = 30.        # seconds from the keeper's name to the corner or goal kick that follows
 BEFORE,LATER = 3.,1.5   # seconds around the keeper's name in which the shot was made
 SURE = 200          # votes, twenty pictures with a settled direction, before the plates tell it
@@ -29,7 +30,7 @@ SPELL = 4.          # seconds between two touches that still belong together
 ENOUGH = 10         # pictures on the ball before a player gets a mark
 GOOD,POOR = 7.,5.5
 # Keepers who do not wear number 1, as read in earlier matches.
-KEEPERS = {(11,"BOUNOU"),(12,"S. GONDA"),(12,"TRUBIN"),(12,"WARD"),(13,"OCHOA"),(16,"M. MAIGNAN"),(16,"STANEK"),
+KEEPERS = {(11,"BOUNOU"),(12,"S. GONDA"),(12,"TRUBIN"),(12,"WARD"),(13,"OCHOA"),(13,"J. PICKFORD"),(16,"M. MAIGNAN"),(16,"STANEK"),
            (21,"CHO HYUN WOO"),(22,"COSTA"),(23,"MARTINEZ"),(23,"SIMON"),(39,"S. SIRIGU"),(40,"B. LECOMTE"),(99,"G. DONNARUMMA")}
 
 # What each thing adds to the 6 every player starts with.
@@ -268,8 +269,23 @@ class PlayerForm:
 
     def before_goal(self,side,came):
         """How far the ball was from the goal line and the middle when the name came up, or None."""
+        if self.rolled(side,came):
+            return None
         return next(((d,abs(y-34)) for t,x,y in self.trail if -.2<=came-t<=1.2
                      and (d:=x if side==0 else 105-x)<=NEAR and abs(y-34)<=MIDDLE),None)
+
+    def rolled(self,side,came):
+        """A loose ball that he picks up: seen all the way to him, and slow.
+
+        ENG - AUT, 38:15: lost in a tackle at the edge of the box. A ball that was out of
+        sight for a moment may have been shot meanwhile, and who dribbles may still shoot.
+        """
+        if self.touch and self.touch[1]==(1-self.left if side==0 else self.left) and self.touch[0]>=came-1.2:
+            return False
+        run = [(t,x if side==0 else 105-x,y) for t,x,y in self.trail if came-1.2<=t<=came]
+        if len(run)<4 or run[-1][0]<came-.45 or any(b[0]-a[0]>.45 for a,b in zip(run,run[1:])):
+            return False
+        return run[0][1]-run[-1][1]>=4 and all(hypot(c[1]-a[1],c[2]-a[2])<=ROLLS*(c[0]-a[0]) for a,c in zip(run,run[2:]))
 
     def wait(self,gap):
         """No time passes in the match while the video stands still."""
@@ -447,7 +463,11 @@ class PlayerForm:
         return max(names,key=names.get)
 
     def marks(self,results):
-        """Mark, team and what he did, best first, for everybody seen enough.
+        """Mark, team, name and what he did, best first, for everybody seen enough."""
+        return [(r["mark"],r["team"],r["name"],r["did"]) for r in self.roster(results) if r["mark"] is not None]
+
+    def roster(self,results):
+        """Everybody whose name came up, best first and those without a mark last.
 
         results: (time, team) of every shot and what became of it.
         """
@@ -467,11 +487,18 @@ class PlayerForm:
         for i,d in enumerate(done):
             seen = d["sentuhan"]>=ENOUGH or d["gol"] or d["tepat"] or d["tahan"]+d["kebobolan"]>=2
             key = self.key(self.players[i]["squad"])
-            if not seen or key is None:
+            # A name that came up once and never had the ball may have been read wrong.
+            if key is None or not seen and d["sentuhan"]<2 and self.players[i]["times"]<2:
                 continue
-            mark = min(10.,max(3.,6+sum(WORTH[k]*d[k] for k in WORTH)))
-            rows.append((round(mark,1),key,self.name(i),d))
-        return sorted(rows,key=lambda r:-r[0])
+            mark = round(min(10.,max(3.,6+sum(WORTH[k]*d[k] for k in WORTH))),1) if seen else None
+            rows.append(dict(index=i,mark=mark,team=key,name=self.name(i),number=self.players[i]["name"][0],
+                             keeper=self.is_keeper(i),did=d))
+        rows.sort(key=lambda r:(r["mark"] is None,-(r["mark"] or 0),-r["did"]["sentuhan"]))
+        # A shirt number exists once in a team: the lesser known one is the same player read wrong.
+        first = {}
+        for r in rows:
+            first.setdefault((r["team"],r["number"]),r)
+        return [r for r in rows if r["mark"] is not None or first[r["team"],r["number"]] is r]
 
     def actions(self,results):
         """Per player with a known team: shots, those on target, goals, passes of his cut off, passes he cut off."""
@@ -536,6 +563,21 @@ def sharp_list(rows,key):
 def deeds_list(rows,key,what):
     """All of a team who did this, as in the log: KANE (9) 3; SILVA (10) 1."""
     return "; ".join(f"{r['name']} ({r['number']}) {r[what]}" for r in ranked(rows,key,what))
+
+
+def marks_list(rows,key):
+    """Everybody of a team with a mark, for the log: SILVA (10) 7,3; KANE (9) 5,0."""
+    return "; ".join(f"{r['name']} ({r['number']}) {comma(r['mark'])}" for r in rows if r["team"]==key and r["mark"] is not None)
+
+
+def comma(mark):
+    return f"{mark:.1f}".replace(".",",")
+
+
+def reasons(did):
+    """What he did in a few words, that which counts most first."""
+    known = sorted((k for k in WORDS if did[k]),key=lambda k:-abs(WORTH[k])*did[k])[:3]
+    return ", ".join(f"{did[k]} {WORDS[k]}" for k in known)
 
 
 def player_text(row,short=False):

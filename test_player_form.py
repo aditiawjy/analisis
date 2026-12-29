@@ -3,7 +3,7 @@ import unittest
 from types import SimpleNamespace as NS
 
 from match_patterns import MatchPatterns
-from player_form import KICK, UNREAD, PlayerForm, deeds_list, deeds_text, player_text, sharp_list, standouts
+from player_form import KICK, UNREAD, PlayerForm, deeds_list, deeds_text, marks_list, player_text, reasons, sharp_list, standouts
 
 
 HOME,AWAY = (10,"SILVA"),(9,"KANE")
@@ -66,6 +66,16 @@ class FormTests(unittest.TestCase):
         self.play(HOME,OTHER,2.5,ball=(75.,34.))
         self.play(HOME,(4,"MAGUIRE"),1)
         self.assertEqual((self.f.saves,self.f.extra),({},[]))
+
+    def test_a_loose_ball_rolling_to_the_keeper_is_no_shot(self):
+        for speed,touch,shots in ((6.,None,0),(20.,None,1),(6.,0,1)):      # rolls, shot, dribbled
+            with self.subTest(speed=speed,touch=touch):
+                self.setUp()
+                self.play(HOME,AWAY,3)
+                for k in range(12):         # seen all the way from in front of goal
+                    self.play(HOME,AWAY,.1,ball=(98-speed*(1.2-k*.1),37.),touch=touch)
+                self.play(HOME,OTHER,2.5,ball=(98.,37.))
+                self.assertEqual(len(self.f.extra),shots)
 
     def test_a_goal_kick_means_the_shot_went_wide(self):
         self.play(HOME,AWAY,3)
@@ -278,6 +288,21 @@ class FormTests(unittest.TestCase):
         best,poor = standouts(rows)["a"][0],standouts(rows)["b"][1]
         self.assertEqual([player_text(r) for r in best],["SILVA 7,3 (1 gol)"])
         self.assertEqual([player_text(r) for r in poor],["KANE 5,0 (4 kehilangan bola)"])
+
+    def test_everybody_who_played_is_listed(self):
+        start = self.shoot(2.5)
+        silva,kane = (self.f.players[self.f.index(name,i)] for i,name in enumerate((HOME,AWAY)))
+        silva["sentuhan"],kane["sentuhan"],kane["operan"] = 20,3,2
+        self.f.index((10,"S1 4F"),0)                                # Silva read wrong
+        self.f.players[-1]["times"] = 3
+        self.f.index((14,"XQ"),0)                                   # read once, never on the ball
+        results = {(start,"a"):"gol"}
+        rows = self.f.roster(results)
+        self.assertEqual([(r["name"],r["number"],r["mark"],r["keeper"]) for r in rows if r["name"] in ("SILVA","KANE","S1 4F","XQ")],
+                         [("SILVA",10,7.3,False),("KANE",9,None,False)])
+        self.assertEqual((marks_list(rows,"a"),marks_list(rows,"b")),("SILVA (10) 7,3",""))
+        self.assertEqual(reasons(rows[0]["did"]),"1 gol")
+        self.assertEqual(len(self.f.marks(results)),sum(r["mark"] is not None for r in rows))
 
     def test_who_shoots_and_whose_passes_are_cut_off(self):
         """The plate names the receiver as soon as the ball is kicked."""

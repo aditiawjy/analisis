@@ -1,5 +1,6 @@
 import unittest
 from math import hypot
+from types import SimpleNamespace as NS
 
 from defense_tracker import AttackTracker, attack_text
 from match_patterns import MatchPatterns
@@ -50,6 +51,21 @@ class ShotTests(unittest.TestCase):
         """NED - MEX, 64:49: found once next to the keeper, before a substitution."""
         self.assertEqual(self.melee([(1.,33.)]),[])
         self.assertEqual(len(self.melee([(9.,30.),(1.,33.)])),1)
+
+    def test_a_close_up_on_the_grass_is_no_play(self):
+        """ENG against AUT, 28:18: KANE heads wide, and his back before the grass passed for play."""
+        for people,shots in (([],["a"]),([1]*8,[])):
+            p = MatchPatterns()
+            p.shots.observe(9.5,(98.1,36.),None,1)
+            p.shots.observe(10.,(102.1,33.9),None,1)
+            p.tracker = NS(teams=("Merah","Putih"),direction=1,orientation=NS(manual=True,settled=True,conflict=False),
+                           body=NS(people=people,ball=NS(),pitch=NS(view=None)))
+            p.possession.history.append(NS(seen=False,absolute=None,lateral=None))
+            for t in (11.,11.2):
+                p.follow_shots(None,t,True,True)
+            for k in range(8):
+                p.follow_shots(None,11.4+.2*k,False)
+            self.assertEqual([k for _,k,_ in p.shots.done],shots)
 
     def test_the_cut_after_a_melee_may_flicker_once(self):
         # AS Monaco's third goal: one picture of the pitch between two cuts.

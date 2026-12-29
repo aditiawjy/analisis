@@ -3,6 +3,7 @@
 FROZEN = "Gambar diam"
 AWAY = "Di luar lapangan"
 HIDDEN = "Video tidak terlihat"
+SLOW = 5.           # pictures a second; short passes and headers are lost below about 7
 
 
 def diagnose(patterns,now,covered=False,width=None):
@@ -40,6 +41,8 @@ def diagnose(patterns,now,covered=False,width=None):
     mode = tracker.orientation
     if tracker.teams and mode.conflict and not mode.manual:
         return "Arah serangan meragukan. Klik Atur tim, lalu pilih sisi gawang."
+    if len(rows)<SLOW*(now-rows[0][0]):
+        return "Pembacaan lambat, operan dan sundulan bisa terlewat. Tutup program atau tab lain yang berat."
     return ""
 
 

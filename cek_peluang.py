@@ -7,7 +7,7 @@ import csv
 from pathlib import Path
 from statistics import median
 
-from goal_chance import another_goal, minute_of, stalled
+from goal_chance import another_goal, minute_of, number, stalled
 
 FOLDER = Path(__file__).resolve().parent/"rekaman"
 LEVELS = ("RENDAH","SEDANG","TINGGI")
@@ -236,6 +236,40 @@ def chance_report(asked):
     return "\n".join(lines)
 
 
+OPENINGS = {"awal babak 1":(0,15),"awal babak 2":(45,60)}
+BUSY = 4          # shots of both teams in such a quarter of an hour; about half of the matches have as many
+
+
+def by_opening(folder):
+    """Matches seen through the opening of a half: its shots, the goals after it and the minutes seen after it."""
+    found = {name:[] for name in OPENINGS}
+    for path in sorted(Path(folder).glob("*_15s.csv")):
+        matches = {}
+        for row in read(path):
+            minute,score = minute_of(row.get("menit")),row.get("skor") or ""
+            shots = [number(row.get(f"tembakan_{k}_laga")) for k in "ab"]
+            if minute is not None and score.replace("-","").isdigit() and None not in shots:
+                matches.setdefault(row.get("laga"),[]).append((minute,sum(map(int,score.split("-"))),sum(shots)))
+        for rows in matches.values():
+            for name,(start,end) in OPENINGS.items():
+                part,later = [r for r in rows if start<=r[0]<=end],[r for r in rows if r[0]>end]
+                if part and later and part[0][0]<=start+4 and part[-1][0]>=end-3 and later[-1][0]>=end+10:
+                    found[name].append((part[-1][2]-part[0][2],max(0,later[-1][1]-part[-1][1]),later[-1][0]-end))
+    return found
+
+
+def opening_report(found):
+    lines = ["","Awal babak: apakah awal yang ramai diikuti gol sesudahnya?"]
+    for name,matches in found.items():
+        for title,test in ((f"ramai ({BUSY}+ tembakan)",lambda n:n>=BUSY),("sepi",lambda n:n<BUSY)):
+            group = [m for m in matches if test(m[0])]
+            lines.append(f"{name}, {title:<21}"+("-" if not group else
+                         f"ada gol di {sum(g>0 for _,g,_ in group)} dari {len(group)} laga ({sum(g for _,g,_ in group)} gol dalam {sum(m for *_,m in group):.0f} menit)"))
+    if min(map(len,found.values()))<FEW:
+        lines.append(f"Belum bisa disimpulkan. Perlu paling sedikit {FEW} laga yang dipantau dari awal babak itu.")
+    return "\n".join(lines)
+
+
 def team_report(signs):
     lines = ["","Khusus gol oleh tim yang ditandai (hanya laga yang timnya dikenali)"]
     if not signs:
@@ -288,6 +322,7 @@ def main():
     print(shot_report(by_shot(folder)))
     print(chance_report(by_minute(folder)))
     print(stall_report(by_stall(folder)))
+    print(opening_report(by_opening(folder)))
 
 
 if __name__ == "__main__":
