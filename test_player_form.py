@@ -3,7 +3,7 @@ import unittest
 from types import SimpleNamespace as NS
 
 from match_patterns import MatchPatterns
-from player_form import KICK, UNREAD, PlayerForm, player_text, standouts
+from player_form import KICK, UNREAD, PlayerForm, deeds_list, deeds_text, player_text, standouts
 
 
 HOME,AWAY = (10,"SILVA"),(9,"KANE")
@@ -278,6 +278,40 @@ class FormTests(unittest.TestCase):
         self.assertEqual([player_text(r) for r in best],["SILVA 7,3 (1 gol)"])
         self.assertEqual([player_text(r) for r in poor],["KANE 5,0 (4 kehilangan bola)"])
 
+    def test_who_shoots_and_whose_passes_are_cut_off(self):
+        """The plate names the receiver as soon as the ball is kicked."""
+        self.play(HOME,AWAY,2)
+        self.play((8,"NEVES"),AWAY,1)
+        self.f.cut(3.,1,2.1)                # Silva's pass to Neves, taken by Kane
+        self.assertEqual([self.f.name(i) for i in self.f.cuts[3.,"b"]],["SILVA","KANE"])
+        self.f.shooters.update({(5.,"a"):0,(6.,"a"):0,(7.,"a"):0})
+        rows = self.f.actions({(5.,"a"):"gol",(6.,"a"):"ditepis",(7.,"a"):"melenceng"})
+        self.assertEqual(rows[0],dict(team="a",name="SILVA",number=10,tembakan=3,tepat=2,gol=1,dipotong=1,memotong=0))
+        self.assertEqual(deeds_text(rows,{"a":"NED","b":"ENG"}),"SERING MENEMBAK:  NED SILVA 3x (2 tepat)")
+        self.assertEqual((deeds_list(rows,"a","dipotong"),deeds_list(rows,"b","memotong")),("SILVA (10) 1","KANE (9) 1"))
+        kept = json.loads(json.dumps(self.f.dump()))
+        again = PlayerForm()
+        again.load(kept,lambda t:t+100,lambda k:k)
+        self.assertEqual([again.name(i) for i in again.cuts[103.,"b"]],["SILVA","KANE"])
+
+    def test_the_keeper_or_a_break_names_no_passer(self):
+        self.play(KEEPER,AWAY,2)
+        self.f.cut(3.,1,1.9)
+        self.assertEqual(self.f.cuts[3.,"b"][0],None)
+        self.play(HOME,AWAY,1)
+        self.away(4)
+        self.f.cut(6.8,1,6.)
+        self.assertEqual(self.f.cuts[6.8,"b"],(None,None))
+
+    def test_a_rival_with_nearly_the_same_name_does_not_turn_the_squads(self):
+        """TOT - LIV: H. KANE 10 against S. MANE 10."""
+        for _ in range(3):
+            self.play((11,"E. LAMELA"),(10,"S. MANE"),1)
+            self.play((10,"H. KANE"),None,2)
+        self.assertEqual(self.f.left,0)
+        self.assertEqual([(self.f.name(i),p["squad"]) for i,p in enumerate(self.f.players)],
+                         [("E. LAMELA",0),("S. MANE",1),("H. KANE",0)])
+
     def test_a_player_hardly_seen_gets_no_mark(self):
         self.play(HOME,AWAY,1,touch=0)
         self.f.players[0]["sentuhan"] = 3
@@ -369,6 +403,10 @@ class MatchTests(unittest.TestCase):
         row = self.p.players_stats()
         self.assertEqual(row["pemain_bagus_a"],"SILVA 8,6 (2 gol)")
         self.assertEqual(row["pemain_kurang_b"],"")
+        self.assertEqual((row["pemain_tembakan_a"],row["pemain_dipotong_a"]),("SILVA (10) 2",""))
+        self.p.cuts.fresh.append((self.now,1,1.))
+        self.play(1)
+        self.assertEqual(self.p.players_stats()["pemain_dipotong_a"],"SILVA (10) 1")
 
     def test_a_video_that_stands_still_is_no_goal_kick(self):
         self.play(3)

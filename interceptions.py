@@ -33,6 +33,7 @@ class Interceptions:
     def __init__(self):
         self.done = []      # time, team that won the ball
         self.waiting = []   # time, team, moment the ball left the other one
+        self.fresh = []     # the same for those that count, until the names are found
         self.clear()
 
     def clear(self):
@@ -83,6 +84,7 @@ class Interceptions:
                 continue
             if not any(key=="ab"[1-team] and left-1<=at<=t for at,key,*_ in shots):
                 self.done.append((t,team))
+                self.fresh.append((t,team,left))
 
     def misplaced(self,t):
         """The next two sightings are out of reach from there: a mark was taken for the ball."""

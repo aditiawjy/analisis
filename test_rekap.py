@@ -57,6 +57,29 @@ class RecapTests(unittest.TestCase):
                  row("11:03:00","62:00",tembakan_a_laga=1))
         self.assertEqual(rekap.update(self.folder)[0]["tembakan_1"],5)
 
+    def test_players_are_added_over_all_matches(self):
+        empty = {f"pemain_{what}_{k}":"" for what in rekap.DEEDS for k in "ab"}
+        self.log("20261227_110000",row("11:00:15","0:00",**{**empty,"pemain_tembakan_b":"LUKAKU (9) 1"}),
+                 row("11:08:00","90:00",**{**empty,"pemain_tembakan_b":"LUKAKU (9) 3; DOKU (11) 1","pemain_dipotong_a":"JAMES (20) 2"}))
+        self.log("20261227_130000",row("13:00:15","0:00",names=("BEL","FRA"),**{**empty,"pemain_tembakan_a":"LUKAKO (9) 1"}),
+                 row("13:01:00","20:00",names=("BEL","FRA"),**{**empty,"pemain_tembakan_a":"LUKAKO (9) 2"}),
+                 row("13:01:15","",names=("",""),score="",warna_a="Tim A",**empty),          # the counters start again
+                 row("13:08:00","90:00",names=("BEL","FRA"),**{**empty,"pemain_tembakan_a":"LUKAKO (9) 1"}))
+        lines = rekap.update(self.folder)
+        self.assertEqual((lines[0]["pemain_tembakan_1"],lines[0]["pemain_tembakan_2"],lines[1]["pemain_tembakan_1"]),
+                         ("-","LUKAKU (9) 3; DOKU (11) 1","LUKAKO (9) 3"))
+        self.assertEqual([(p["tim"],p["nama"],p["tembakan"],p["laga"],p["tembakan_per_90"]) for p in rekap.players(lines)],
+                         [("BEL","LUKAKU",6,2,3.0),("BEL","DOKU",1,2,.5),("WAL","JAMES",0,1,0.0)])
+        with (self.folder/rekap.PLAYERS).open(newline="",encoding="utf-8-sig") as file:
+            self.assertEqual(sum(int(r["dipotong"]) for r in csv.DictReader(file)),2)
+        self.assertIn("Paling sering menembak",(self.folder/rekap.PAGE).read_text(encoding="utf-8"))
+
+    def test_a_name_read_wrong_is_still_the_same_player(self):
+        self.assertTrue(rekap.one_player(("ROSENTOFINMINO",9),("ROBERTO FIRMINO",9)))
+        self.assertTrue(rekap.one_player(("A. MARTIAL",None),("A.MARTIAL",9)))
+        self.assertFalse(rekap.one_player(("S. MANE",10),("H. KANE",9)))
+        self.assertEqual(rekap.people("O'NEIL (7) 2; SILVA 1; "),[("O'NEIL",7,2),("SILVA",None,1)])
+
     def test_the_first_name_on_the_board_may_be_team_b(self):
         self.log("20261227_110000",row("11:00:15","50:00",teams=("",""),tembakan_a_laga=1,pojok_b_laga=2),
                  row("11:01:00","55:00",teams=("BEL","WAL"),tembakan_a_laga=3,pojok_b_laga=2))

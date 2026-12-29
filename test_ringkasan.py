@@ -57,6 +57,14 @@ class SummaryTests(unittest.TestCase):
         self.assertNotIn("Interception",ringkasan.section_html(ringkasan.analyse([row(i) for i in range(4)]),1,False))
         self.assertNotIn("Sepak pojok",ringkasan.section_html(ringkasan.analyse([row(i) for i in range(4)]),1,False))
 
+    def test_who_shot_and_whose_passes_were_cut_off(self):
+        named = {f"pemain_{what}_{k}":"" for what,_ in ringkasan.DID for k in "ab"}
+        rows = [row(i,**{**named,"pemain_tembakan_a":f"KANE {i}" if i else "","pemain_dipotong_b":"SILVA 2"}) for i in range(4)]
+        page = ringkasan.section_html(ringkasan.analyse(rows),1,False)
+        self.assertIn("Tembakan per pemain</th><td>KANE 3</td><td>belum terlihat<",page)
+        self.assertIn("Operannya dipotong lawan</th><td>belum terlihat</td><td>SILVA 2<",page)
+        self.assertNotIn("per pemain",ringkasan.section_html(ringkasan.analyse([row(i) for i in range(4)]),1,False))
+
     def test_numbers_the_game_showed_stand_first(self):
         said = {f"resmi_{name}_{part}":"" for name in ringkasan.SHOWN for part in (1,2,"menit")}
         rows = [row(i,nama_1="NED",nama_2="POL",tim_a="POL",tim_b="NED",**said) for i in range(4)]

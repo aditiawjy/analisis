@@ -6,7 +6,10 @@ import csv
 import io
 import os
 import random
+import re
+from collections import Counter
 from datetime import datetime, timedelta
+from difflib import SequenceMatcher
 from html import escape
 from pathlib import Path
 from statistics import mean, median
@@ -16,7 +19,10 @@ from ringkasan import FOLDER, STYLE, counted, number
 from scoreboard_reader import misread, whole
 
 
-TABLE,PAGE = "rekap_laga.csv","rekap_laga.html"
+TABLE,PAGE,PLAYERS = "rekap_laga.csv","rekap_laga.html","rekap_pemain.csv"
+DEEDS = {"tembakan":"Tembakan","dipotong":"Operannya dipotong","memotong":"Memotong operan"}
+OFTEN = 5                           # matches of a team before its players' habits are more than chance
+MOST = 15                           # players per table on the page
 APART = timedelta(minutes=40)       # longest gap between two parts of one match
 ENOUGH = 20                         # matches before anything is said about signs of goals
 # Per team: name in the table, field in the log; {k} is the team, {r} its rival.
@@ -30,7 +36,8 @@ SIGNS = {"tepat":"Tembakan tepat","dekat":"Tembakan dari dekat","pojok":"Sepak p
 FIELDS = ["tanggal","mulai","selesai","tim_1","tim_2","skor_awal","skor_akhir","total_gol","menit_awal","menit_akhir","pantauan",
           *(f"{name}_{i}" for name in COUNTS for i in (1,2)),"terbuka","tempo","terbaca_pct",
           *(f"{name}_paruh_awal" for name in SIGNS),"gol_sesudahnya","catatan",
-          *(f"resmi_{name}_{part}" for name in SHOWN for part in (1,2,"menit"))]
+          *(f"resmi_{name}_{part}" for name in SHOWN for part in (1,2,"menit")),
+          *(f"pemain_{what}_{i}" for what in DEEDS for i in (1,2))]
 
 
 def minute(text):
@@ -124,6 +131,59 @@ def average(rows,field):
     return round(mean(values)) if values else ""
 
 
+def people(text):
+    """Name, number (None in older logs) and count of everybody in a cell like KANE (9) 3; SILVA (10) 1."""
+    found = (re.fullmatch(r"(.+?)(?: \((\d+)\))? (\d+)",part.strip()) for part in (text or "").split(";"))
+    return [(m[1],int(m[2]) if m[2] else None,int(m[3])) for m in found if m]
+
+
+def one_player(a,b):
+    """Name and number of the same man of one team, although a name was read wrong."""
+    alike = SequenceMatcher(None,a[0],b[0]).ratio()
+    return alike>=.75 if None in (a[1],b[1]) else a[1]==b[1] and alike>=.5
+
+
+def players(lines):
+    """Everybody's counts over all matches: team, name, matches and minutes of the team that were watched, and rates per 90."""
+    teams,found = {},[]
+    for q in lines:
+        for i in (1,2):
+            if not any(q[f"pemain_{what}_{k}"] for what in DEEDS for k in (1,2)):
+                continue            # an older version did not keep names
+            team = teams.setdefault(q[f"tim_{i}"],[0,0])
+            team[0] += 1
+            team[1] += max(0,int(q["menit_akhir"])-int(q["menit_awal"]))
+            for what in DEEDS:
+                for name,number_,count in people(q[f"pemain_{what}_{i}"]):
+                    p = next((p for p in found if p["tim"]==q[f"tim_{i}"] and any(one_player((n,p["nomor"]),(name,number_)) for n in p["nama"])),None)
+                    if p is None:
+                        p = dict(tim=q[f"tim_{i}"],nama=Counter(),nomor=number_,**dict.fromkeys(DEEDS,0))
+                        found.append(p)
+                    p["nomor"] = p["nomor"] or number_
+                    p["nama"][name] += count
+                    p[what] += count
+    for p in found:
+        p["laga"],p["menit"] = teams[p["tim"]]
+        p["nama"] = p["nama"].most_common(1)[0][0]
+        for what in DEEDS:
+            p[what+"_per_90"] = round(90*p[what]/p["menit"],1) if p["menit"]>=45 else ""
+    return sorted(found,key=lambda p:(-p["tembakan"],-p["dipotong"],-p["memotong"],p["tim"],p["nama"]))
+
+
+def players_html(rows):
+    if not rows:
+        return "<p class='verdict'>Belum ada laga dengan catatan nama pemain.</p>"
+    parts = []
+    for what,title in (("tembakan","Paling sering menembak"),("dipotong","Operannya paling sering dipotong"),("memotong","Paling sering memotong operan")):
+        best = sorted((p for p in rows if p[what]),key=lambda p:(-p[what],-(p[what+"_per_90"] or 0)))[:MOST]
+        body = "".join(f"<tr><td class='name'>{escape(p['nama'])}</td><td>{escape(p['tim'])}</td><td><b>{p[what]}</b></td>"
+                       f"<td>{str(p[what+'_per_90']).replace('.',',') or '·'}</td><td>{p['laga']}{'*' if p['laga']<OFTEN else ''}</td></tr>" for p in best)
+        parts.append(f"<h4>{title}</h4>"+(f"<div class='chart'><table><thead><tr><th class='name'>Pemain</th><th>Tim</th><th>Jumlah</th><th>Per 90 menit</th><th>Laga tim</th></tr></thead><tbody>{body}</tbody></table></div>"
+                                          if body else "<p class='soft'>Belum ada.</p>"))
+    return "".join(parts)+(f"<p class='soft'>Dihitung hanya selama laga ditonton dan namanya terbaca, jadi angkanya lebih kecil daripada sebenarnya. Laga tim = berapa laga tim itu yang tercatat, bukan berapa kali pemainnya turun. "
+                           f"Tanda * berarti timnya baru tercatat kurang dari {OFTEN} laga, terlalu sedikit untuk menyebutnya kebiasaan. Semua pemain ada di {PLAYERS}.</p>")
+
+
 def line(match):
     """The line of one match. What was not measured stays empty, never zero."""
     marked = counters(match["rows"])
@@ -152,6 +212,17 @@ def line(match):
     for name in COUNTS:
         for i in (0,1):
             result[f"{name}_{i+1}"] = count(marked,name,i) if known(name) and shirts else ""
+    for what in DEEDS:
+        for i in (0,1):
+            def cell(row):
+                k = side(row,i)
+                return people(row.get(f"pemain_{what}_{k}")) if k else []
+            everyone = {(name,n) for row,_ in marked for name,n,_ in cell(row)}
+            sums = {who:total(marked,lambda row:sum(c for name,n,c in cell(row) if (name,n)==who)) for who in everyone}
+            result[f"pemain_{what}_{i+1}"] = "; ".join(f"{name}{f' ({n})' if n else ''} {c}" for (name,n),c in
+                                                       sorted(sums.items(),key=lambda e:(-e[1],e[0][0])) if c)
+            if f"pemain_{what}_a" in rows[-1]:
+                result[f"pemain_{what}_{i+1}"] = result[f"pemain_{what}_{i+1}"] or "-"      # counted, and there was nobody
     for name in SHOWN:          # what the game itself showed last, in the order of the names already
         last = next((row for row in reversed(rows) if row.get(f"resmi_{name}_1")),{})
         result.update({f"resmi_{name}_{part}":last.get(f"resmi_{name}_{part}","") for part in (1,2,"menit")})
@@ -224,6 +295,7 @@ def page(lines):
             f"<p class='verdict'>{head}.</p><div class='chart'><table><thead><tr><th>Waktu</th><th class='name'>Laga</th><th>Skor</th><th>Menit ditonton</th><th>Tembakan</th><th>Tepat</th>"
             f"<th>Dari dekat</th><th>Penyelamatan</th><th>Pojok</th><th>Interception</th><th>Terbuka</th><th class='name'>Angka resmi gim</th></tr></thead><tbody>{body}</tbody></table></div>"
             "<p class='soft'>Angka kiri untuk tim pertama, kanan untuk tim kedua, dihitung hanya selama laga ditonton. Tanda * berarti laga tidak ditonton sampai akhir, jadi skornya belum tentu skor akhir. Titik berarti tidak terukur. Angka resmi gim dibaca dari panel statistik yang sesekali muncul di video dan berlaku sampai menit itu.</p>"
+            f"<h3>Pemain, dari semua laga</h3>{players_html(players(lines))}"
             f"<h3>Tanda mana yang diikuti banyak gol?</h3><p class='verdict'>{verdict}</p>{table}"
             "<p class='soft'>Setiap laga dibagi dua: tanda dihitung di paruh awal yang ditonton, gol dihitung sesudahnya. Hanya laga yang ditonton paling sedikit 30 menit permainan dan sampai akhir yang dipakai. Ini gambaran dari laga yang sudah lewat, bukan ramalan.</p>"
             "</main></body></html>")
@@ -259,6 +331,12 @@ def update(folder,everything=False):
     buffer = io.StringIO()
     csv.writer(buffer).writerows([FIELDS,*([q[f] for f in FIELDS] for q in lines)])
     save(table,buffer.getvalue())
+    rows = players(lines)
+    if rows:
+        buffer = io.StringIO()
+        fields = ["tim","nama","nomor","laga","menit",*(f for what in DEEDS for f in (what,what+"_per_90"))]
+        csv.writer(buffer).writerows([fields,*(["" if p[f] is None else p[f] for f in fields] for p in rows)])
+        save(folder/PLAYERS,buffer.getvalue())
     return lines
 
 

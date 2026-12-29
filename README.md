@@ -203,6 +203,16 @@ Baris kuning bertanda ⚠ muncul kalau pembacaan buruk, beserta cara mengatasiny
 - Ini perkiraan dari yang terlihat di layar, bukan nilai resmi dari permainan. Permainan ini tidak menampilkan nilai pemain di layar.
 - Di bawah video hanya satu pemain per tim; daftar lengkap di **Detail**, CSV (`pemain_bagus_a`, `pemain_kurang_a`), dan halaman ringkasan.
 
+## Siapa yang sering menembak dan sering dipotong
+
+- Tiap tembakan dan interception dicocokkan dengan nama pemain di layar: siapa yang menembak, operan siapa yang dipotong, dan siapa yang memotong.
+- Di bawah video muncul `SERING MENEMBAK` dan `SERING DIPOTONG`, satu pemain per tim, setelah ia melakukannya minimal 2 kali. Daftar semua pemain ada di **Detail**, halaman ringkasan, dan CSV (`pemain_tembakan_a`, `pemain_dipotong_a`, `pemain_memotong_a`).
+- Begitu bola ditendang, gim langsung mengganti nama pengoper dengan nama calon penerima. Karena itu pengoper diambil dari nama 0,3 detik sebelumnya. Kalau namanya belum jelas, atau kiper yang mengoper, tidak ada yang dicatat.
+- **Semua laga dijumlahkan** di `rekaman/rekap_laga.html` (bagian "Pemain, dari semua laga") dan `rekaman/rekap_pemain.csv`, lengkap dengan angka per 90 menit. Diperbarui setiap laga selesai, atau dengan `python rekap.py`. Pemain yang sama dikenali dari tim, nomor, dan nama yang mirip, jadi salah baca satu dua huruf tidak memecah hitungannya.
+- Tanda * berarti timnya baru tercatat kurang dari 5 laga, terlalu sedikit untuk menyebutnya kebiasaan.
+- Hanya interception yang terlihat jelas yang dihitung, jadi angkanya lebih kecil daripada sebenarnya. Satu laga terlalu sedikit untuk menilai kebiasaan pemain.
+- Posisi pemain (penyerang, bek) tidak ditampilkan gim, dan letaknya di lapangan tidak cukup untuk menebaknya: bek sayap sering terlihat sedepan penyerang.
+
 ## Nilai serangan
 
 - **TAJAM / BIASA / TUMPUL** untuk tiap tim di bawah tabel, misalnya "GER TAJAM (cepat, lewat sayap kanan)". Alasannya ada di **Detail**, terminal menulisnya tiap menit, dan CSV menyimpannya di `serangan_a_laga` dan `pola_serangan_a`.

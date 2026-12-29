@@ -13,7 +13,7 @@ from player_tracker import visible_motion
 from chance_tracker import chance_text
 from pace import pace_text
 from situasi import Situation, openness_text, plain, read as read_situation
-from player_form import player_text
+from player_form import deeds_list, deeds_text, player_text
 from shot_result import result_text
 from attack_grade import attack_grade_text, quality_text
 from keeper_grade import keeper_text
@@ -817,7 +817,8 @@ class Dashboard:
             self.form_at = now
             quality = quality_text(p.quality_report(now)[0],names.values())
             quality = quality.replace("PERTAHANAN:", "PERTAHANAN LAGA:")
-            self.form.config(text=(quality+"\n" if quality else "")+form_text(p.standouts(),names,self.root.winfo_width()<660),wraplength=max(490,self.root.winfo_width()-38))
+            often = deeds_text(p.form.actions(p.results.results),names)
+            self.form.config(text=(quality+"\n" if quality else "")+form_text(p.standouts(),names,self.root.winfo_width()<660)+(often and "\n"+often),wraplength=max(490,self.root.winfo_width()-38))
         last = "belum ada"
         if p.entries.events:
             stamp,team = p.entries.events[-1]
@@ -839,6 +840,9 @@ class Dashboard:
         for key,name in names.items():
             rows = [player_text(r) for r in marks if r[1]==key]
             attacks += f"\nNilai pemain {name} (perkiraan):  {', '.join(rows) or 'belum cukup terlihat'}"
+        did = p.form.actions(p.results.results)
+        for title,what in (("Tembakan","tembakan"),("Operannya dipotong lawan","dipotong"),("Memotong operan lawan","memotong")):
+            attacks += f"\n{title} per pemain:  "+"   |   ".join(f"{name}: {deeds_list(did,key,what) or '—'}" for key,name in names.items())
         groups = [name+"  "+" / ".join(entered(key,*w) for w in windows)
                   for key,name in (*names.items(),("total","Gabungan"))]
         origin = "Kotak sendiri (total)  "+", ".join(
