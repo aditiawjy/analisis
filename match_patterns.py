@@ -21,6 +21,7 @@ from shot_result import LastView, ShotResults, at_body, beside, find_keeper, kee
 from header_tracker import HeaderTracker, at_goal
 from chance_tracker import ChanceTracker
 from name_plates import NamePlates
+from support import Support
 from player_form import UNREAD, PlayerForm, deeds_list, deeds_text, player_text, sharp_list, standouts
 from corner_tracker import CornerTracker
 from interceptions import Interceptions
@@ -310,6 +311,7 @@ class MatchPatterns:
         self.told = {}          # what the names said about each shot, as passed on
         self.corners = CornerTracker()
         self.cuts = Interceptions()
+        self.support = Support()
         self.last_view = LastView()
         self.mistakes = DefenceRecord()
         self.weak = WeakSpots()
@@ -477,6 +479,7 @@ class MatchPatterns:
         self.weak.close()
         self.exposures.clear()
         self.story.observe(now,None,(),(),True)
+        self.support.observe(now,None,(),None,True)
         self.headers.clear()
         self.holder.observe(now,None,stop=True)
         self.quality.append((now,False,False,False,"Video tidak terlihat"))
@@ -642,6 +645,7 @@ class MatchPatterns:
                         players.append((i,*map(float,p),body.ids.get((x,y))))
             people = [tuple(map(float,p)) for x,y,_,h,*_ in getattr(body,"people",()) if (p := view.ground(x,y+.46*h))]
         self.story.observe(now,ball,players,people,stop,self.sure_direction(),self.plates.now)
+        self.support.observe(now,ball,players,self.sure_direction(),stop)
         self.story.follow(self.shots.done,self.corners.done,self.sure_direction(),now)
 
     def sure_direction(self):

@@ -10,6 +10,8 @@ from collections import Counter, deque
 from math import hypot, isfinite
 from statistics import median
 
+from support import JOINED
+
 
 SAME = 4.           # seconds between a goal and the shot it came from
 STRAY = 6.          # metres; a single sighting this far off the path is not the ball
@@ -40,7 +42,7 @@ SHORT = {"SEPAK POJOK":"sepak pojok","BOLA PANTUL":"bola pantul","UMPAN SILANG":
          "UMPAN TEROBOSAN":"umpan terobosan","BOLA PANJANG":"bola panjang","TUSUKAN SAYAP":"tusukan dari sayap",
          "TEMBAKAN JAUH":"tembakan jauh","SERANGAN CEPAT":"serangan cepat","LEWAT TENGAH":"lewat tengah",
          "LEWAT SAYAP":"lewat sayap","LARI SENDIRI":"lari sendiri membawa bola","LOLOS":"lolos dari semua bek"}
-FIELDS = ("jenis","sisi","cepat","penyerang_kotak","bek_kotak","bek_depan","ruang","lari_penyerang","lari_bek","garis_bek_3d","garis_bek")
+FIELDS = ("jenis","sisi","cepat","penyerang_kotak","bek_kotak","bek_depan","ruang","lari_penyerang","lari_bek","garis_bek_3d","garis_bek","ikut_naik")
 SIDED = ("UMPAN SILANG","UMPAN TEROBOSAN","BOLA PANJANG","TEMBAKAN JAUH","LARI SENDIRI")
 
 
@@ -220,7 +222,8 @@ class GoalStory:
                      bek_depan=half([n for row in still if (n := behind(row,team)) is not None]),
                      ruang=half([r for row in last if (r := room(row,team)) is not None]),
                      lari_penyerang=max(speeds[0]) if known else None,lari_bek=half(speeds[1]) if known else None,
-                     garis_bek_3d=line(rows,team,t-3),garis_bek=line(rows,team,t))
+                     garis_bek_3d=line(rows,team,t-3),garis_bek=line(rows,team,t),
+                     ikut_naik=half([sum(i==team and u>=JOINED for i,u,v,_ in row[2]) for row in last]))
         return {k:None if v is None else round(float(v),1) for k,v in found.items()}
 
     def stats(self,end):

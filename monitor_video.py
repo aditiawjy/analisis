@@ -26,6 +26,7 @@ import rekap
 import ringkasan
 from chance_tracker import GoalWatch, goal_text
 from weak_spots import signal_text
+from support import support_text
 from goal_chance import another_goal, minute_of, prediction_text, stalled, stalled_text, fading, fading_text
 from signal_log import FIELDS as SIGNAL_FIELDS, SHOT_FIELDS, ShotWatch, SignalWatch
 from attack_grade import quality_text
@@ -1301,6 +1302,7 @@ class ReportClock:
             entries.update(self.patterns.results.stats(end,self.patterns.shots.done))
             entries.update(self.patterns.corners.stats(end))
             entries.update(self.patterns.cuts.stats(end))
+            entries.update(self.patterns.support.stats(end))
             entries.update(self.patterns.players_stats())
             entries.update(self.patterns.mistakes.stats(end))
             quality = self.patterns.quality_report(end)[0]
@@ -1347,6 +1349,8 @@ class ReportClock:
                         print(f"{stamp}  {line}",flush=True)
                     for line in filter(None,self.patterns.deeds_text((row["tim_a"],row["tim_b"])).split("\n")):
                         print(f"{stamp}  {line}",flush=True)
+                    if support_text(row,(row["tim_a"],row["tim_b"])):
+                        print(f"{stamp}  {support_text(row,(row['tim_a'],row['tim_b']))}",flush=True)
                     if fading_text(row):
                         print(f"{stamp}  {fading_text(row)}",flush=True)
                     if stalled_text(self.history):

@@ -41,7 +41,7 @@ def snapshot(patterns):
         losses=p.mistakes.losses,free=p.mistakes.free,headers=p.headers.done,
         spaces=p.weak.attacks,conceded=p.weak.goals,beaten=p.weak.beaten,
         stories=[[t,k,story] for (t,k),story in p.story.done.items()],goal_stories=p.story.goals,
-        corners=p.corners.done,cuts=p.cuts.done,form=p.form.dump())
+        corners=p.corners.done,cuts=p.cuts.done,support=p.support.done,form=p.form.dump())
 
 
 def restore(patterns,data,shift,swapped=False):
@@ -87,6 +87,7 @@ def restore(patterns,data,shift,swapped=False):
     p.story.goals[:0] = [(at(t),key(k),story) for t,k,story in data.get("goal_stories",())]
     p.corners.done[:0] = [(at(t),key(k)) for t,k in data.get("corners",())]
     p.cuts.done[:0] = [(at(t),team(i)) for t,i in data.get("cuts",())]
+    p.support.done[:0] = [(at(t),team(i),n) for t,i,n in data.get("support",())]
     p.form.count += len(done)
     for seen in p.unnamed:
         seen[0] += len(done)

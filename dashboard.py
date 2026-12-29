@@ -12,6 +12,7 @@ from peringatan import Warning as Advice, diagnose
 from player_tracker import visible_motion
 from chance_tracker import chance_text
 from pace import pace_text
+from support import support_text
 from situasi import Situation, openness_text, plain, read as read_situation
 from player_form import deeds_list, deeds_text, player_text
 from shot_result import result_text
@@ -819,8 +820,9 @@ class Dashboard:
             self.form_at = now
             quality = quality_text(p.quality_report(now)[0],names.values())
             quality = quality.replace("PERTAHANAN:", "PERTAHANAN LAGA:")
+            joined = support_text(p.support.stats(now),names.values())
             often = deeds_text(p.form.actions(p.results.results),names)
-            self.form.config(text=(quality+"\n" if quality else "")+form_text(p.standouts(),names,self.root.winfo_width()<660)+(often and "\n"+often),wraplength=max(490,self.root.winfo_width()-38))
+            self.form.config(text=(quality+"\n" if quality else "")+form_text(p.standouts(),names,self.root.winfo_width()<660)+(often and "\n"+often)+(joined and "\n"+joined),wraplength=max(490,self.root.winfo_width()-38))
         last = "belum ada"
         if p.entries.events:
             stamp,team = p.entries.events[-1]
