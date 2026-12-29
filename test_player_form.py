@@ -3,11 +3,12 @@ import unittest
 from types import SimpleNamespace as NS
 
 from match_patterns import MatchPatterns
-from player_form import KICK, UNREAD, PlayerForm, deeds_list, deeds_text, player_text, standouts
+from player_form import KICK, UNREAD, PlayerForm, deeds_list, deeds_text, player_text, sharp_list, standouts
 
 
 HOME,AWAY = (10,"SILVA"),(9,"KANE")
 KEEPER,OTHER = (1,"NAVAS"),(1,"PICKFORD")
+PARTNER = (8,"NEVES")
 
 
 class FormTests(unittest.TestCase):
@@ -287,7 +288,7 @@ class FormTests(unittest.TestCase):
         self.f.shooters.update({(5.,"a"):0,(6.,"a"):0,(7.,"a"):0})
         rows = self.f.actions({(5.,"a"):"gol",(6.,"a"):"ditepis",(7.,"a"):"melenceng"})
         self.assertEqual(rows[0],dict(team="a",name="SILVA",number=10,tembakan=3,tepat=2,gol=1,dipotong=1,memotong=0))
-        self.assertEqual(deeds_text(rows,{"a":"NED","b":"ENG"}),"SERING MENEMBAK:  NED SILVA 3x (2 tepat)")
+        self.assertEqual(deeds_text(rows,{"a":"NED","b":"ENG"}),"PENYERANG TAJAM:  NED SILVA 3 tembakan, 2 tepat, 1 gol")
         self.assertEqual((deeds_list(rows,"a","dipotong"),deeds_list(rows,"b","memotong")),("SILVA (10) 1","KANE (9) 1"))
         kept = json.loads(json.dumps(self.f.dump()))
         again = PlayerForm()
@@ -301,7 +302,39 @@ class FormTests(unittest.TestCase):
         self.play(HOME,AWAY,1)
         self.away(4)
         self.f.cut(6.8,1,6.)
-        self.assertEqual(self.f.cuts[6.8,"b"],(None,None))
+        self.assertNotIn((6.8,"b"),self.f.cuts)
+
+    def test_the_sharp_one_has_hit_the_target_twice(self):
+        """ESP - MEX 2-2: Gimenez scored with both shots, Morata shot five times without a goal."""
+        row = lambda team,name,shots,aimed,goals:dict(team=team,name=name,number=9,tembakan=shots,tepat=aimed,gol=goals,dipotong=0,memotong=0)
+        rows = [row("a","MORATA",5,4,0),row("a","RODRI",1,1,1),row("b","ANTUNA",3,2,0),row("b","GIMENEZ",2,2,2)]
+        names = dict(a="ESP",b="MEX")
+        text = deeds_text(rows,names).split("\n")
+        self.assertEqual(text,["PENYERANG TAJAM:  ESP MORATA 5 tembakan, 4 tepat, 0 gol   |   MEX GIMENEZ 2 tembakan, 2 tepat, 2 gol",
+                               "SERING MENEMBAK:  MEX ANTUNA 3x (2 tepat)"])
+        self.assertEqual(sharp_list(rows,"b"),"GIMENEZ (9) 2 tembakan, 2 tepat, 2 gol")
+        self.assertEqual(deeds_text([row("a","SAKA",3,1,1)],names),"SERING MENEMBAK:  ESP SAKA 3x (1 tepat)")
+        self.assertEqual(sharp_list([],"a"),"")
+
+    def test_a_plate_not_read_yet_is_not_the_player_before(self):
+        def play(left,plate,seconds):
+            for _ in range(round(seconds*10)):
+                self.f.observe(self.now,(left,AWAY),1,(60.,34.),plates=(plate,9))
+                self.now += .1
+        self.now = 0.
+        play(HOME,1,2)
+        play(UNREAD,2,1)
+        self.assertFalse(self.f.shot_by(2.5,"a"))
+        self.f.nameless.append((2.5,self.f.shot_by,(2.5,"a")))
+        play(PARTNER,2,.2)                                # now it was read
+        self.assertEqual(self.f.name(self.f.shooters[2.5,"a"]),PARTNER[1])
+        play(UNREAD,3,1)
+        self.f.nameless.append((3.8,self.f.shot_by,(3.8,"a")))
+        play(HOME,1,.5)                                 # gone before it was read, so nobody knows who it was
+        self.assertNotIn((3.8,"a"),self.f.shooters)
+        self.assertEqual(len(self.f.nameless),1)
+        play(HOME,1,95)
+        self.assertEqual(self.f.nameless,[])
 
     def test_a_rival_with_nearly_the_same_name_does_not_turn_the_squads(self):
         """TOT - LIV: H. KANE 10 against S. MANE 10."""

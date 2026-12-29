@@ -206,8 +206,11 @@ Baris kuning bertanda ⚠ muncul kalau pembacaan buruk, beserta cara mengatasiny
 ## Siapa yang sering menembak dan sering dipotong
 
 - Tiap tembakan dan interception dicocokkan dengan nama pemain di layar: siapa yang menembak, operan siapa yang dipotong, dan siapa yang memotong.
+- **PENYERANG TAJAM** muncul di bawah video dan di terminal: pemain tiap tim dengan gol terbanyak, lalu tembakan tepat terbanyak, setelah minimal 2 tembakannya tepat. Di CSV: `pemain_tajam_a` dan `pemain_tajam_b`. Permainan tidak menulis posisi, jadi bisa juga gelandang. Ini mencatat yang sudah terjadi, bukan menebak pencetak gol berikutnya.
 - Di bawah video muncul `SERING MENEMBAK` dan `SERING DIPOTONG`, satu pemain per tim, setelah ia melakukannya minimal 2 kali. Daftar semua pemain ada di **Detail**, halaman ringkasan, dan CSV (`pemain_tembakan_a`, `pemain_dipotong_a`, `pemain_memotong_a`).
 - Begitu bola ditendang, gim langsung mengganti nama pengoper dengan nama calon penerima. Karena itu pengoper diambil dari nama 0,3 detik sebelumnya. Kalau namanya belum jelas, atau kiper yang mengoper, tidak ada yang dicatat.
+- Tembakan atau interception yang namanya belum terbaca dicoba lagi sampai 90 detik. Selama papan nama yang tampil belum terbaca, tidak ada yang dicatat atas nama pemain sebelumnya.
+- Ejaan nama dibetulkan dari daftar `nama_pemain.txt` (nomor lalu nama), hanya kalau nomornya sama dan tulisannya hampir sama. Nama yang tidak ada di daftar tampil seperti yang terbaca; tambahkan sendiri satu baris per pemain, lalu buka ulang aplikasi.
 - **Semua laga dijumlahkan** di `rekaman/rekap_laga.html` (bagian "Pemain, dari semua laga") dan `rekaman/rekap_pemain.csv`, lengkap dengan angka per 90 menit. Diperbarui setiap laga selesai, atau dengan `python rekap.py`. Pemain yang sama dikenali dari tim, nomor, dan nama yang mirip, jadi salah baca satu dua huruf tidak memecah hitungannya.
 - Tanda * berarti timnya baru tercatat kurang dari 5 laga, terlalu sedikit untuk menyebutnya kebiasaan.
 - Hanya interception yang terlihat jelas yang dihitung, jadi angkanya lebih kecil daripada sebenarnya. Satu laga terlalu sedikit untuk menilai kebiasaan pemain.
@@ -257,6 +260,7 @@ Untuk tiap gol dan tembakan, gerakan bola, penyerang, dan bek selama 12 detik se
 - Kekuatan tim (109 laga, 82 tim) dan selisih skor (130 laga) juga sudah diuji pada 29 Desember 2026 dan belum terbukti membantu. Kebanyakan tim baru tercatat 1 sampai 3 laga. Gol per 90 menit: 2,9 saat seri, 2,4 saat beda satu, 1,8 saat beda dua atau lebih. Layak diuji ulang kalau catatannya sudah jauh lebih banyak.
 - Angkanya sama untuk semua laga pada menit yang sama. Ini peluang, bukan kepastian. `cek_peluang.py` membandingkannya dengan kenyataan.
 
+- **TIM UNGGUL KENDUR** muncul kalau tim yang unggul tidak menembak selama 15 menit laga, sementara lawannya menembak atau lebih sering memotong operan (selisih minimal 2). Di CSV 15 detik: `kendur` (keterangannya, TIDAK, atau kosong kalau belum bisa dinilai). Ini keterangan, bukan prediksi, dan tidak mengubah `PELUANG`: baru dilihat di dua laga pada 29 Desember 2026.
 - **PERMAINAN MANDEK** muncul kalau dalam 1 menit bola tidak masuk kotak dan tidak ada tembakan, sementara temponya lambat atau bola lama di tengah. Di CSV 15 detik: `mandek_60s` (YA, TIDAK, atau kosong kalau kurang terbaca). Ini keterangan, dan tidak mengubah `PELUANG`: di catatan lama tempo lambat cenderung lebih jarang diikuti gol (5% dibanding 8% dalam semenit, belum pasti), sedangkan bola yang lama di tengah tidak ada bedanya.
 
 ## Tanda sebelum gol

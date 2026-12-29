@@ -21,7 +21,7 @@ from shot_result import LastView, ShotResults, at_body, beside, find_keeper, kee
 from header_tracker import HeaderTracker, at_goal
 from chance_tracker import ChanceTracker
 from name_plates import NamePlates
-from player_form import UNREAD, PlayerForm, deeds_list, player_text, standouts
+from player_form import UNREAD, PlayerForm, deeds_list, deeds_text, player_text, sharp_list, standouts
 from corner_tracker import CornerTracker
 from interceptions import Interceptions
 
@@ -270,11 +270,15 @@ class MatchPatterns:
         """Per team the players in form and those who struggle."""
         return standouts(self.form.marks(self.results.results))
 
+    def deeds_text(self,names):
+        return deeds_text(self.form.actions(self.results.results),dict(zip("ab",names)))
+
     def players_stats(self):
         did = self.form.actions(self.results.results)
         return {**{f"pemain_{word}_{key}":"; ".join(map(player_text,rows))
                    for key,found in self.standouts().items() for word,rows in zip(("bagus","kurang"),found)},
-                **{f"pemain_{what}_{key}":deeds_list(did,key,what) for key in "ab" for what in ("tembakan","dipotong","memotong")}}
+                **{f"pemain_{what}_{key}":deeds_list(did,key,what) for key in "ab" for what in ("tembakan","dipotong","memotong")},
+                **{f"pemain_tajam_{key}":sharp_list(did,key) for key in "ab"}}
 
     def reset(self, teams=(), keep_tempo=False):
         self.board_order = None
@@ -541,11 +545,13 @@ class MatchPatterns:
             if UNREAD in names and not late:
                 break
             self.unnamed.popleft()
-            form.observe(t,names,way,ball,touch,self.shots.done[:shots],stop,sure,frozen)
+            form.observe(t,names,way,ball,touch,self.shots.done[:shots],stop,sure,frozen,up)
             if corner:
                 form.corner(*corner)        # it may have waited for the direction
         while self.cuts.fresh and (not self.unnamed or self.unnamed[0][1]>self.cuts.fresh[0][0]):
-            form.cut(*self.cuts.fresh.pop(0))
+            cut = self.cuts.fresh.pop(0)
+            if not form.cut(*cut):
+                form.nameless.append((cut[0],form.cut,cut))
         mode = self.tracker.orientation
         sure = self.tracker.teams and (mode.manual or (mode.settled and not mode.conflict))
         direction = self.tracker.direction if sure else None

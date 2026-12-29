@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 
 import name_plates
-from name_plates import LAYOUTS, NamePlates, agreed, bar, parse
+from name_plates import LAYOUTS, NamePlates, agreed, bar, parse, spelled, spellings
 
 
 def picture(left="10 SILVA",right="KANE 9",layout="PES",size=(1280,720),noise=0):
@@ -60,6 +60,16 @@ class PlateTests(unittest.TestCase):
     def test_the_number_most_readings_agree_on(self):
         self.assertEqual(agreed([(10,"SILVA"),(10,"SILWA"),(70,"SILVA")]),(10,"SILVA"))
         self.assertIsNone(agreed([]))
+        self.assertEqual(agreed([(16,"FELIPE"),(16,"FELIPE"),(18,"FELIPE")],[1,1,4]),(18,"FELIPE"))      # the clearest picture
+
+    def test_a_name_read_nearly_right_gets_its_spelling(self):
+        for read,right in (((12,"RENAN LOOI"),"RENAN LODI"),((10,"M RASHFORDO"),"M. RASHFORD"),((10,"L MOORIC"),"L. MODRIC")):
+            self.assertEqual(spelled(read),(read[0],right))
+        for other in ((10,"SILVA"),(12,"L. MODRIC"),(9,"BAREY"),(9,"HAALAND"),(7,"B. SAKA"),None):
+            self.assertEqual(spelled(other),other)
+        names = [(n,name) for n,all_ in spellings().items() for name in all_]
+        self.assertGreater(len(names),70)
+        self.assertEqual([spelled(p) for p in names],names)
 
     def test_the_stamina_bar_tells_whether_a_plate_is_shown(self):
         for layout in LAYOUTS:

@@ -9,6 +9,8 @@ import difflib
 import re
 import subprocess
 from collections import Counter, deque
+from functools import lru_cache
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -28,6 +30,9 @@ NUMBER,FITS = .11,.92   # share of a plate that holds the number, and its likene
 LIKE = .8           # good enough for a plate that was shown too shortly to be read
 CLOSE = .85         # likeness of the number then, once it is clear that the plate does not come back
 READ = 3,8,20,60    # Tesseract reads the plate after it was seen this often
+INK = (.35,.45,0),(.25,.75,.5)      # where ink begins and how soft its edge is, and sharpening; used in turn, as each fails on other letters
+SPELLING = Path(__file__).with_name("nama_pemain.txt")      # names as a person read them
+NEARLY = .75        # likeness to one of those; KANE and MANE, both 10, reach .71
 
 
 def cut(rgb,box):
@@ -105,12 +110,15 @@ def same_number(a,b):
     return max(float((a*np.roll(b,(dy,dx),(0,1))).sum()) for dy in (-1,0,1) for dx in (-1,0,1))
 
 
-def for_reading(light):
+def for_reading(light,ink=INK[0]):
     """Large black letters on white, as Tesseract likes them (PGM bytes)."""
+    start,soft,sharp = ink
     scale = 72/light.shape[0]
     light = cv2.resize(light,None,fx=scale,fy=scale,interpolation=cv2.INTER_CUBIC)
+    if sharp:
+        light = light+sharp*(light-cv2.GaussianBlur(light,(0,0),5))
     low,high = np.percentile(light,20),np.percentile(light,99.3)
-    ink = np.clip(((light-low)/max(high-low,40)-.35)/.45,0,1)
+    ink = np.clip(((light-low)/max(high-low,40)-start)/soft,0,1)
     page = cv2.copyMakeBorder((255-255*ink).astype(np.uint8),24,24,24,24,cv2.BORDER_CONSTANT,value=255)
     return f"P5\n{page.shape[1]} {page.shape[0]}\n255\n".encode()+page.tobytes()
 
@@ -203,7 +211,7 @@ class NamePlates:
                 if score>=SAME and (fit := same_number(p["digits"],digits))>=FITS:
                     fits.append((score+fit,k))
             if not fits:
-                plates.append(dict(sign=seen,digits=digits,read=[],seen=0,light=None,page=None))
+                plates.append(dict(sign=seen,digits=digits,read=[],weight=[],turn=1,seen=0,light=None,page=None))
             best = max(fits)[1] if fits else len(plates)-1
             plate = plates[best]
             plate["seen"] += 1
@@ -221,14 +229,15 @@ class NamePlates:
                 if self.layout=="EA":       # else the badge is read as a letter or two
                     n = round(BADGE*page.shape[1])
                     page[:,slice(-n,None) if side==0 else slice(0,n)] = np.percentile(page,20)
-                plate["page"] = for_reading(page)
+                turn = READ.index(plate["seen"])
+                plate["page"],plate["turn"] = for_reading(page,INK[turn%len(INK)]),turn+1
             self.now[side] = best
         return self.now
 
     def poll(self,worker):
         """Let Tesseract read one plate at a time, without waiting for it."""
         if self.job is not None:
-            plate,side,job = self.job
+            plate,side,job,turn = self.job
             if not job.done():
                 return
             self.job = None
@@ -238,6 +247,7 @@ class NamePlates:
                 found = None
             if found:
                 plate["read"].append(found)
+                plate["weight"].append(turn)
         if not self.executable:
             return
         waiting = [(len(p["read"]),-p["seen"],i,side) for side in (0,1) for i,p in enumerate(self.known[side]) if p["page"]]
@@ -245,7 +255,7 @@ class NamePlates:
             _,_,i,side = min(waiting)
             plate = self.known[side][i]
             page,plate["page"] = plate["page"],None
-            self.job = plate,side,worker.submit(read_plate,self.executable,page)
+            self.job = plate,side,worker.submit(read_plate,self.executable,page),plate["turn"]
 
     def player(self,side):
         """Number and name on the plate shown now, or None while they are not known."""
@@ -262,17 +272,46 @@ class NamePlates:
             if not near or max(near)[0]<LIKE:
                 return None
             plate = self.known[side][max(near)[1]]
-        return agreed(plate["read"])
+        return spelled(agreed(plate["read"],plate["weight"]))
 
 
-def agreed(readings):
-    """What most readings of one plate say; the names may differ by a letter."""
+def agreed(readings,weights=()):
+    """What most readings of one plate say; the names may differ by a letter. Later ones, from a clearer picture, weigh more."""
     if not readings:
         return None
-    number = Counter(n for n,_ in readings).most_common(1)[0][0]
+    weights = weights if len(weights)==len(readings) else [1]*len(readings)
+    votes = Counter()
+    for (n,_),weight in zip(readings,weights):
+        votes[n] += weight
     names = [name for _,name in readings]
-    like = lambda a:sum(difflib.SequenceMatcher(None,a,b).ratio() for b in names)
-    return number,max(names,key=like)
+    like = lambda a:sum(weight*difflib.SequenceMatcher(None,a,b).ratio() for b,weight in zip(names,weights))
+    return votes.most_common(1)[0][0],max(names,key=like)
+
+
+@lru_cache(1)
+def spellings():
+    """Names by number from the list; without the file everything stays as it was read."""
+    found = {}
+    try:
+        lines = SPELLING.read_text(encoding="utf-8-sig").splitlines()
+    except (OSError,UnicodeDecodeError):
+        return found
+    for line in lines:
+        number,_,name = line.strip().partition(" ")
+        if number.isdigit() and name.strip():
+            found.setdefault(int(number),[]).append(name.strip().upper())
+    return found
+
+
+@lru_cache(4096)
+def spelled(player):
+    """The right spelling of a name that was read nearly right."""
+    if player is None:
+        return None
+    letters = lambda text:re.sub(r"[^A-Z]","",text)
+    likeness = lambda name:difflib.SequenceMatcher(None,letters(player[1]),letters(name)).ratio()
+    best = max(spellings().get(player[0],()),key=likeness,default=None)
+    return (player[0],best) if best and likeness(best)>=NEARLY else player
 
 
 def same_player(a,b):

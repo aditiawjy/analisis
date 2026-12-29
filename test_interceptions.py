@@ -127,7 +127,7 @@ class InterceptionTests(unittest.TestCase):
                 p.observe(picture,now*.3,0,pause,paced=True)
         self.assertEqual([judge.call_count for judge in judged],[2]*4)
         self.assertEqual([call.kwargs for call in corners.call_args_list],[dict(again=True)]*3)
-        self.assertEqual([(call.args[1],*call.args[-3:]) for call in form.call_args_list],[((None,None),False,False,True)]*3)
+        self.assertEqual([(call.args[1],*call.args[-4:-1]) for call in form.call_args_list],[((None,None),False,False,True)]*3)
         self.assertEqual([round(dt,1) for _,dt,_ in p.samples][1:3],[0.,0.])       # no time on the ball either
         self.assertEqual(p.last,1.2)
 

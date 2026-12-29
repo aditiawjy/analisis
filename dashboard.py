@@ -6,7 +6,7 @@ import time
 
 import cv2
 import numpy as np
-from goal_chance import prediction_text, stalled_text
+from goal_chance import fading_text, prediction_text, stalled_text
 from defense_tracker import attack_text
 from peringatan import Warning as Advice, diagnose
 from player_tracker import visible_motion
@@ -510,6 +510,8 @@ class Dashboard:
             lines.insert(0,prediction_text(row["menit"]))
         if stalled_text(history):
             lines.insert(0,stalled_text(history))
+        if fading_text(row):
+            lines.insert(0,fading_text(row))
         self.stats.config(text="\n".join(lines))
 
     def refresh(self, tempo, now):

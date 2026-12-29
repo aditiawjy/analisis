@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from cek_peluang import by_minute, by_stall, chance_report, stall_report
-from goal_chance import another_goal, minute_of, prediction_text, stalled, stalled_text
+from goal_chance import another_goal, minute_of, prediction_text, stalled, stalled_text, fading, fading_text
 
 
 class GoalChanceTests(unittest.TestCase):
@@ -32,6 +32,31 @@ class GoalChanceTests(unittest.TestCase):
             asked = by_minute(folder)
         self.assertEqual(asked,{45:[True],60:[True,False],70:[True,False],80:[False,False]})
         self.assertIn("50% (1 dari 2 laga)",chance_report(asked))
+
+
+class FadingTests(unittest.TestCase):
+    def rows(self,**new):
+        """PSG - RSO: PSG in front, 16 match minutes apart, the newest first."""
+        old = dict(laga="2",menit="41:24",skor="3-0",nama_1="PSG",nama_2="RSO",tim_a="PSG",
+                   tembakan_a_laga="5",tembakan_b_laga="2",potong_operan_a_laga="3",potong_operan_b_laga="0")
+        return [{**old,"menit":"~57:46","skor":"3-1","tembakan_b_laga":"4","potong_operan_b_laga":"3",**new},dict(old,menit=""),old]
+
+    def test_the_side_in_front_stopped_shooting(self):
+        self.assertEqual(fading(self.rows()),"PSG tidak menembak dalam 15 menit, RSO menembak 2x, operannya dipotong 3x")
+        self.assertIn("KENDUR:  PSG",fading_text(dict(kendur=fading(self.rows()))))
+        turned = [dict(r,nama_1="RSO",nama_2="PSG",skor="-".join(r["skor"].split("-")[::-1])) for r in self.rows()]
+        self.assertTrue(fading(turned).startswith("PSG "))
+        self.assertTrue(fading(self.rows(skor="0-1",tembakan_a_laga="6",tembakan_b_laga="2",potong_operan_b_laga="0")).startswith("RSO "))
+
+    def test_not_while_it_attacks_or_nobody_leads(self):
+        for new in (dict(tembakan_a_laga="6"),dict(skor="3-3"),dict(tembakan_b_laga="2",potong_operan_b_laga="1")):
+            self.assertEqual(fading(self.rows(**new)),"")
+
+    def test_silent_when_it_cannot_be_told(self):
+        for new in (dict(tim_a="Gelap"),dict(menit=""),dict(skor=""),dict(tembakan_a_laga="0"),dict(laga="3"),dict(menit="50:00"),dict(menit="75:00")):
+            self.assertIsNone(fading(self.rows(**new)),new)
+        self.assertIsNone(fading([]))
+        self.assertEqual((fading_text({}),fading_text(dict(kendur="TIDAK"))),("",""))
 
 
 class StalledTests(unittest.TestCase):

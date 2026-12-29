@@ -26,7 +26,7 @@ import rekap
 import ringkasan
 from chance_tracker import GoalWatch, goal_text
 from weak_spots import signal_text
-from goal_chance import another_goal, minute_of, prediction_text, stalled, stalled_text
+from goal_chance import another_goal, minute_of, prediction_text, stalled, stalled_text, fading, fading_text
 from signal_log import FIELDS as SIGNAL_FIELDS, SHOT_FIELDS, ShotWatch, SignalWatch
 from attack_grade import quality_text
 from match_memory import MatchMemory
@@ -1213,6 +1213,7 @@ class ReportClock:
         self.start = now
         self.elapsed = 0
         self.history = deque(maxlen=4)
+        self.longer = deque(maxlen=60)      # reports of the last quarter of an hour, also of breaks
         self.pace = Pace()
         self.minute = ""
         self.told,self.same = "",0      # the last line on the terminal, and how often the same pause came after it
@@ -1235,6 +1236,7 @@ class ReportClock:
         self.patterns.board = self.patterns.saved = None      # those were of the previous match
         self.tempo,self.start,self.elapsed = tempo,now,0
         self.history.clear()
+        self.longer.clear()
         self.pace.reset()
         self.minute = ""
         self.told,self.same = "",0
@@ -1317,6 +1319,9 @@ class ReportClock:
             row["peluang_gol_lagi"] = "" if chance is None else chance
             why = stalled([row,*self.history])
             row["mandek_60s"] = "" if why is None else "YA" if why else "TIDAK"
+            self.longer.appendleft(row)
+            why = fading(self.longer)
+            row["kendur"] = "" if why is None else why or "TIDAK"
             self.history.appendleft(row)
             board_line = board.board_text()+"\n" if board and (board.clock or board.score or any(names)) else ""
             unsure = " (belum yakin)" if row["keyakinan"]=="RENDAH" else ""
@@ -1340,6 +1345,10 @@ class ReportClock:
                     print(f"{stamp}  {openness_text(opening,names=dict(zip((row['warna_a'],row['warna_b']),(row['tim_a'],row['tim_b']))))}  |  {pace_text(row)}",flush=True)
                     for line in filter(None,quality_text(quality,(row["tim_a"],row["tim_b"])).split("\n")):
                         print(f"{stamp}  {line}",flush=True)
+                    for line in filter(None,self.patterns.deeds_text((row["tim_a"],row["tim_b"])).split("\n")):
+                        print(f"{stamp}  {line}",flush=True)
+                    if fading_text(row):
+                        print(f"{stamp}  {fading_text(row)}",flush=True)
                     if stalled_text(self.history):
                         print(f"{stamp}  {stalled_text(self.history)}",flush=True)
                     if prediction_text(row["menit"]):
