@@ -41,8 +41,9 @@ NET = 100.5         # from here, in front of the goal, the ball is as good as in
 SHORT = {"SEPAK POJOK":"sepak pojok","BOLA PANTUL":"bola pantul","UMPAN SILANG":"umpan silang",
          "UMPAN TEROBOSAN":"umpan terobosan","BOLA PANJANG":"bola panjang","TUSUKAN SAYAP":"tusukan dari sayap",
          "TEMBAKAN JAUH":"tembakan jauh","SERANGAN CEPAT":"serangan cepat","LEWAT TENGAH":"lewat tengah",
-         "LEWAT SAYAP":"lewat sayap","LARI SENDIRI":"lari sendiri membawa bola","LOLOS":"lolos dari semua bek"}
-FIELDS = ("jenis","sisi","cepat","penyerang_kotak","bek_kotak","bek_depan","ruang","lari_penyerang","lari_bek","garis_bek_3d","garis_bek","ikut_naik")
+         "LEWAT SAYAP":"lewat sayap","LARI SENDIRI":"lari sendiri membawa bola","LOLOS":"lolos dari semua bek",
+         "TENDANGAN BEBAS":"tendangan bebas langsung","UMPAN TENDANGAN BEBAS":"umpan tendangan bebas"}
+FIELDS = ("jenis","sisi","cepat","penyerang_kotak","bek_kotak","bek_depan","ruang","lari_penyerang","lari_bek","garis_bek_3d","garis_bek","ikut_naik","jarak","samping")
 SIDED = ("UMPAN SILANG","UMPAN TEROBOSAN","BOLA PANJANG","TEMBAKAN JAUH","LARI SENDIRI")
 
 
@@ -57,6 +58,7 @@ class GoalStory:
                                 # None instead of players is a break
         self.done = {}          # (time, attacking team): the story of that shot
         self.goals = []         # time, attacking team, story
+        self.free = None        # FreeKicks
 
     def observe(self,now,ball,players,people,stop=False,way=None,plates=(None,None)):
         if stop and self.tape and self.tape[-1][2] is None:
@@ -173,7 +175,12 @@ class GoalStory:
             kind = ("LOLOS" if duel["bek_depan"] is not None and duel["bek_depan"]<1 else
                     "SERANGAN CEPAT" if quick is not None and quick<=FAST
                     else "LEWAT TENGAH" if side=="tengah" else "LEWAT SAYAP")
-        return dict(jenis=kind,sisi=side,cepat=quick,**duel)
+        free = self.free.before(t,key) if self.free and kind not in ("SEPAK POJOK","BOLA PANTUL") else ""
+        if free:                # the ball lay there, so neither the speed of the attack nor the room says anything
+            kind,quick,duel["ruang"] = free,None,None
+        _,u,v = path[-1]
+        return dict(jenis=kind,sisi=side,cepat=quick,**duel,jarak=round(hypot(105-u,34-v) if distance is None else float(distance),1),
+                    samping=round(abs(v-34),1))
 
     @staticmethod
     def kind(path,rows,team,t,distance,corner,rebound):
@@ -403,7 +410,7 @@ def story_text(story,attack="penyerang",defence="lawan"):
     if story["cepat"] is not None and story["cepat"]<=FAST:
         parts.append(f"{story['cepat']:.0f} detik dari tengah lapangan")
     ours,theirs,left = story["penyerang_kotak"],story["bek_kotak"],story["bek_depan"]
-    if left is not None and left<=1 and kind not in ("LOLOS","SEPAK POJOK","BOLA PANTUL","UMPAN SILANG"):
+    if left is not None and left<=1 and kind not in ("LOLOS","SEPAK POJOK","BOLA PANTUL","UMPAN SILANG","TENDANGAN BEBAS","UMPAN TENDANGAN BEBAS"):
         parts.append(f"bek {defence} "+("semua sudah terlewati" if left<1 else "tinggal 1"))
     elif ours:
         parts.append(f"{ours:.0f} penyerang lawan {theirs:.0f} bek di kotak")

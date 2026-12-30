@@ -614,7 +614,7 @@ class BodyTracker:
         if check:
             balls = check.filter(picture,balls,[(x,y) for x,y,_ in airborne],cache=checked)
             if not any(score>=.85 for *_,score in balls):
-                extra = check.at_feet(picture,rows) or check.sweep(picture)
+                extra = check.at_feet(picture,rows) or check.sweep(picture,rows=rows)
                 # Both searches already require the stricter AT_FEET score.
                 checked.update({(x,y):ball_check.AT_FEET for x,y,_ in extra})
                 balls.extend(extra)

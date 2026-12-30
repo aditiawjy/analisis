@@ -1,13 +1,15 @@
 """Write every signal down with whether that team then scored, to find out what the signals are worth."""
 import time
 
+from big_chances import alone
 from goal_pattern import FIELDS as STORY_FIELDS
 
 BEFORE,LATE = 12.,3.    # a goal belongs to signals from this long before it; its moment is an estimate, so also just after
 WAIT = 150.             # the board changes after the celebration and replays, at most this much later
 FIELDS = ["waktu","laga","menit","skor","sinyal","tim","warna","orang_di_depan","jarak_gawang","teman_ikut",
-          "jadi_gol","detik_ke_gol","skor_gol"]
-SHOT_FIELDS = ["waktu","laga","menit","skor","tim","warna",*STORY_FIELDS,"jadi_gol","skor_gol"]
+          "jadi_gol","detik_ke_gol","skor_gol","pemegang_bola"]
+SHOT_FIELDS = ["waktu","laga","menit","skor","tim","warna",*STORY_FIELDS,"satu_lawan_satu","hasil","jadi_gol","skor_gol"]
+PASS_FIELDS = ["waktu","laga","menit","tim_hilang","warna","jarak_m","detik","interception","alasan"]
 NEW = 20.               # seconds; an older shot comes from before a restart
 YES,NO,UNKNOWN = "ya","tidak","tidak diketahui"
 
@@ -35,7 +37,7 @@ class SignalWatch:
         teams,names = patterns.tracker.teams,board.display_names()
         order = board.team_order(patterns) if teams else None
         fired,patterns.weak.fired = patterns.weak.fired,[]
-        for t,kind,team,value,depth,mates in fired:
+        for t,kind,team,value,depth,mates,holder in fired:
             if not teams:
                 continue
             side = None if not order else team if order==1 else 1-team
@@ -43,7 +45,7 @@ class SignalWatch:
             row.update(waktu=time.strftime("%H:%M:%S",time.localtime(time.time()-(now-t))),laga=match,menit=board.shown_clock(),
                        skor="-".join(map(str,board.score)) if board.score else "",sinyal=kind,
                        tim="" if side is None else names[side] or "",warna=teams[team],
-                       orang_di_depan=value,jarak_gawang=round(depth),teman_ikut=mates)
+                       orang_di_depan=value,jarak_gawang=round(depth),teman_ikut=mates,pemegang_bola=holder)
             self.rows.append(row)
             self.open.append([t,row,board.score and tuple(board.score),0])
             self.changed = True
@@ -112,6 +114,10 @@ class ShotWatch(SignalWatch):
                     self.settle(entry,YES)
                 elif not scored and -LATE<=moment-t<=BEFORE:
                     self.settle(entry,UNKNOWN)
+        for t,row,_,_,key in self.open:
+            kind = patterns.results.results.get((t,key),"")
+            if row["hasil"]!=kind:              # often known only after the restart
+                row["hasil"],self.changed = kind,True
         for entry in list(self.open):
             t,_,score,goals,_ = entry
             if now-t>WAIT:
@@ -122,3 +128,23 @@ class ShotWatch(SignalWatch):
     @staticmethod
     def tell(row,story):
         row.update({k:"" if story.get(k) is None else story[k] for k in STORY_FIELDS} if story else {})
+        row["satu_lawan_satu"] = "ya" if alone(story) else "tidak"
+
+
+class PassWatch(SignalWatch):
+    """Every ball lost to the rival, and why it did or did not count as an interception, to check that rule."""
+    def poll(self,patterns,board,now,match):
+        cuts,teams = patterns.cuts,patterns.tracker.teams
+        log,cuts.log = cuts.log,[]
+        names = board.display_names()
+        order = board.team_order(patterns) if teams else None
+        for t,team,length,seconds,why in log:
+            if not teams:
+                continue
+            side = None if not order else team if order==1 else 1-team
+            cut = any(winner==1-team and abs(at-t)<=3 for at,winner in cuts.done)
+            self.rows.append(dict(waktu=time.strftime("%H:%M:%S",time.localtime(time.time()-(now-t))),laga=match,menit=board.shown_clock(),
+                                  tim_hilang="" if side is None else names[side] or "",warna=teams[team],
+                                  jarak_m="" if length is None else round(length,1),detik=round(seconds,1),
+                                  interception=YES if cut else NO,alasan="" if cut else why))
+            self.changed = True

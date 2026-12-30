@@ -14,13 +14,14 @@ from html import escape
 from pathlib import Path
 from statistics import mean, median
 
+from name_plates import one_man
 from official_stats import KINDS as SHOWN, spoken
 from ringkasan import FOLDER, STYLE, counted, number
 from scoreboard_reader import misread, whole
 
 
 TABLE,PAGE,PLAYERS = "rekap_laga.csv","rekap_laga.html","rekap_pemain.csv"
-DEEDS = {"tembakan":"Tembakan","dipotong":"Operannya dipotong","memotong":"Memotong operan"}
+DEEDS = {"tembakan":"Tembakan","dipotong":"Operannya dipotong","memotong":"Memotong operan","mematikan":"Mematikan penyerang"}
 OFTEN = 5                           # matches of a team before its players' habits are more than chance
 MOST = 15                           # players per table on the page
 APART = timedelta(minutes=40)       # longest gap between two parts of one match
@@ -140,7 +141,7 @@ def people(text):
 def one_player(a,b):
     """Name and number of the same man of one team, although a name was read wrong."""
     alike = SequenceMatcher(None,a[0],b[0]).ratio()
-    return alike>=.75 if None in (a[1],b[1]) else a[1]==b[1] and alike>=.5
+    return alike>=.75 if None in (a[1],b[1]) else a[1]==b[1] and alike>=.5 or one_man((a[1],a[0]),(b[1],b[0]))
 
 
 def players(lines):
@@ -150,10 +151,13 @@ def players(lines):
         for i in (1,2):
             if not any(q[f"pemain_{what}_{k}"] for what in DEEDS for k in (1,2)):
                 continue            # an older version did not keep names
-            team = teams.setdefault(q[f"tim_{i}"],[0,0])
+            team = teams.setdefault(q[f"tim_{i}"],[0,0,Counter()])
+            watched = max(0,int(q["menit_akhir"])-int(q["menit_awal"]))
             team[0] += 1
-            team[1] += max(0,int(q["menit_akhir"])-int(q["menit_awal"]))
+            team[1] += watched
             for what in DEEDS:
+                # An older version did not count everything yet.
+                team[2][what] += watched if q[f"pemain_{what}_1"] or q[f"pemain_{what}_2"] else 0
                 for name,number_,count in people(q[f"pemain_{what}_{i}"]):
                     p = next((p for p in found if p["tim"]==q[f"tim_{i}"] and any(one_player((n,p["nomor"]),(name,number_)) for n in p["nama"])),None)
                     if p is None:
@@ -163,10 +167,10 @@ def players(lines):
                     p["nama"][name] += count
                     p[what] += count
     for p in found:
-        p["laga"],p["menit"] = teams[p["tim"]]
+        p["laga"],p["menit"],counted_for = teams[p["tim"]]
         p["nama"] = p["nama"].most_common(1)[0][0]
         for what in DEEDS:
-            p[what+"_per_90"] = round(90*p[what]/p["menit"],1) if p["menit"]>=45 else ""
+            p[what+"_per_90"] = round(90*p[what]/counted_for[what],1) if counted_for[what]>=45 else ""
     return sorted(found,key=lambda p:(-p["tembakan"],-p["dipotong"],-p["memotong"],p["tim"],p["nama"]))
 
 
@@ -174,7 +178,7 @@ def players_html(rows):
     if not rows:
         return "<p class='verdict'>Belum ada laga dengan catatan nama pemain.</p>"
     parts = []
-    for what,title in (("tembakan","Paling sering menembak"),("dipotong","Operannya paling sering dipotong"),("memotong","Paling sering memotong operan")):
+    for what,title in (("tembakan","Paling sering menembak"),("dipotong","Operannya paling sering dipotong"),("memotong","Paling sering memotong operan"),("mematikan","Bek jago, paling sering mematikan penyerang")):
         best = sorted((p for p in rows if p[what]),key=lambda p:(-p[what],-(p[what+"_per_90"] or 0)))[:MOST]
         body = "".join(f"<tr><td class='name'>{escape(p['nama'])}</td><td>{escape(p['tim'])}</td><td><b>{p[what]}</b></td>"
                        f"<td>{str(p[what+'_per_90']).replace('.',',') or '·'}</td><td>{p['laga']}{'*' if p['laga']<OFTEN else ''}</td></tr>" for p in best)

@@ -62,6 +62,25 @@ class PlateTests(unittest.TestCase):
         self.assertIsNone(agreed([]))
         self.assertEqual(agreed([(16,"FELIPE"),(16,"FELIPE"),(18,"FELIPE")],[1,1,4]),(18,"FELIPE"))      # the clearest picture
 
+    def test_denmark_brazil_and_names_with_another_number(self):
+        """DEN - BRA, 30 December. Without a listed number the reading has to be closer."""
+        for read,right in (((3,"THRAGO SILVA"),"THIAGO SILVA"),((13,"OANI ALVES"),"DANI ALVES"),((22,"ROBERTO FIRMENO"),"ROBERTO FIRMINO"),
+                           ((23,"P. HEB JERG"),"P. HOJBJERG"),((4,"S.KJAR"),"S. KJAER"),((14,"H. ODALSGAARD"),"H. DALSGAARD"),
+                           ((77,"O. ALABA"),"D. ALABA"),((63,"C. ERIKSEM"),"C. ERIKSEN"),((63,"MADOISON"),"MADDISON"),
+                           ((63,"FERNANDES"),"FERNANDES"),((63,"FERNANDEZ"),"FERNANDEZ"),((63,"X. ERIKSEN"),"X. ERIKSEN"),((63,"LAND"),"LAND"),
+                           ((29,"W. FOFANA"),"W. FOFANA"),((9,"J. ALVAREZ"),"J. ALVAREZ")):
+            self.assertEqual(spelled(read),(read[0],right))
+
+    def test_nigeria_and_a_doubled_first_letter(self):
+        """ESP - NGA, 30 December: these stood wrong on the screen."""
+        for read,right in (((18,"A. WOBI"),"A. IWOBI"),((9,"VV. OSSMHEN"),"V. OSIMHEN"),((13,"S. CHUK WUE ZE"),"S. CHUKWUEZE"),
+                           ((20,"CHIDOZE"),"CHIDOZIE"),((5,"W. TROOST-EKONSG"),"W. TROOST-EKONG"),((6,"SCO"),"ISCO"),
+                           ((9,"ALVAREZ"),"ALVAREZ"),((9,"L. SUAREZ"),"L. SUAREZ")):
+            self.assertEqual(spelled(read),(read[0],right))
+        for text,name in (("9 VV. ABCDEF","V. ABCDEF"),("16 DO. ABCDEF","D. ABCDEF"),("27 G6. ABCDEF","G. ABCDEF"),
+                          ("8 CH. ABCDEF","CH. ABCDEF"),("4 ST. JUSTE","ST. JUSTE")):
+            self.assertEqual(parse(text,0)[1],name)
+
     def test_a_name_read_nearly_right_gets_its_spelling(self):
         for read,right in (((12,"RENAN LOOI"),"RENAN LODI"),((10,"M RASHFORDO"),"M. RASHFORD"),((10,"L MOORIC"),"L. MODRIC")):
             self.assertEqual(spelled(read),(read[0],right))
@@ -194,6 +213,40 @@ class PlateTests(unittest.TestCase):
             plates.observe(picture(noise=k))
             plates.poll(None)
         self.assertIsNone(plates.player(0))
+
+    def test_liverpool_against_monaco(self):
+        """As read on 30 December 2026."""
+        from name_plates import spelled
+        for read,right in {(29,"O. SWWIBE"):(19,"D. SIDIBE"),(27,"O. SWWIBE"):(19,"D. SIDIBE"),(37,"S. O9OP"):(37,"S. DIOP"),
+                           (37,"S. OVOP"):(37,"S. DIOP"),(37,"S. O9O"):(37,"S. DIOP"),(20,"A. DISAS"):(20,"A. DISASI"),
+                           (6,"V. VAN OIM"):(4,"V. VAN DIJK"),(32,"B. BADIASHKLE"):(32,"B. BADIASHILE"),
+                           (66,"I. MEXAKDER -AANOLD"):(66,"T. ALEXANDER-ARNOLD"),(31,"K. VOLLAND"):(31,"K. VOLLAND")}.items():
+            with self.subTest(read):
+                self.assertEqual(spelled(read),right)
+
+    def test_arsenal_against_udinese(self):
+        """As read on 30 December 2026."""
+        from name_plates import spelled
+        for read,right in {(50,"ROORIGO BECAD"):(50,"RODRIGO BECAO"),(50,"ROORIGO BECAOD"):(50,"RODRIGO BECAO"),
+                           (87,"S. OE MAIO"):(87,"S. DE MAIO"),(15,"K LASAGNA"):(15,"K. LASAGNA"),(7,"S OKAKA"):(7,"S. OKAKA"),
+                           (5,"T. OUWEJAN"):(5,"T. OUWEJAN"),(11,"WALACE"):(11,"WALACE"),(12,"WILLIAN"):(12,"WILLIAN")}.items():
+            with self.subTest(read):
+                self.assertEqual(spelled(read),right)
+
+    def test_argentina_against_serbia(self):
+        """As read on 30 December 2026."""
+        from name_plates import spelled
+        for read,right in {(10,"D. TAD"):(10,"D. TADIC"),(10,"D. TADS"):(10,"D. TADIC"),(17,"F.KOSTH"):(17,"F. KOSTIC"),
+                           (17,"F.KOSTHC"):(17,"F. KOSTIC"),(22,"A. LJARE"):(22,"A. LJAJIC"),(22,"A LIARE"):(22,"A. LJAJIC"),
+                           (23,"E. ANORADA"):(23,"E. ANDRADA"),(20,"S. MAUNROVIC-SAVIC"):(20,"S. MILINKOVIC-SAVIC"),
+                           (8,"M. AMOURA"):(8,"M. ACUNA"),(8,"M. ACURA"):(8,"M. ACUNA"),(18,"M. AMOURA"):(18,"M. AMOURA"),
+                           (4,"R. SARAVIA"):(4,"R. SARAVIA"),(16,"N. MILENKOVIC"):(16,"N. MILENKOVIC")}.items():
+            with self.subTest(read):
+                self.assertEqual(spelled(read),right)
+
+    def test_a_reading_written_in_the_list_is_no_name(self):
+        from name_plates import listed
+        self.assertFalse([name for name in listed() if "=" in name or name in ("O. SWWIBE","V. VAN OIM")])
 
 
 if __name__ == "__main__":

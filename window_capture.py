@@ -34,6 +34,9 @@ def turf_share(image):
     return float(((g>r+10)&(g>b+10)&(g>38)).mean())
 
 
+COVERED = 6     # points against a video whose top is hidden; one that shows its whole frame comes first
+
+
 def find_video(pictures):
     """(x, y, width, height) of the match inside a window, or None.
 
@@ -57,8 +60,11 @@ def find_video(pictures):
     across = np.median(np.abs(np.diff(mean[y+h//10:y+h-h//10],axis=1)),axis=0)
     down = np.median(np.abs(np.diff(mean[:,x+w//10:x+w-w//10],axis=0)),axis=1)
 
-    def edges(line,at,size):
-        """Up to four straight edges near a side, strongest first."""
+    H,W = mean.shape
+    busy = [(changes[y+h//10:y+h-h//10]>=2).mean(axis=0),(changes[:,x+w//10:x+w-w//10]>=2).mean(axis=1)]
+
+    def edges(line,active,at,size,inward):
+        """Up to four straight edges near a side, strongest first, then the place where the movement starts."""
         if at<=3 or at>=size-3:
             return [0 if at<=3 else size]
         low,found = max(0,at-16),[]
@@ -67,10 +73,13 @@ def find_video(pictures):
             k = int(part.argmax())
             found.append(low+k+1)
             part[max(0,k-1):k+2] = 0
+        # Dark stands beside a dark page hardly leave an edge.
+        lively = np.flatnonzero(active[low:at+16]>.1)
+        if len(lively):
+            first = low+int(lively[0] if inward>0 else lively[-1]+1)
+            if first not in found:
+                found.append(first)
         return found
-
-    H,W = mean.shape
-    busy = [(changes[y+h//10:y+h-h//10]>=2).mean(axis=0),(changes[:,x+w//10:x+w-w//10]>=2).mean(axis=1)]
 
     def still(line,at,inward):
         """Penalty for an edge of the page itself: just inside it nothing moves, further in it does.
@@ -81,11 +90,29 @@ def find_video(pictures):
         near,deep = sorted((at,at+4*inward)),sorted((at+12*inward,at+60*inward))
         return 8*bool(line[max(0,near[0]):near[1]].mean()<min(.01,.3*line[max(0,deep[0]):deep[1]].mean()))
 
+    def loose(line,at,inward):
+        """Penalty for an edge inside the picture, like the boards: beyond it the video still moves.
+
+        The line right beside the edge may be a blend of the video and the page.
+        """
+        a,b = sorted((at-inward,at-5*inward))
+        return 8*bool(line[max(0,a):max(0,b)].mean()>.05) if max(0,a)<min(b,len(line)) else 0
+
+    def sides(k,line,at,size,inward):
+        """Each edge with the points against it."""
+        return [(rank+still(busy[k],edge,inward)+loose(busy[k],edge,inward),edge)
+                for rank,edge in enumerate(edges(line,busy[k],at,size,inward))]
+
     # The page may draw its own border close by; broadcasts are 16:9.
-    options = [(abs(r-l-(b-t)*16/9)+rank_l+rank_r+rank_t+rank_b
-                +still(busy[0],l,1)+still(busy[0],r,-1)+still(busy[1],t,1)+still(busy[1],b,-1),l,r,t,b)
-               for rank_l,l in enumerate(edges(across,x,W)) for rank_r,r in enumerate(edges(across,x+w,W))
-               for rank_t,t in enumerate(edges(down,y,H)) for rank_b,b in enumerate(edges(down,y+h,H))]
+    options = [(abs(r-l-(b-t)*16/9)+cost_l+cost_r+cost_t+cost_b,l,r,t,b)
+               for cost_l,l in sides(0,across,x,W,1) for cost_r,r in sides(0,across,x+w,W,-1)
+               for cost_t,t in sides(1,down,y,H,1) for cost_b,b in sides(1,down,y+h,H,-1)]
+    # Scrolled a little, the header of the page covers the top of the video. Its
+    # whole height then follows from the width, or names and score are looked for too low.
+    options += [(COVERED+cost_l+cost_r+cost_t+cost_b,l,r,b-tall,b)
+                for cost_l,l in sides(0,across,x,W,1) for cost_r,r in sides(0,across,x+w,W,-1)
+                for cost_t,t in sides(1,down,y,H,1) for cost_b,b in sides(1,down,y+h,H,-1)
+                if (tall := round((r-l)*9/16)) and .02*tall<tall-(b-t)<=.3*tall and b-tall>=0]
     if not options:
         return None
     _,left,right,top,bottom = min(options)

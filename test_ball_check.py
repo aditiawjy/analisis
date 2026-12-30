@@ -40,6 +40,23 @@ class BallCheckTests(unittest.TestCase):
         spots = [(100*640/802,200*360/454,.9),(300*640/802,226*360/454,.7),(500,200,.7)]
         self.assertEqual(self.check.filter(image,spots),[])
 
+    def test_doubtful_ball_is_recognised_one_pixel_further(self):
+        """BIH-NGA, 30 December: free balls scored -.2 to .2 because the brightest pixel lay beside the middle."""
+        x,y = self.spot
+        middle = lambda _,source,spots:[.5 if abs(a-x-1)<.1 and abs(b-y)<.1 else -.2 for a,b in spots]
+        player = [(x,y-16,16.,36.,.8)]
+        for closer,rows,found in ((.9,player,True),(.3,player,False),(.3,(),True)):
+            with patch.object(ball_check.BallCheck,"scores",middle), \
+                    patch.object(ball_check.BallCheck,"patch_scores",lambda _,patches:[closer]*len(patches)):
+                best = self.check.second_look(self.image,[self.spot],[-.2],rows=rows)
+            self.assertEqual(best is not None,found)
+            if found:
+                self.assertAlmostEqual(best[1][0],x+1)
+
+    def test_clear_non_ball_gets_no_second_look(self):
+        with patch.object(ball_check.BallCheck,"scores",lambda _,source,spots:[.9]*len(spots)):
+            self.assertIsNone(self.check.second_look(self.image,[self.spot],[-.8]))
+
     def test_edge_of_picture_is_safe(self):
         self.assertTrue(np.isfinite(self.check(self.image,0,0)))
         self.assertTrue(np.isfinite(self.check(self.image,639,359)))

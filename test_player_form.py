@@ -37,6 +37,35 @@ class FormTests(unittest.TestCase):
             self.play(HOME,then,1,ball=(90.,30.))
         return start
 
+    def unseen_goal(self,ball,then=None):
+        """Silva takes the ball into the box, then nothing is seen until the board shows a goal."""
+        self.play(HOME,AWAY,3)
+        moment = self.now
+        self.play(HOME,AWAY,2,ball=ball)
+        self.away(4)
+        if then:
+            self.play(then,AWAY,1,ball=None)
+        self.away(4)
+        self.f.unseen_goals[moment,"a"] = self.now
+        self.shots.append((moment,"a",float("inf")))
+        self.away(1)
+        self.play(PARTNER,AWAY,3)           # the next kick-off says nothing about it
+        return self.f.shooters.get((moment,"a"))
+
+    def test_scorer_of_a_goal_whose_shot_was_not_seen(self):
+        self.assertEqual(self.f.name(self.unseen_goal((95.,36.))),"SILVA")
+
+    def test_who_went_to_the_wing_is_not_the_scorer(self):
+        """ARS - UDI, 30 December 2026: LASAGNA got the goal of DE PAUL."""
+        self.assertIsNone(self.unseen_goal((93.,63.)))
+        self.assertEqual(sum(r["gol"] for r in self.f.actions({s[:2]:"gol" for s in self.shots})),0)
+
+    def test_another_one_named_after_the_break(self):
+        self.assertIsNone(self.unseen_goal((95.,36.),then=PARTNER))
+
+    def test_the_other_goal_is_far_away(self):
+        self.assertIsNone(self.unseen_goal((10.,34.)))
+
     def result(self):
         self.assertEqual(len(self.f.saves),1)
         return next(iter(self.f.saves.values()))
@@ -269,6 +298,41 @@ class FormTests(unittest.TestCase):
         self.assertEqual(len(self.f.players),2)
         self.assertEqual(self.f.key(self.f.players[0]["squad"]),"a")
 
+    def test_one_man_with_numbers_read_wrong_is_listed_once(self):
+        """FCB - ARS, 30 December: these stood in the list as eleven players."""
+        for number,name,times in ((27,"O. ALAGA",9),(27,"D. ALABA",79),(1,"G ALABA",12),(79,"G6. ALABA",5),(9,"R. LEWANDOWSKI",215),
+                                  (7,"R.LEWANDOWSA",38),(16,"L. GORETZNA",12),(18,"L. GORETZKA",113),(8,"DANI CEBALLOS",168),(6,"DAM CEBALLOS",7)):
+            for _ in range(times):
+                self.f.index((number,name),0)
+        self.f.tidy()
+        self.assertEqual([p["name"] for p in self.f.players],
+                         [(27,"D. ALABA"),(9,"R. LEWANDOWSKI"),(18,"L. GORETZKA"),(8,"DANI CEBALLOS")])
+
+    def test_two_players_who_become_one_keep_what_they_did(self):
+        f = self.f
+        first,other,again = f.index((34,"O. RMAKA"),0),f.index((9,"KANE"),0),f.index((34,"KRQXA"),0)
+        self.assertEqual(len(f.players),3)
+        f.shooters,f.stops,f.cuts = {(1.,"a"):first,(2.,"a"):again},{(3.,"a"):other},{(4.,"b"):(again,None)}
+        f.players[again]["operan"],f.shown = 2,[again,None]
+        for _ in range(5):
+            f.players[again]["names"]["G. XHAKA"] = f.players[again]["names"].get("G. XHAKA",0)+1
+        f.settle_name(f.players[again])
+        f.tidy()
+        self.assertEqual([p["name"] for p in f.players],[(34,"G. XHAKA"),(9,"KANE")])
+        self.assertEqual((f.shooters,f.stops,f.cuts,f.shown),({(1.,"a"):0,(2.,"a"):0},{(3.,"a"):1},{(4.,"b"):(0,None)},[0,None]))
+        self.assertEqual(f.players[0]["operan"],2)
+        new = PlayerForm()
+        new.load(json.loads(json.dumps(f.dump())),lambda t:t,lambda k:k)
+        self.assertEqual([p["name"] for p in new.players],[(34,"G. XHAKA"),(9,"KANE")])
+
+    def test_two_players_with_one_name_stay_two(self):
+        for a,b in (((11,"TORRES"),(4,"TORRES")),((22,"MARTINEZ"),(23,"MARTINEZ")),((10,"KANE"),(10,"SILVA")),((9,"S. MANE"),(19,"L. SANE")),
+                    ((5,"A. SILVA"),(6,"T. SILVA"))):
+            f = PlayerForm()
+            f.index(a,0),f.index(b,0)
+            f.tidy()
+            self.assertEqual(len(f.players),2,(a,b))
+
     def test_passes_and_lost_balls(self):
         self.play(HOME,AWAY,1,touch=0)
         self.play((8,"NEVES"),AWAY,1,touch=0)
@@ -276,8 +340,28 @@ class FormTests(unittest.TestCase):
         self.play((8,"NEVES"),AWAY,1,touch=0)
         silva,kane,neves = self.f.players
         self.assertEqual((silva["operan"],neves["hilang"],kane["rebut"]),(1,0,0))
-        self.play((8,"NEVES"),AWAY,1,touch=1)
-        self.assertEqual((neves["hilang"],kane["rebut"]),(1,1))
+        self.assertEqual(self.count(),{})
+        left = self.now
+        self.play((8,"NEVES"),AWAY,2,touch=1)
+        self.assertEqual(self.count(),{})           # touches alone prove nothing
+        self.assertTrue(self.f.lost_ball(left+.4,0,left))
+        self.assertTrue(self.f.lost_ball(left+1.2,0,left))      # the same one, noted as an interception as well
+        self.assertEqual(self.count(),{"NEVES":(1,0),"KANE":(0,1)})
+        new = PlayerForm()
+        new.load(self.f.dump(),lambda t:t,lambda k:k)
+        self.assertEqual(self.count(new),self.count())
+
+    def test_older_files_counted_too_many_lost_balls(self):
+        self.play(HOME,AWAY,2,touch=0)
+        data = self.f.dump()
+        data["players"][0]["hilang"] = 6
+        del data["losses"]
+        new = PlayerForm()
+        new.load(data,lambda t:t,lambda k:k)
+        self.assertEqual(self.count(new),{})
+
+    def count(self,form=None):
+        return {r["name"]:(r["did"]["hilang"],r["did"]["rebut"]) for r in (form or self.f).roster({}) if r["did"]["hilang"] or r["did"]["rebut"]}
 
     def test_marks_tell_who_does_well(self):
         start = self.shoot(2.5)
@@ -288,6 +372,13 @@ class FormTests(unittest.TestCase):
         best,poor = standouts(rows)["a"][0],standouts(rows)["b"][1]
         self.assertEqual([player_text(r) for r in best],["SILVA 7,3 (1 gol)"])
         self.assertEqual([player_text(r) for r in poor],["KANE 5,0 (4 kehilangan bola)"])
+
+    def test_a_shot_that_went_wide_is_told_as_well(self):
+        """FRA - POR, 30 December 2026, 26:12: the shot of GRIEZMANN was counted, but the list did not say so."""
+        did = {**dict.fromkeys(("gol","tepat","tembakan","operan","rebut","hilang","tahan","kebobolan","gagal"),0),"tembakan":1,"rebut":1}
+        self.assertEqual(reasons(did),"1 tembakan, 1 rebut bola")
+        self.assertEqual(reasons({**did,"tembakan":3,"tepat":1,"gol":1}),"3 tembakan, 1 gol, 1 tembakan tepat")
+        self.assertEqual(reasons({**did,"tepat":1}),"1 tembakan tepat, 1 rebut bola")
 
     def test_everybody_who_played_is_listed(self):
         start = self.shoot(2.5)
@@ -312,7 +403,7 @@ class FormTests(unittest.TestCase):
         self.assertEqual([self.f.name(i) for i in self.f.cuts[3.,"b"]],["SILVA","KANE"])
         self.f.shooters.update({(5.,"a"):0,(6.,"a"):0,(7.,"a"):0})
         rows = self.f.actions({(5.,"a"):"gol",(6.,"a"):"ditepis",(7.,"a"):"melenceng"})
-        self.assertEqual(rows[0],dict(team="a",name="SILVA",number=10,tembakan=3,tepat=2,gol=1,dipotong=1,memotong=0))
+        self.assertEqual(rows[0],dict(team="a",name="SILVA",number=10,tembakan=3,tepat=2,gol=1,dipotong=1,memotong=0,mematikan=0,gagal=0))
         self.assertEqual(deeds_text(rows,{"a":"NED","b":"ENG"}),"PENYERANG TAJAM:  NED SILVA 3 tembakan, 2 tepat, 1 gol")
         self.assertEqual((deeds_list(rows,"a","dipotong"),deeds_list(rows,"b","memotong")),("SILVA (10) 1","KANE (9) 1"))
         kept = json.loads(json.dumps(self.f.dump()))
@@ -331,7 +422,7 @@ class FormTests(unittest.TestCase):
 
     def test_the_sharp_one_has_hit_the_target_twice(self):
         """ESP - MEX 2-2: Gimenez scored with both shots, Morata shot five times without a goal."""
-        row = lambda team,name,shots,aimed,goals:dict(team=team,name=name,number=9,tembakan=shots,tepat=aimed,gol=goals,dipotong=0,memotong=0)
+        row = lambda team,name,shots,aimed,goals:dict(team=team,name=name,number=9,tembakan=shots,tepat=aimed,gol=goals,dipotong=0,memotong=0,mematikan=0,gagal=0)
         rows = [row("a","MORATA",5,4,0),row("a","RODRI",1,1,1),row("b","ANTUNA",3,2,0),row("b","GIMENEZ",2,2,2)]
         names = dict(a="ESP",b="MEX")
         text = deeds_text(rows,names).split("\n")
@@ -466,6 +557,14 @@ class MatchTests(unittest.TestCase):
         self.play(1)
         self.assertEqual(self.p.players_stats()["pemain_dipotong_a"],"SILVA (10) 1")
 
+    def test_a_ball_lost_by_the_team_lowers_the_mark_of_the_player(self):
+        self.play(3)
+        self.p.cuts.turned.append((self.now-1,0,self.now-1.5))
+        self.play(3)
+        self.assertEqual([self.p.form.name(i) for who in self.p.form.losses.values() for i in who],["SILVA","KANE"])
+        did = {r["name"]:r["did"] for r in self.p.form.roster({})}
+        self.assertEqual(did["SILVA"]["hilang"],1)      # KANE never touched the ball here, so he is not listed yet
+
     def test_a_video_that_stands_still_is_no_goal_kick(self):
         self.play(3)
         for hidden in (False,True):
@@ -514,3 +613,16 @@ class MatchTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PlayerFormKeeperTests(unittest.TestCase):
+    def test_saves_go_to_the_real_keeper(self):
+        """FCB - ARS, 30 December: LAND was read once as number 1, before B. LENO."""
+        from player_form import PlayerForm
+        f = PlayerForm()
+        f.votes = [[300,0],[0,300]]
+        f.index((1,"LAND"),0)
+        for _ in range(8):
+            f.index((1,"B. LENO"),0)
+        rows = f.roster({(10.,"b"):"ditangkap",(20.,"b"):"ditepis",(30.,"b"):"gol"})
+        self.assertEqual([(r["name"],r["did"]["tahan"],r["did"]["kebobolan"]) for r in rows],[("B. LENO",2,1)])

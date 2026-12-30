@@ -144,6 +144,33 @@ class OutrunTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertIsNone(self.race(**case).race)
 
+    def test_a_defender_playing_it_back_is_no_race(self):
+        """The ball runs at the goal just the same, but the defenders played it themselves."""
+        def play(before,during=(),**kind):
+            s = WeakSpots()
+            for i in range(14):
+                x = 62.+(0 if i<5 else 1.6*(i-5))
+                mates,rivals = [(x-4,30.),(55.,20.)],[(x-3,31.),(58.,40.),(57.,25.),(56.,50.)]
+                men = [(0,*p) for p in mates]+[(1,*p) for p in rivals]
+                s.observe(10+i*.2,(x,30.),men,mates+rivals,1,(),False,-1,before if i<5 else during[i-5] if i-5<len(during) else None)
+            return s
+        self.assertIsNone(play(1).race)                 # a defender
+        self.assertEqual(play(0).race[1:],(0,0))        # an attacker
+        self.assertEqual(play(None).race[1:],(0,0))     # nobody was seen on the ball
+        self.assertEqual([play(who).fired[0][-1] for who in (0,None)],["penyerang","tidak terlihat"])
+        self.assertEqual(play(1,(0,0)).race[1:],(0,0))  # he lost it, and the attacker runs on
+
+    def test_the_danger_is_over_once_the_defenders_have_the_ball(self):
+        for touches,over in (((1,1),True),((1,),False),((0,0),False),((1,0),False)):
+            s = self.race()
+            s.told,s.through = s.race,s.race
+            for i,team in enumerate(touches):
+                s.observe(11.6+i*.2,None,(),(),1,owner=-1,touch=team)
+            self.assertEqual([row is None for row in (s.race,s.through)],[over]*2,touches)
+        s = self.race()
+        s.observe(11.6,None,(),(),1,owner=1)            # confirmed control needs no second look
+        self.assertIsNone(s.race)
+
     def test_words(self):
         s = self.race(front=1)
         self.assertEqual(live_signal(s,("ARG","ESP"),11.5,True),"BEK ESP KALAH LARI!  ARG lari ke gawang, tinggal 1 orang di depannya")

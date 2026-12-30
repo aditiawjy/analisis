@@ -13,8 +13,10 @@ from player_tracker import visible_motion
 from chance_tracker import chance_text
 from pace import pace_text
 from support import support_text
+from five_points import points_text
 from situasi import Situation, openness_text, plain, read as read_situation
-from player_form import GOOD, POOR, comma, deeds_list, deeds_text, player_text, reasons
+from big_chances import big_save_text
+from player_form import GOOD, POOR, backs_list, comma, deeds_list, player_text, reasons
 from shot_result import result_text
 from attack_grade import attack_grade_text, quality_text
 from keeper_grade import keeper_text
@@ -282,6 +284,7 @@ def place_monitor(root, area):
     x = 14 if left >= sw-right else sw-width-16
     root.geometry(f"{width}x{height}+{x}+34")
     root.minsize(560, 560)
+    return width,height
 
 
 class CountDisplay:
@@ -315,8 +318,8 @@ def form_text(standouts,names,short=False):
 SQUAD = 16          # eleven and the substitutes a match can see
 
 # Column titles of the table under the video: in full, and for a narrow window.
-TITLES = {False:("Tim dan arah","Masuk kotak","Tembakan (tepat)","Interception","Tangkap / tepis","Pojok"),
-          True:("Tim dan arah","Masuk kotak","Tembakan","Interception","Kiper","Pojok")}
+TITLES = {False:("Tim dan arah","Masuk kotak","Tembakan (tepat)","Interception","Bola hilang","Tangkap / tepis","Pojok"),
+          True:("Tim dan arah","Kotak","Tembakan","Interception","Hilang","Kiper","Pojok")}
 
 
 class Dashboard:
@@ -335,7 +338,7 @@ class Dashboard:
         self.board_names,self.order = ("",""),None
         root.configure(bg=BG)
         root.title("SABA  |  Monitor pertandingan")
-        place_monitor(root, area)
+        self.placed = place_monitor(root, area)      # size of the window as long as the user leaves it alone
         top = tk.Frame(root, bg=BG)
         top.pack(fill="x", padx=16, pady=(10, 6))
         label(top, "SABA  ·  LIVE", 13, MINT, True).pack(side="left")
@@ -442,9 +445,24 @@ class Dashboard:
         self.last_update = -1
         self.compact = False
 
+    def make_room(self):
+        """Lengthen the window when more lines appear, or the video would shrink to a strip.
+
+        Never beyond the screen, and not once the user has chosen a size.
+        """
+        root = self.root
+        width,height = root.winfo_width(),root.winfo_height()
+        if not root.winfo_viewable() or root.state()!="normal" or (width,height)!=self.placed:
+            return
+        lines = root.winfo_reqheight()-self.preview.winfo_reqheight()
+        wanted = min(root.winfo_screenheight()-70-max(0,root.winfo_y()),lines+round((width-32)*.5625))
+        if wanted>height:
+            self.placed = width,wanted
+            root.geometry(f"{width}x{wanted}")
+
     def fit_titles(self,width):
         """Shorter column titles in a narrow window."""
-        for field,title in zip(self.titles,TITLES[width<640]):
+        for field,title in zip(self.titles,TITLES[width<700]):
             if field.cget("text")!=title:
                 field.config(text=title)
 
@@ -553,7 +571,8 @@ class Dashboard:
             main = p.openness(60)
             state = main["keterbukaan"]
             color = {"Terbuka":MINT,"Sedang":GOLD,"Tertutup":"#ff8894"}.get(state,TEXT)
-            self.head.config(text=openness_text(main,span,self.names),fg=color,
+            text = "\n".join(filter(None,(openness_text(main,span,self.names),points_text(main,self.names))))
+            self.head.config(text=text,fg=color,
                              wraplength=max(490,self.root.winfo_width()-38))
         self.sync_play(now)
         self.warn(now)
@@ -612,7 +631,8 @@ class Dashboard:
             began = self.alarm[0] if self.alarm and self.alarm[2]==near[1] else now
             self.alarm = began,now,near[1]
         owner = p.possession.history[-1].owner if p.possession.history else -1
-        if self.alarm and owner in (0,1) and owner!=self.alarm[2]:
+        # Seen on the ball for a moment is enough; or it would start again each time that reading fails.
+        if self.alarm and any(team in (0,1) and team!=self.alarm[2] for team in (owner,p.weak.keeps(now))):
             self.alarm = None
         if self.alarm and (self.blocked or p.paused or p.tracker.offline or not 0<=now-self.alarm[1]<=ALARM):
             self.alarm = None
@@ -870,6 +890,7 @@ class Dashboard:
         windows = ("30s",30),("60s",60),("laga",float("inf"))
         found = p.results.stats(now,p.shots.done)
         reached,corners,cuts = p.reached(now),p.corners.stats(now),p.cuts.stats(now)
+        lost = p.cuts.losses(now)
         real = self.official_counts()
         self.show_official()
         for key,cells in zip("ab",self.rows):
@@ -881,7 +902,7 @@ class Dashboard:
             tries,aimed = (tries,min(tries,aimed)) if "tembakan" in real else (max(tries,aimed),aimed)
             texts = (f"{through} dari {tried}" if tried else entered(key,*windows[-1]),
                      f"{tries} ({aimed})" if tries else "0",
-                     str(cuts[f"potong_operan_{key}_laga"]),
+                     str(cuts[f"potong_operan_{key}_laga"]),str(lost[f"hilang_bola_{key}_laga"]),
                      " / ".join(map(str,saved)),str(kicks))
             for cell,text in zip(cells[1:],texts):
                 cell.config(text=text)
@@ -892,8 +913,10 @@ class Dashboard:
             quality = quality_text(p.quality_report(now)[0],names.values())
             quality = quality.replace("PERTAHANAN:", "PERTAHANAN LAGA:")
             joined = support_text(p.support.stats(now),names.values())
-            often = deeds_text(p.form.actions(p.results.results),names)
+            often = p.deeds_text(names.values())
             self.form.config(text=(quality+"\n" if quality else "")+form_text(p.standouts(),names,self.root.winfo_width()<660)+(often and "\n"+often)+(joined and "\n"+joined),wraplength=max(490,self.root.winfo_width()-38))
+            self.root.update_idletasks()
+            self.make_room()
         last = "belum ada"
         if p.entries.events:
             stamp,team = p.entries.events[-1]
@@ -911,13 +934,19 @@ class Dashboard:
         attacks += "\n"+"\n".join(f"Hasil tembakan {name}:  {result_text(found,key)}" for key,name in names.items())
         attacks += "\nInterception, operan lawan yang dipotong (hanya yang terlihat jelas):  "+",  ".join(
             f"{name} {cuts[f'potong_operan_{key}_laga']}" for key,name in names.items())
+        stops = p.duels.stats(now)
+        attacks += "\nPenyerang lawan dimatikan bek (hanya yang terlihat jelas):  "+",  ".join(
+            f"{name} {stops[f'bek_mematikan_{key}_laga']}" for key,name in names.items())
         marks = p.form.marks(p.results.results)
         for key,name in names.items():
             rows = [player_text(r) for r in marks if r[1]==key]
             attacks += f"\nNilai pemain {name} (perkiraan):  {', '.join(rows) or 'belum cukup terlihat'}"
         did = p.form.actions(p.results.results)
-        for title,what in (("Tembakan","tembakan"),("Operannya dipotong lawan","dipotong"),("Memotong operan lawan","memotong")):
+        for title,what in (("Tembakan","tembakan"),("Operannya dipotong lawan","dipotong"),("Memotong operan lawan","memotong"),("Mematikan penyerang","mematikan"),("Gagal memotong operan","gagal")):
             attacks += f"\n{title} per pemain:  "+"   |   ".join(f"{name}: {deeds_list(did,key,what) or '—'}" for key,name in names.items())
+        backs = p.form.backs()
+        for title,up in (("Bek ikut naik (perkiraan)",True),("Bek belum terlihat naik",False)):
+            attacks += f"\n{title}:  "+"   |   ".join(f"{name}: {backs_list(backs,key,up) or '—'}" for key,name in names.items())
         groups = [name+"  "+" / ".join(entered(key,*w) for w in windows)
                   for key,name in (*names.items(),("total","Gabungan"))]
         origin = "Kotak sendiri (total)  "+", ".join(
@@ -985,6 +1014,9 @@ class Dashboard:
         shot = p.results.latest(p.samples[-1][0]) if p.samples and p.tracker.teams else None
         if shot:
             note = f"Tembakan {self.named(p.tracker.teams[int(shot[0]=='b')])}: {shot[1]}"
+            big = big_save_text(p,p.samples[-1][0],dict(zip("ab",map(self.named,p.tracker.teams))))
+            if big:
+                note,color = big,GOLD
         if not p.tracker.teams:
             note,color = "Mengenali warna kaus. Klik Atur tim kalau warnanya salah.",GOLD
         elif uncertain:

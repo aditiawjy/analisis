@@ -306,6 +306,38 @@ class LocateTests(unittest.TestCase):
         self.follow(source,0,60)
         self.assertEqual(self.frame(),(250,110,480,270))
 
+    def test_dark_stands_beside_a_dark_page_belong_to_the_video(self):
+        """BIH-NGA, 30 December: the boards below dark stands passed for the top, up to 11 rows too low."""
+        from window_capture import find_video
+        self.source()
+        plain = self.desktop.picture
+        noise = np.random.default_rng(3)
+
+        def stands(window):
+            image = plain(window)
+            x,y,w,h = self.desktop.box
+            image[y:y+11,x:x+w,:3] = 26+noise.integers(-9,10,(11,w,1))
+            image[y+h:y+h+6,x:x+w] = 10         # black strip of the page below the video
+            return image
+        for _ in range(8):
+            found = find_video([stands(1) for _ in range(6)])
+            self.assertLessEqual(np.abs(np.subtract(found,self.BOX)).max(),1)
+
+    def test_header_of_a_scrolled_page_hides_the_top(self):
+        """BAR-RSO, 30 December: 21 rows were hidden, the box came out too small and no name was read."""
+        from window_capture import find_video
+        self.source()
+        plain = self.desktop.picture
+
+        def scrolled(window):
+            image = plain(window)
+            x,y,w,h = self.desktop.box
+            image[:y+hidden] = 40
+            return image
+        for hidden in (15,40):
+            found = find_video([scrolled(1) for _ in range(6)])
+            self.assertLessEqual(np.abs(np.subtract(found,self.BOX)).max(),2)
+
     def test_one_side_cut_off_is_no_new_frame(self):
         cut = VideoSource.cut_off
         self.assertTrue(cut((200,157,681,376),(200,150,681,383)))

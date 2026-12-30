@@ -8,7 +8,7 @@ from unittest.mock import patch
 from cek_peluang import by_shot, by_signal, shot_report, signal_report
 from monitor_video import AnalysisLogger
 from goal_pattern import GoalStory
-from signal_log import NO, SHOT_FIELDS, UNKNOWN, YES, ShotWatch, SignalWatch
+from signal_log import NO, PASS_FIELDS, SHOT_FIELDS, UNKNOWN, YES, PassWatch, ShotWatch, SignalWatch
 from weak_spots import BEHIND, OUTRUN, WeakSpots
 
 
@@ -26,13 +26,25 @@ class Board:
         return "12:00"
 
 
+class PassWatchTests(unittest.TestCase):
+    def test_a_line_for_every_ball_lost(self):
+        cuts = SimpleNamespace(log=[(100.,0,3.21,.5,"terlalu dekat"),(110.,1,None,1.,"tempat bola tidak diketahui"),(120.,0,16.,1.,"")],done=[(121.,1)])
+        p,watch = SimpleNamespace(tracker=SimpleNamespace(teams=("Biru","Merah")),cuts=cuts),PassWatch()
+        watch.poll(p,Board(),125.,2)
+        self.assertEqual([[row[f] for f in PASS_FIELDS[1:]] for row in watch.rows],
+                         [[2,"12:00","ARG","Biru",3.2,.5,NO,"terlalu dekat"],[2,"12:00","ESP","Merah","",1.,NO,"tempat bola tidak diketahui"],
+                          [2,"12:00","ARG","Biru",16.,1.,YES,""]])
+        self.assertTrue(watch.changed)
+        self.assertEqual(cuts.log,[])
+
+
 class SignalWatchTests(unittest.TestCase):
     def setUp(self):
         self.p = SimpleNamespace(tracker=SimpleNamespace(teams=("Biru","Merah")),weak=WeakSpots())
         self.board,self.watch = Board(),SignalWatch()
 
     def fire(self,t,team=0,kind=OUTRUN):
-        self.p.weak.fired.append((t,kind,team,1,24.6,2))
+        self.p.weak.fired.append((t,kind,team,1,24.6,2,"penyerang"))
         self.poll(t+.5)
 
     def poll(self,now,goal=None,match=1):
@@ -50,6 +62,7 @@ class SignalWatchTests(unittest.TestCase):
         row = self.watch.rows[0]
         self.assertEqual((row["tim"],row["warna"],row["sinyal"],row["jarak_gawang"],row["teman_ikut"],row["jadi_gol"]),
                          ("ARG","Biru","kalah lari",25,2,""))
+        self.assertEqual(row["pemegang_bola"],"penyerang")
         self.goal(150.,48)
         self.assertEqual((row["jadi_gol"],row["detik_ke_gol"],row["skor_gol"]),(YES,2,"1-0"))
         self.assertEqual(self.p.weak.fired,[])
@@ -120,6 +133,7 @@ class SignalWatchTests(unittest.TestCase):
 class ShotWatchTests(unittest.TestCase):
     def setUp(self):
         self.p = SimpleNamespace(tracker=SimpleNamespace(teams=("Biru","Merah")),story=GoalStory())
+        self.p.results = SimpleNamespace(results={})
         self.board,self.watch = Board(),ShotWatch()
 
     def shot(self,t,key="a",line=20.):
@@ -146,6 +160,14 @@ class ShotWatchTests(unittest.TestCase):
         self.poll(260.)
         self.assertEqual(self.results(),[NO,YES,NO])
         self.assertEqual([r["tim"] for r in self.watch.rows],["ARG","ARG","ESP"])
+
+    def test_result_and_whether_only_the_keeper_was_left(self):
+        self.p.story.done[100.,"a"] = dict(jenis="LOLOS",sisi="tengah",bek_depan=0.)
+        self.poll(102.)
+        self.assertEqual([(r["satu_lawan_satu"],r["hasil"]) for r in self.watch.rows],[("ya","")])
+        self.p.results.results[100.,"a"] = "ditepis"        # clear only later
+        self.poll(110.)
+        self.assertEqual(self.watch.rows[0]["hasil"],"ditepis")
 
     def test_goal_whose_shot_was_noted_with_the_board(self):
         self.p.story.done[100.,"a"] = dict(jenis="UMPAN SILANG",sisi="kiri",garis_bek=9.)

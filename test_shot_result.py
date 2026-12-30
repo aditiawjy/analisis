@@ -140,6 +140,30 @@ class ResultTests(unittest.TestCase):
         self.r = ShotResults()
         self.assertEqual(self.restart([],falls=down),"tak_jelas")       # without the corner nobody knows
 
+    def test_he_turned_it_round_the_post(self):
+        """Measured: BAR - RSO, 46:36, and LEI - MUN, 56:17. He stood up again at once or lay unseen."""
+        first = [(10,31.4),None,None,(5.1,31.9),(2.9,31.6),(2.3,31.5),(1.7,32.1),(1.,32.6),(.1,34.2)]
+        other = [(15,29.6),None,(11,28.8),(9.2,28.3),(6.5,28.1),(3,28.2),*[None]*5,(1.4,23.8),(1.1,22.5),(1,21.5),(.9,21.1),(.9,20.6)]
+        for ball,at,kind in ((first,(3,),"ditepis"),(other,(5,),"ditepis"),(first,(),"tak_jelas")):
+            self.r = ShotResults()
+            self.assertEqual(self.play(ball,held=at,step=.1),kind)
+        straight = [(15-1.6*i,33+.1*i) for i in range(10)]         # it only flew past him
+        self.r = ShotResults()
+        self.assertNotEqual(self.play(straight,held=(6,),step=.1),"ditepis")
+
+    def test_a_corner_after_a_ball_on_its_way_in(self):
+        """Measured: BAR - RSO, 52:38. Nobody saw the keeper touch it, but nobody else was left."""
+        ball = [(8.1,42.1),(6.2,40.8),(4.5,39.2),(3.3,38.7)]
+        past = [(8.1,42.1),(6.2,42.2),(4.5,42.3),(3.3,42.4)]
+        for path,near,kind in ((ball,True,"ditepis"),(ball,False,"mental"),(past,True,"mental")):
+            self.r = ShotResults()
+            for i in range(200):
+                t = round(9.7+i*.1,1)
+                p = path[i] if i<4 else None
+                self.r.observe(t,p and (105-p[0],p[1]),False,[(10.,"a",6.)] if i>=6 else [],1,i>14,near and i in (2,3))
+            self.r.corner(29.,"a",29.)
+            self.assertEqual(self.r.results[10.,"a"],kind)
+
     def test_one_picture_is_no_break(self):
         shots = [(10.,"a",12.)]
         for i in range(250):

@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import tkinter as tk
@@ -21,6 +22,7 @@ import mss
 import numpy as np
 from dashboard import BallOverlay, StableLabel, draw_ball, show_frame
 from match_patterns import ANALYSIS_INTERVAL, MatchPatterns, minute_summary
+from five_points import points_text
 from situasi import openness_text, plain
 import rekap
 import ringkasan
@@ -28,7 +30,9 @@ from chance_tracker import GoalWatch, goal_text
 from weak_spots import signal_text
 from support import support_text
 from goal_chance import another_goal, by_side, sides_text, minute_of, prediction_text, stalled, stalled_text, fading, fading_text, goalless, goalless_text
-from signal_log import FIELDS as SIGNAL_FIELDS, SHOT_FIELDS, ShotWatch, SignalWatch
+from jejak import ENDING as TRAIL, Trail
+from big_chances import big_chance_stats
+from signal_log import FIELDS as SIGNAL_FIELDS, PASS_FIELDS, SHOT_FIELDS, PassWatch, ShotWatch, SignalWatch
 from attack_grade import quality_text
 from match_memory import MatchMemory
 from official_stats import OfficialStats, fields as official_fields
@@ -1309,6 +1313,11 @@ class ReportClock:
             entries.update(self.patterns.results.stats(end,self.patterns.shots.done))
             entries.update(self.patterns.corners.stats(end))
             entries.update(self.patterns.cuts.stats(end))
+            entries.update(self.patterns.cuts.losses(end))
+            entries.update(self.patterns.duels.stats(end))
+            entries.update(self.patterns.missed.stats(end))
+            entries.update(self.patterns.free.stats(end))
+            entries.update(big_chance_stats(self.patterns,end))
             entries.update(self.patterns.support.stats(end))
             entries.update(self.patterns.players_stats())
             entries.update(self.patterns.mistakes.stats(end))
@@ -1354,7 +1363,10 @@ class ReportClock:
                 summary.update(entries)
                 self.minute = summary["ringkas"]
                 if self.same<2:
-                    print(f"{stamp}  {openness_text(opening,names=dict(zip((row['warna_a'],row['warna_b']),(row['tim_a'],row['tim_b']))))}  |  {pace_text(row)}",flush=True)
+                    shown = dict(zip((row["warna_a"],row["warna_b"]),(row["tim_a"],row["tim_b"])))
+                    print(f"{stamp}  {openness_text(opening,names=shown)}  |  {pace_text(row)}",flush=True)
+                    if points_text(opening,shown):
+                        print(f"{stamp}  {points_text(opening,shown)}",flush=True)
                     for line in filter(None,quality_text(quality,(row["tim_a"],row["tim_b"])).split("\n")):
                         print(f"{stamp}  {line}",flush=True)
                     for line in filter(None,self.patterns.deeds_text((row["tim_a"],row["tim_b"])).split("\n")):
@@ -1566,6 +1578,12 @@ class AnalysisLogger:
             *(player_values or [""]*len(MatchPatterns.columns())),
         ])
         self._file.flush()
+
+    def write_trail(self,patterns,now,everything=False):
+        if self.path and patterns.trail is None:
+            patterns.trail = Trail()
+        elif self.path:
+            patterns.trail.save(self.path.with_name(self.path.stem+TRAIL),now,self.match_number,patterns.tracker.teams,everything)
 
     def close(self):
         if self._goals:
@@ -1965,6 +1983,8 @@ def confirm_stream_score(channel, areas, initial):
 
 
 def main():
+    if hasattr(sys.stdout,"reconfigure"):
+        sys.stdout.reconfigure(errors="replace")        # a terminal or file without the marks of the five points must not stop the monitor
     global DEBUG_ANALYSIS
     parser = argparse.ArgumentParser(description="Pemantau gerakan video dari layar, URL stream, atau file video.")
     parser.add_argument("--url", "--sumber", dest="source", help="URL stream (mis. Twitch) atau path file video.")
@@ -2203,7 +2223,7 @@ def main():
 
         first_half_seen = False
         goals = GoalWatch(score_tracker)
-        signals,attempts = SignalWatch(),ShotWatch()
+        signals,attempts,passes = SignalWatch(),ShotWatch(),PassWatch()
 
         def poll_board():
             nonlocal first_half_seen, pending_board, last_clock_ocr,tempo,analyzer,reader,pending,previous,previous_pitch
@@ -2288,6 +2308,9 @@ def main():
             logger.write_signals(signals)
             attempts.poll(players[0],score_tracker,goal,now,logger.match_number)
             logger.write_signals(attempts,"tembakan",SHOT_FIELDS)
+            passes.poll(players[0],score_tracker,now,logger.match_number)
+            logger.write_signals(passes,"bola_hilang",PASS_FIELDS)
+            logger.write_trail(players[0],now)
             score_tracker.expire_clock(now,players[0].paused or dashboard.blocked)
             seconds = score_tracker._clock_seconds if score_tracker.clock else None
             if seconds is not None:
@@ -2422,6 +2445,7 @@ def main():
             root.after(0, poll_board)
         root.mainloop()
         memory.save(players[0],score_tracker,time.monotonic())
+        logger.write_trail(players[0],time.monotonic(),True)
 
 
 if __name__ == "__main__":

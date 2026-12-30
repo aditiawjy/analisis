@@ -33,6 +33,8 @@ RACE = 8.,45.       # metres from the goal line between which defenders can be o
 RACING = 5.         # metres a second towards the goal; the ball beside a jogging player is slower
 HELD = 1.5          # metres to a defender who has the ball himself
 ASIDE = 22.         # metres beside the middle
+KEEPS = 3.          # seconds a side still counts as having the ball after its last touch, unless the other side takes it
+AGAIN = .6          # seconds between two touches that prove it; a single one is often a shirt read wrong
 TIMES = 3           # so often in a match is a weakness
 TRIED = 4           # finished attacks before an attack can be called stuck
 STUCK,FREED = .2,.34    # share of them reaching the box, or ending in a shot; 59% is normal.
@@ -40,6 +42,7 @@ STUCK,FREED = .2,.34    # share of them reaching the box, or ending in a shot; 5
 SPACE,KEEPER,DEFENCE,BEHIND = "ruang kosong","kiper","bek","bek ketinggalan"
 BLOCKED = "serangan buntu"
 OUTRUN = "kalah lari"
+KICK = "tendangan bebas"
 
 
 class WeakSpots:
@@ -52,11 +55,14 @@ class WeakSpots:
         self.told = None        # when an attacker had room, his team, metres
         self.through = None     # when an attacker got through, his team, defenders left
         self.race = None        # when the defence was outrun, the attacking team, defenders left
+        self.kick = None        # when a free kick lay near the goal, the attacking team, metres
+        self.touch = None       # the last touch seen: time, team
+        self.has = None         # the side that has the ball or just played it: time of its last touch, team
         self.known = set()      # team and sign that were announced
         self.stuck = {}         # attacking team that hardly reaches the box: entered, tried
         self.news = None        # when a sign first became clear, team, sign, reason
         self.queue = []         # signals not yet written down: kind, defending team, value
-        self.fired = []         # signals of an attack for SignalWatch: time, kind, attacking team, value, depth, team-mates along
+        self.fired = []         # signals of an attack for SignalWatch: time, kind, attacking team, value, depth, team-mates along, who had the ball
         self.count = 0          # how many shots were taken in
         self.after = float("-inf")
         self.clear()
@@ -72,7 +78,8 @@ class WeakSpots:
         """Announce a signal of the attack on this defending team."""
         self.queue.append((kind,team,value))
         along = sum(i!=team and relative(x,way)<depth+6 and hypot(x-ball[0],y-ball[1])>2.5 for i,x,y in players)
-        self.fired.append((now,kind,1-team,round(value),depth,along))
+        keeps = self.keeps(now)
+        self.fired.append((now,kind,1-team,round(value),depth,along,"tidak terlihat" if keeps is None else "bek" if keeps==team else "penyerang"))
 
     def close(self,until=float("inf")):
         rooms = [room for t,_,room in self.rows if t<=until]
@@ -80,12 +87,14 @@ class WeakSpots:
             self.attacks.append((self.rows[0][0],self.team,float(median(rooms))))
         self.clear()
 
-    def observe(self,now,ball,players,people,direction,shots=(),stop=False,owner=None):
+    def observe(self,now,ball,players,people,direction,shots=(),stop=False,owner=None,touch=None):
         """ball, players (team, x, y) and people (x, y) are in metres.
 
         people are all persons seen, also those of an unknown team: a marker
-        easily gets no colour. shots is ShotTracker.done.
+        easily gets no colour. shots is ShotTracker.done. touch is the team
+        at the ball, less certain than owner.
         """
+        self.follow_ball(now,owner,touch,stop)
         new,self.count = shots[self.count:],len(shots)
         if stop or not direction or new or (self.told and owner is not None and owner!=self.told[1]):
             self.told = None
@@ -107,8 +116,13 @@ class WeakSpots:
         if not lane:
             self.told = None
         # Before the count of people: on a break the camera shows only five to seven.
-        self.outrun(now,team,depth,ball,players,people,way)
-        self.left_behind(now,team,depth,ball,players,people,way)
+        if self.keeps(now)==team:
+            self.ahead.clear()          # a back pass runs at the goal as well, but nobody attacks
+            self.path.clear()
+            self.open.clear()
+        else:
+            self.outrun(now,team,depth,ball,players,people,way)
+            self.left_behind(now,team,depth,ball,players,people,way)
         if len(people)<8 or not NEAR<=depth<=FAR or abs(ball[1]-34)>26:
             return
         if self.team!=team:
@@ -127,6 +141,24 @@ class WeakSpots:
                 self.fire(now,SPACE,team,min(r for *_,r in last),depth,ball,players,way)
             self.last_space[team] = now
             self.told = now,1-team,min(r for *_,r in last)
+
+    def follow_ball(self,now,owner,touch,stop):
+        """Who has the ball. Once the defenders have it, the danger of a moment ago is over."""
+        if stop:
+            self.touch = self.has = None
+            return
+        sure = owner in (0,1)
+        team = owner if sure else touch
+        if team is None:
+            return
+        if sure or self.touch and self.touch[1]==team and now-self.touch[0]<=AGAIN:
+            self.has = now,team
+            self.race,self.through,self.told = (row if row and row[1]==team else None for row in (self.race,self.through,self.told))
+        self.touch = now,team
+
+    def keeps(self,now):
+        """The team that has the ball or was the last to play it, or None."""
+        return self.has[1] if self.has and 0<=now-self.has[0]<=KEEPS else None
 
     def outrun(self,now,team,depth,ball,players,people,way):
         """The ball runs at the goal with at most one defender in front of it: a high line or a lost race.
@@ -286,6 +318,8 @@ def signal_text(kind,team,value,names):
         return f"BEK {weak} KALAH LARI!  {strong} lari ke gawang, "+(f"tinggal {value} orang di depannya" if value else "tidak ada yang menghadang")
     if kind==SPACE:
         return f"RUANG KOSONG!  {strong} bebas {value:.0f} meter di depan gawang {weak}"
+    if kind==KICK:
+        return f"TENDANGAN BEBAS!  {strong} {value:.0f} meter dari gawang {weak}"
     if kind.rstrip("!")==BLOCKED:
         return f"SERANGAN {strong} BUNTU:  {value}"
     title = {KEEPER:f"KIPER {weak} LEMAH",DEFENCE:f"BEK {weak} LEMAH",SPACE:f"{weak} BANYAK RUANG KOSONG",
@@ -295,7 +329,7 @@ def signal_text(kind,team,value,names):
 
 def goal_near(weak,now):
     """The danger of this moment: its kind, the attacking team and the value, or None. The most urgent one comes first."""
-    return next(((kind,*row[1:3]) for kind,row in ((BEHIND,weak.through),(OUTRUN,weak.race),(SPACE,weak.told))
+    return next(((kind,*row[1:3]) for kind,row in ((KICK,weak.kick),(BEHIND,weak.through),(OUTRUN,weak.race),(SPACE,weak.told))
                  if row and 0<=now-row[0]<=2.5),None)
 
 

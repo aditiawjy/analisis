@@ -64,6 +64,42 @@ class InterceptionTests(unittest.TestCase):
             cut.settle(9.,())
             self.assertEqual(len(cut.done),counted)
 
+    def test_the_rival_who_steps_in_front_of_the_receiver_cut_it_off(self):
+        rows = passing(length=18.,seconds=1.2,took=3,gap=.3)
+        for i,counted in ((-4,1),(-5,0)):           # .3 seconds before the end, and .6
+            now,touch,ball,men = rows[i]
+            seen = list(rows)
+            seen[i] = now,touch,ball,men+[(0,ball[0]+1,ball[1])]
+            seen[-3:] = [(t,k,b,m+[(0,b[0]+1.5,b[1])]) for t,k,b,m in seen[-3:]]
+            self.assertEqual(play(seen)["potong_operan_b_laga"],counted)
+
+    def lose(self,rows,shots=()):
+        r = Interceptions()
+        for now,touch,ball,men in rows:
+            r.observe(now,touch,ball,men,[m[1:] for m in men],shots)
+        r.observe(30.,None,None,(),shots=shots)
+        return tuple(r.losses(30.).values()),r
+
+    def test_every_ball_lost_counts_once(self):
+        tackle = [(t,k,b,men+[(0,b[0]-2,b[1])] if k==1 else men) for t,k,b,men in passing(length=3.,took=6)]      # the one robbed stands by
+        lost,r = self.lose(tackle)
+        self.assertEqual((lost,r.stats(30.)["potong_operan_b_laga"]),((1,0),0))
+        self.assertEqual([(team,round(length),why) for _,team,length,_,why in r.log],[(0,3,"terlalu dekat")])
+        self.assertEqual(self.lose(passing(took=6))[0],(1,0))           # an interception is one ball lost, not two
+        self.assertEqual(self.lose(passing(took=2))[0],(1,0))           # also when the rival had it only briefly
+        self.assertEqual(self.lose(passing(0,took=6))[0],(0,1))
+        unknown = [(t,k,None,()) for t,k,_,_ in tackle]                 # nobody's place is known
+        self.assertEqual(self.lose(unknown)[0],(1,0))
+
+    def test_what_is_no_ball_lost(self):
+        self.assertEqual(self.lose(passing(length=3.,took=2))[0],(0,0))                     # one moment is not enough
+        rows = passing(length=3.,took=6)
+        self.assertEqual(self.lose(rows,[(rows[4][0]+.1,"a",20.)])[0],(0,0))                # a shot
+        same = [(i*.25,int(i>=5),(40.,30.),[(int(i>=5),40.,30.5)]) for i in range(10)]
+        self.assertEqual(self.lose(same)[0],(0,0))                                          # one man, his shirt read wrongly
+        late = [(t+(8 if k==1 else 0),k,b,m) for t,k,b,m in rows]
+        self.assertEqual(self.lose(late)[0],(0,0))
+
     def test_a_tackle_is_no_interception(self):
         self.assertEqual(play(passing(free=.8,seconds=2.5))["potong_operan_b_laga"],0)      # the rival was beside it
         self.assertEqual(play(passing(length=4.))["potong_operan_b_laga"],0)        # it hardly moved

@@ -12,8 +12,11 @@ from defense_grade import DefenceRecord, defence_grades
 from keeper_grade import keeper_columns, keeper_grades
 from goal_pattern import GoalStory
 from exchange import exchange as attack_exchange
+from five_points import Midfield, five_points
+from big_chances import big_chance_text
+from free_kicks import NEAR as KICK_NEAR, FreeKicks, free_kick_text
 from defense_windows import DefenseWindows
-from weak_spots import WeakSpots
+from weak_spots import KICK, WeakSpots
 from player_tracker import PlayerTracker, MarkerTracker, PenaltyTracker
 from possession_tracker import BallHolder, PossessionTracker, nearby_team, relative
 from shot_tracker import ShotTracker
@@ -22,9 +25,11 @@ from header_tracker import HeaderTracker, at_goal
 from chance_tracker import ChanceTracker
 from name_plates import NamePlates
 from support import Support
-from player_form import UNREAD, PlayerForm, deeds_list, deeds_text, marks_list, player_text, sharp_list, standouts
+from player_form import UNREAD, PlayerForm, backs_list, backs_text, deeds_list, deeds_text, marks_list, player_text, sharp_list, standouts
 from corner_tracker import CornerTracker
 from interceptions import Interceptions
+from missed_cuts import MissedCuts
+from duels import Duels
 
 
 NAMING = 3.         # seconds that a name may take to be read
@@ -256,6 +261,7 @@ class MatchPatterns:
 
     def __init__(self):
         self.remember = None    # called before the teams are recognised again
+        self.trail = None       # jejak.Trail, when the places are to be kept for a replay
         self.reader = None      # Tesseract and the thread that runs it, for the players' names
         self.reset()
 
@@ -272,14 +278,19 @@ class MatchPatterns:
         return standouts(self.form.marks(self.results.results))
 
     def deeds_text(self,names):
-        return deeds_text(self.form.actions(self.results.results),dict(zip("ab",names)))
+        names = dict(zip("ab",names))
+        return "\n".join(filter(None,(deeds_text(self.form.actions(self.results.results),names),backs_text(self.form.backs(),names),
+                                        big_chance_text(self,names),free_kick_text(self.free,self.story.goals,names))))
 
     def players_stats(self):
         did,everybody = self.form.actions(self.results.results),self.form.roster(self.results.results)
+        backs = self.form.backs()
         return {**{f"pemain_nilai_{key}":marks_list(everybody,key) for key in "ab"},
                 **{f"pemain_{word}_{key}":"; ".join(map(player_text,rows))
                    for key,found in self.standouts().items() for word,rows in zip(("bagus","kurang"),found)},
-                **{f"pemain_{what}_{key}":deeds_list(did,key,what) for key in "ab" for what in ("tembakan","dipotong","memotong")},
+                **{f"pemain_{what}_{key}":deeds_list(did,key,what) for key in "ab" for what in ("tembakan","dipotong","memotong","mematikan","gagal")},
+                **{f"bek_naik_{key}":backs_list(backs,key) for key in "ab"},
+                **{f"bek_belum_naik_{key}":backs_list(backs,key,False) for key in "ab"},
                 **{f"pemain_tajam_{key}":sharp_list(did,key) for key in "ab"}}
 
     def reset(self, teams=(), keep_tempo=False):
@@ -312,6 +323,9 @@ class MatchPatterns:
         self.told = {}          # what the names said about each shot, as passed on
         self.corners = CornerTracker()
         self.cuts = Interceptions()
+        self.duels = Duels()
+        self.midfield = Midfield()
+        self.missed = MissedCuts()
         self.support = Support()
         self.last_view = LastView()
         self.mistakes = DefenceRecord()
@@ -319,6 +333,7 @@ class MatchPatterns:
         self.exposures = DefenseWindows()
         self.away = False           # the camera cut away, and no player was seen on the pitch since
         self.story = GoalStory()    # how the ball and both teams moved before each shot and goal
+        self.free = self.story.free = FreeKicks()
         self.board = None       # goals of a and b on the scoreboard, and the minute
         self.verdicts = ("",""),("","")     # on the attack and the defence of a and b, until now
         self.saved = None       # by the game's own count: goals and saves of both keepers, order of the names,
@@ -369,6 +384,9 @@ class MatchPatterns:
         self.tracker.direction *= -1
         self.tracker.orientation.manual = True
         self.direction_changed = True
+        self.free.clear()
+        self.midfield.clear()
+        self.missed.clear()
         self.possession = PossessionTracker(self.tracker.direction if self.possession.our_direction else None)
         self.current = None
         self.results.pending = None     # its goal was the other one
@@ -479,6 +497,10 @@ class MatchPatterns:
         self.form.observe(now,(None,None),None,stop=True,frozen=True)
         self.corners.observe(now,None,(),None,frozen=True)
         self.cuts.observe(now,None,None,(),shots=self.shots.done,stop=True)
+        self.duels.clear()
+        self.free.clear()
+        self.midfield.clear()
+        self.missed.clear()
         self.mistakes.clear()
         self.weak.close()
         self.exposures.clear()
@@ -567,6 +589,18 @@ class MatchPatterns:
             cut = self.cuts.fresh.pop(0)
             if not form.cut(*cut):
                 form.nameless.append((cut[0],form.cut,cut))
+        while self.cuts.turned and (not self.unnamed or self.unnamed[0][1]>self.cuts.turned[0][0]+1):
+            loss = self.cuts.turned.pop(0)
+            if not form.lost_ball(*loss):
+                form.nameless.append((loss[0],form.lost_ball,loss))
+        while self.duels.fresh and (not self.unnamed or self.unnamed[0][1]>self.duels.fresh[0][0]):
+            stop = self.duels.fresh.pop(0)
+            if not form.stopped(*stop):
+                form.nameless.append((stop[0],form.stopped,stop))
+        while self.missed.fresh and (not self.unnamed or self.unnamed[0][1]>self.missed.fresh[0][0]):
+            miss = self.missed.fresh.pop(0)
+            if not form.missed_by(*miss):
+                form.nameless.append((miss[0],form.missed_by,miss))
         mode = self.tracker.orientation
         sure = self.tracker.teams and (mode.manual or (mode.settled and not mode.conflict))
         direction = self.tracker.direction if sure else None
@@ -627,8 +661,14 @@ class MatchPatterns:
         way = self.tracker.direction if sure else None
         self.mistakes.observe(now,touch,ball,players,people,way,stop)
         self.cuts.observe(now,touch,ball,players,people,self.shots.done,stop)
+        self.duels.observe(now,touch,ball,players,way,stop)
+        self.midfield.observe(now,touch,ball,players,people,way,stop)
+        self.missed.observe(now,touch,ball,players,way,stop)
+        self.follow_free_kick(now,ball,players,way,stop)
         owner = getattr(sample,'owner',-1)
-        self.weak.observe(now,ball,players,people,way,self.shots.done,stop,owner)
+        if self.trail is not None:
+            self.trail.add(now,touch,owner,getattr(sample,'reason',''),ball,players,people,way,stop,self.shots.done)
+        self.weak.observe(now,ball,players,people,way,self.shots.done,stop,owner,touch)
         crossed = {i for t,i in reversed(self.defense.crossings) if 0<=now-t<=.85}
         entered = None
         own_box = False
@@ -659,6 +699,15 @@ class MatchPatterns:
         self.story.observe(now,ball,players,people,stop,self.sure_direction(),self.plates.now)
         self.support.observe(now,ball,players,self.sure_direction(),stop)
         self.story.follow(self.shots.done,self.corners.done,self.sure_direction(),now)
+
+    def follow_free_kick(self,now,ball,players,way,stop):
+        self.free.observe(now,ball,players,way,stop)
+        fresh,self.free.fresh = self.free.fresh,None
+        if fresh and fresh[2]<=KICK_NEAR:
+            self.weak.queue.append((KICK,1-fresh[1],fresh[2]))
+        if self.free.counted and self.free.done[-1][2]<=KICK_NEAR:
+            _,key,far,_ = self.free.done[-1]
+            self.weak.kick = now,"ab".index(key),far
 
     def sure_direction(self):
         """Where team a attacks, or None while that may still change."""
@@ -906,6 +955,7 @@ class MatchPatterns:
         # What counts as quick is only known for a whole minute.
         if seconds==60:
             result.update(attack_exchange(self,end))
+            result.update(five_points(self,end,result))
         data = self.metrics(seconds,end,False)
         result.update(cakupan_gerak=data["valid_persen"])
         # A replay hides the match but does not change how it was played. Half of

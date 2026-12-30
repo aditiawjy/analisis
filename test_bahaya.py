@@ -384,6 +384,7 @@ class LineTests(unittest.TestCase):
                    display_names=lambda:("DEN","NOR"),shown_clock=lambda:"69:37",
                    observe_scorer=lambda *a:None)
         watch = GoalWatch(board)
+        self.p.form = NS(unseen_goals={})
         self.p.entries.events.append((80.,"b"))
         board.score,board.last_goal_at = (1,0),100
         row = watch.poll(self.p,100.)

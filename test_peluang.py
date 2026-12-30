@@ -165,6 +165,8 @@ class GoalTests(unittest.TestCase):
         row = self.score((1,0),126)
         self.assertEqual((row["tim"],row["detik_sebelum_papan"]),("b",13))
         self.assertEqual([k for _,k,_ in self.p.shots.done],["b"])
+        # Nobody saw the shot, so who took the ball into the box need not be the scorer.
+        self.assertEqual(self.p.form.unseen_goals,{(115,"b"):128})
 
     def test_celebration_followed_by_a_replay_is_one_break(self):
         play(self.p,0,69)

@@ -2,6 +2,10 @@
 
 A tackle is something else: there the rival is already beside the ball when it
 goes. Only what was seen clearly counts, so the number is a lower bound.
+
+Every other time the ball changes hands is counted apart, as a ball lost: a
+tackle, a loose pass, a clearance. For that both teams have to keep it for a
+while, but nobody's place on the pitch has to be known.
 """
 from collections import deque
 from math import hypot
@@ -16,6 +20,7 @@ FAR,SAILING = 20.,4.5   # metres of a long ball, and the seconds it may take
 ALONE = 2.5         # metres to the nearest rival of a ball on its way
 SOON = 1.5          # seconds in which it must be seen like that, or it was lost in a duel
 ARRIVED = 2.        # metres to a team-mate: the pass came through and was lost afterwards
+INFRONT = .4        # seconds before the rival has it in which a team-mate may be that near: the rival stepped in front of him
 KEPT = 3.           # seconds to the second touch of the team that took it
 ROOM = 4.           # metres to anybody else; with less a third touch must show who has it
 SAME,MOMENT,RIVAL = 4.,1.,6.    # another team at the same place at once, and no rival near: the same man
@@ -27,6 +32,8 @@ STILL,WITHIN = 3,2.     # touches of the first team right after it, and in how m
 NEXT,LEEWAY = 1.,3.     # seconds after it, and metres of error, in which the ball must still be near that place
 BESIDE,RACE = 4.,1.     # metres from the ball and seconds: he ran along with it, a duel and no pass
 MEMORY = 8.
+HOLDS,HOLD = 3,.8   # touches of one team, and seconds between the first and the last, that show it has the ball
+LATEST = 6.         # seconds from the last touch of one team to the first of the other; later nobody knows what came between
 
 
 class Interceptions:
@@ -34,12 +41,19 @@ class Interceptions:
         self.done = []      # time, team that won the ball
         self.waiting = []   # time, team, moment the ball left the other one
         self.fresh = []     # the same for those that count, until the names are found
+        self.lost = []      # time, team that lost the ball, in whatever way
+        self.turned = []    # each of those once more, with the moment it left, until the names are found
+        self.leaving = []   # the same before it is known whether that was a shot, with the rest of the line for the log
+        self.log = []       # time, team that lost it, metres and seconds on the way, why it is no interception
         self.clear()
 
     def clear(self):
         """Nothing is joined across a pause."""
         self.touches = deque()      # time, team, ball or None for an unknown place, and distances as below
         self.flight = deque()       # time, ball, metres from it to the nearest man of each team, and to anybody
+        self.run = None             # the touches of one team in a row: team, first and last time, how many, ball and distances at the first
+        self.has = None             # team that has the ball, its last touch, ball
+        self.why = ""               # why the last change was no interception
 
     def observe(self,now,touch,ball,players,people=(),shots=(),stop=False):
         """ball, players (team, x, y) and people (x, y) are in metres, shots are (time, "a" or "b", ...).
@@ -61,11 +75,35 @@ class Interceptions:
             if ball is not None:
                 self.flight.append((now,ball,*near,away(people)[0] if people else 0.))
             return
+        if not self.touches or self.touches[-1][1]!=touch:
+            self.why = ""
         # The nearest one is the man on the ball himself.
         self.touches.append((now,touch,ball,near,away(people)[1] if near and people else 99.))
         left = self.cut_off(touch)
         if left is not None:
             self.waiting.append((now,touch,left))
+        self.follow(now,touch,ball,near)
+
+    def follow(self,now,touch,ball,near):
+        """Notice when the other team has the ball."""
+        run = self.run
+        if run is None or run[0]!=touch or now-run[2]>KEPT:
+            run = self.run = [touch,now,now,0,ball,near]
+        run[2],run[3] = now,run[3]+1
+        if self.has and self.has[0]==touch:
+            self.has = touch,now,ball or self.has[2]
+        elif run[3]>=HOLDS and now-run[1]>=HOLD:
+            if self.has and run[1]-self.has[1]<=LATEST:
+                loser,left,here = self.has
+                there,beside = run[4],run[5]
+                length = hypot(here[0]-there[0],here[1]-there[1]) if here and there else None
+                # The same man at the same place, his shirt read wrongly for a while.
+                if not (length is not None and length<=SAME and run[1]-left<=MOMENT and beside[loser]>RIVAL):
+                    self.leaving.append((run[1],loser,left,length,self.why))
+            self.has = touch,now,ball
+
+    def no(self,why):
+        self.why = why
 
     def settle(self,now,shots):
         """A shot stopped by a defender or the keeper is no pass.
@@ -73,6 +111,13 @@ class Interceptions:
         Nor did the ball change hands when the first team simply plays on: for a
         moment something else near a rival was taken for the ball.
         """
+        while self.leaving and now-self.leaving[0][0]>=SETTLED:
+            t,team,left,length,why = self.leaving.pop(0)
+            shot = any(key=="ab"[team] and left-1<=at<=t for at,key,*_ in shots)
+            if not shot:
+                self.lost.append((t,team))
+                self.turned.append((t,team,left))
+            self.log.append((t,team,length,t-left,"tembakan" if shot else why))
         while self.waiting and now-self.waiting[0][0]>=SETTLED:
             t,team,left = self.waiting.pop(0)
             after = [row[1] for row in self.touches if t<row[0]<=t+WITHIN]
@@ -85,6 +130,7 @@ class Interceptions:
             if not any(key=="ab"[1-team] and left-1<=at<=t for at,key,*_ in shots):
                 self.done.append((t,team))
                 self.fresh.append((t,team,left))
+                self.turned.append((t,1-team,left))
 
     def misplaced(self,t):
         """The next two sightings are out of reach from there: a mark was taken for the ball."""
@@ -104,33 +150,51 @@ class Interceptions:
             had.append(rows.pop())
         # The second touch settles it. A shirt read wrongly for a moment gives
         # the other team two touches in between, never a longer spell.
-        if len(won) not in (2,3) or won[0][0]-won[-1][0]>KEPT or len(had)<2 or had[0][0]-had[-1][0]<KNOWN:
+        if len(won) not in (2,3):
             return
+        if won[0][0]-won[-1][0]>KEPT:
+            return self.no("sentuhan perebut terlalu jarang")
+        if len(had)<2 or had[0][0]-had[-1][0]<KNOWN:
+            return self.no("tim pengoper cuma sebentar pegang bola")
         if (len(won)==2)!=(min(won[-1][4],won[-2][4])>=ROOM):
-            return
+            return self.no(self.why or "menunggu sentuhan ketiga")
         if rows and had[-1][0]-rows[-1][0]<=MOMENT:
             (_,_,here,near,_),there = had[-1],rows[-1][2]
             if here and there and hypot(here[0]-there[0],here[1]-there[1])<=SAME and near[winner]>RIVAL:
-                return
+                return self.no("warna kaus salah baca")
         start,end = had[0][0],won[-1][0]
         left = next((ball for t,_,ball,*_ in had if ball and start-t<=NEARBY),None)
         got = next((ball for t,_,ball,*_ in reversed(won) if ball and t-end<=NEARBY),None)
-        if left is None or got is None or min(got[0],105-got[0])<GOAL and abs(got[1]-34)<14:
-            return
+        if left is None or got is None:
+            return self.no("tempat bola tidak diketahui")
+        if min(got[0],105-got[0])<GOAL and abs(got[1]-34)<14:
+            return self.no("di depan gawang")
         length,spent = hypot(got[0]-left[0],got[1]-left[1]),end-start
-        if spent>(SAILING if length>=FAR else FLIGHT) or not SHORT<=length<=FASTEST*spent:
-            return
+        if spent>(SAILING if length>=FAR else FLIGHT):
+            return self.no("terlalu lama")
+        if not SHORT<=length<=FASTEST*spent:
+            return self.no("terlalu dekat" if length<SHORT else "bola melompat")
         way = [(t-start,hypot(ball[0]-left[0],ball[1]-left[1]),near[1-winner],near[winner],near[2])
                for t,ball,*near in self.flight if start<t<end]
-        if any(t>=.5 and mate<=ARRIVED for t,_,mate,*_ in way):
-            return
+        if any(t>=.5 and spent-t>INFRONT and mate<=ARRIVED for t,_,mate,*_ in way):
+            return self.no("sempat sampai ke kawan")
         if way and spent-way[0][0]>=RACE and all(rival<=BESIDE for _,_,_,rival,_ in way):
-            return
+            return self.no("adu lari")
         # Still at the feet of the man who dribbles, it is not on its way yet.
         gone = any(t<=SOON and (gone>=max(SHORT,QUICK*t) or rival>=ALONE and min(mate,anybody)>ARRIVED)
                    for t,gone,mate,rival,anybody in way)
         if gone if length>=LONG else length>=QUICK*spent:
             return start
+        return self.no("bola tidak terlihat lepas")
 
     def stats(self,end):
         return {f"potong_operan_{key}_laga":sum(team==i and t<=end for t,team in self.done) for i,key in enumerate("ab")}
+
+    def losses(self,end):
+        """Every ball lost to the rival. An interception that was too short to be seen as one is added."""
+        found = {}
+        for i,key in enumerate("ab"):
+            lost = [t for t,team in self.lost if team==i and t<=end]
+            cut = [t for t,team in self.done if team==1-i and t<=end]
+            found[f"hilang_bola_{key}_laga"] = len(lost)+sum(not any(abs(t-at)<=KEPT for at in lost) for t in cut)
+        return found

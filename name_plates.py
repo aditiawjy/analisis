@@ -34,6 +34,7 @@ INK = (.35,.45,0),(.25,.75,.5)      # where ink begins and how soft its edge is,
 SPELLING = Path(__file__).with_name("nama_pemain.txt")      # names as a person read them
 ALIKE = str.maketrans("CDGQVWYJ","OOOOUUUI")      # letters the reader takes for each other on small plates
 ALIKE_NEARLY = .8   # likeness once those count as the same
+ANYWHERE = .85      # likeness of the last name to one of those with another number, or with none
 NEARLY = .75        # likeness to one of those; KANE and MANE, both 10, reach .71
 
 
@@ -151,6 +152,10 @@ def parse(text,side):
     name = " ".join(words).translate(LETTERS)
     name = re.sub(r"^[^A-ZÀ-Þ]+|[^A-ZÀ-Þ]+$","",name)
     name = re.sub(r"^[A-Z] (?=[A-Z]\. ?[A-Z])","",name)       # the edge of the plate read as a letter
+    # VV. OSIMHEN, DO. AKPEYI, G6. ALABA: the edge of the first letter read as a second one.
+    first = re.match(r"([A-Z])([A-Z\d])\.",name)
+    if first and (first[1]==first[2] or first[2].isdigit() or any(first[1] in g and first[2] in g for g in INITIALS)):
+        name = name[0]+name[2:]
     if not re.fullmatch(r"[1-9]\d?",number) or sum(c.isalpha() for c in name)<3:
         return None
     return int(number),name
@@ -292,17 +297,78 @@ def agreed(readings,weights=()):
 
 @lru_cache(1)
 def spellings():
-    """Names by number from the list; without the file everything stays as it was read."""
+    """Names by number from the list, 0 for those without one; without the file everything stays as it was read."""
     found = {}
     try:
         lines = SPELLING.read_text(encoding="utf-8-sig").splitlines()
     except (OSError,UnicodeDecodeError):
         return found
     for line in lines:
+        line = line.partition("=")[0]
         number,_,name = line.strip().partition(" ")
         if number.isdigit() and name.strip():
             found.setdefault(int(number),[]).append(name.strip().upper())
+        elif line.strip() and not line.startswith("#"):
+            found.setdefault(0,[]).append(line.strip().upper())
     return found
+
+
+@lru_cache(1)
+def misread():
+    """Readings too far off to guess, with the number and name they stand for: 19 D. SIDIBE = O. SWWIBE in the list."""
+    try:
+        lines = SPELLING.read_text(encoding="utf-8-sig").upper().splitlines()
+    except (OSError,UnicodeDecodeError):
+        return {}
+    found = (re.fullmatch(r"\s*(\d+) ([^=]+?)\s*=\s*(.+?)\s*",line) for line in lines if not line.startswith("#"))
+    return {row[3]:(int(row[1]),row[2]) for row in found if row}
+
+
+def parts(name):
+    """The initial, or nothing, and the letters of the rest."""
+    found = re.match(r"([A-ZÀ-Þ]{1,2})\d?(?:\.\s*|\s+)(?=[^\W\d]{3})",name) if not re.match(r"(DE|DI|EL|VAN|AL|LE|LA|DA|DO) ",name) else None
+    return (found[1] if found else ""),re.sub(r"[^A-ZÀ-Þ]","",name[found.end():] if found else name)
+
+
+def outline(text):
+    """Letters of the same shape made equal; LI and IJ side by side look like a U."""
+    return re.sub("LI|IJ","U",text).translate(ALIKE)
+
+
+@lru_cache(1)
+def listed():
+    """Every name exactly as it stands in the list."""
+    return {name for group in spellings().values() for name in group}
+
+
+@lru_cache(1)
+def everybody():
+    """Every name of the list as initial and rest. EA writes no initials, so the bare last name counts as well."""
+    names = listed()
+    found = {name:parts(name) for name in names}
+    for name in names:
+        bare = re.sub(r"^[A-Z]\. ","",name)
+        if bare!=name:
+            found.setdefault(bare,("",parts(name)[1]))
+    return found
+
+
+def known_name(read):
+    """The name in the list that a reading with an unlisted number means, or None. A player's number differs from game to game."""
+    if read in everybody():
+        return read
+    first,last = parts(read)
+    if len(last)<5:
+        return None
+    best,result = ANYWHERE,None
+    for name,(initial,rest) in everybody().items():
+        if abs(len(rest)-len(last))>2 or bool(first)!=bool(initial) or first and first[0]!=initial[0] and {first[0],initial[0]}!={"D","O"}:
+            continue
+        score = max(difflib.SequenceMatcher(None,last,rest).ratio(),
+                    difflib.SequenceMatcher(None,outline(last),outline(rest)).ratio()-.01)
+        if score>best:
+            best,result = score,name
+    return result
 
 
 @lru_cache(4096)
@@ -310,16 +376,54 @@ def spelled(player):
     """The right spelling of a name that was read nearly right."""
     if player is None:
         return None
+    # M. AMOURA is a player himself, but number 8 of Argentina is M. ACUNA.
+    if player[1] in misread() and (player[1] not in listed() or misread()[player[1]][0]==player[0]):
+        return misread()[player[1]]
+    if player[1] in listed():
+        return player           # read letter by letter as it is written
     letters = lambda text:re.sub(r"[^A-Z]","",text)
     def likeness(name):
         read,right = letters(player[1]),letters(name)
         plain = difflib.SequenceMatcher(None,read,right).ratio()
-        # LI and IJ side by side look like a U.
-        outline = lambda text:re.sub("LI|IJ","U",text).translate(ALIKE)
         shape = difflib.SequenceMatcher(None,outline(read),outline(right)).ratio()
         return max(plain,shape if shape>=ALIKE_NEARLY else 0.)
     best = max(spellings().get(player[0],()),key=likeness,default=None)
-    return (player[0],best) if best and likeness(best)>=NEARLY else player
+    if best and likeness(best)>=NEARLY:
+        return player[0],best
+    return player[0],known_name(player[1]) or player[1]
+
+
+TWINS = "17","27","79","68","56","38","89","08","06","35","58"      # digits read for each other on small plates
+INITIALS = "OCGDQ","ILJT1","MNWHUV","PRBFE"
+
+
+def numbers_alike(a,b):
+    """One of them may be the other read wrong: one digit that looks like it, or a digit lost."""
+    a,b = str(a),str(b)
+    if len(a)!=len(b):
+        return min(a,b,key=len) in max(a,b,key=len)
+    wrong = [x+y for x,y in zip(a,b) if x!=y]
+    return len(wrong)==1 and (wrong[0] in TWINS or wrong[0][::-1] in TWINS)
+
+
+@lru_cache(20000)
+def one_man(a,b):
+    """Whether two readings, number and name, are one player of one team.
+
+    FCB - ARS, 30 December: ALABA was listed as 27, 1 and 79, and XHAKA twice as 34.
+    """
+    ratio = lambda x,y:difflib.SequenceMatcher(None,x,y).ratio()
+    (first,last),(other,rest) = parts(a[1]),parts(b[1])
+    alike = ratio(last,rest)
+    if a[0]==b[0]:
+        return max(alike,ratio(a[1],b[1]))>=.55
+    if alike<.8 or all(p[1] in spellings().get(p[0],()) for p in (a,b)):
+        return False                        # both are in the list, so there are two of them
+    if first and other:                     # two of one team with the same initial and name are hardly ever seen
+        return first[0]==other[0] or any(first[0] in group and other[0] in group for group in INITIALS)
+    if not first and not other and " " in a[1].strip() and " " in b[1].strip() and min(len(last),len(rest))>=9:
+        return alike>=.85                   # DANI CEBALLOS: written out in full
+    return alike>=.85 and numbers_alike(a[0],b[0])      # TORRES 4 and TORRES 11 are two players
 
 
 def same_player(a,b):

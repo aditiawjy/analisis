@@ -228,14 +228,14 @@ def players_seen(rows,k):
     return [next((row[f"pemain_{word}_{k}"] for row in reversed(rows[:end]) if row["pola"]!="JEDA"),"") for word in ("bagus","kurang")]
 
 
-DID = (("tembakan","Tembakan per pemain"),("dipotong","Operannya dipotong lawan"),("memotong","Memotong operan lawan"))
+DID = (("tembakan","Tembakan per pemain"),("dipotong","Operannya dipotong lawan"),("memotong","Memotong operan lawan"),("mematikan","Mematikan penyerang lawan"))
 
 
 def deeds_seen(rows,k):
     """Who shot, whose passes were cut off and by whom, as last counted; None in older logs."""
     if f"pemain_tembakan_{k}" not in rows[0]:
         return None
-    return [next((row[f"pemain_{what}_{k}"] for row in reversed(rows) if row[f"pemain_{what}_{k}"]),"") for what,_ in DID]
+    return [next((row[f"pemain_{what}_{k}"] for row in reversed(rows) if row.get(f"pemain_{what}_{k}")),"") for what,_ in DID]
 
 
 def marks_seen(rows,k):

@@ -15,6 +15,7 @@ SURE = .25      # confident enough to override the boot rule
 AT_FEET = .30   # boots look similar, so ask for a little more there
 FOLLOW = -.15   # enough right where the ball is expected, when nothing there is clearer
 REJECT = -.25   # below this the spot is something else
+DOUBT = -.45    # from here on a spot deserves a second look
 
 _hog = cv2.HOGDescriptor((24,24),(12,12),(6,6),(6,6),9)
 _yy,_xx = np.mgrid[-11.5:12,-11.5:12]
@@ -99,6 +100,24 @@ class BallCheck:
                 kept.append((x,y,.85))
         return kept
 
+    def second_look(self,source,spots,values,limit=6,rows=()):
+        """The clearest ball among the doubtful spots, or None.
+
+        The brightest pixel is often one beside the middle of the ball, and that
+        alone can turn a clear ball into a doubtful one. So look around it too.
+        """
+        doubtful = sorted(((value,spot) for value,spot in zip(values,spots) if value>=DOUBT),reverse=True)[:limit]
+        around = [(x+u,y+v) for _,(x,y) in doubtful for u,v in ((1,0),(-1,0),(0,1),(0,-1))]
+        best = max(zip(self.scores(source,around),around),default=None)
+        if not best or best[0]<AT_FEET:
+            return None
+        # A boot can pass for a ball at one size, so beside a foot a closer view has to agree.
+        x,y = best[1]
+        foot = any(abs(x-a)<=max(.85*w,.52*h)+1 and .24*h-1<=y-b<=.66*h+1 for a,b,w,h,*_ in rows)
+        if foot and self.patch_scores([crop(source,x,y,.8)])[0]<AT_FEET+.15:
+            return None
+        return best
+
     def at_feet(self,source,rows,limit=36):
         """A dribbled ball touches the boot, so look for its shape around the feet."""
         h,w = source.shape[:2]
@@ -123,8 +142,11 @@ class BallCheck:
         # Give every detected player a first look before spending extra slots
         # on additional highlights around the same boots.
         spots = [g[k] for k in range(4) for g in groups if k<len(g)][:limit]
-        best = max(((value,x,y) for value,(x,y) in zip(self.scores(source,spots),spots)),default=None)
-        return [(best[1],best[2],.85)] if best and best[0]>=AT_FEET else []
+        values = self.scores(source,spots)
+        best = max(zip(values,spots),default=None)
+        if best and best[0]<AT_FEET:
+            best = self.second_look(source,spots,values,rows=rows)
+        return [(*best[1],.85)] if best else []
 
     def near_track(self,source,center):
         """Recheck small, low-contrast highlights around the moving ball."""
@@ -165,12 +187,15 @@ class BallCheck:
         # speaks for the ball then, so less will do than anywhere else.
         return [(a,b,.81) for (a,b),score in zip(spots,values) if score>=FOLLOW]
 
-    def sweep(self,source,limit=90):
+    def sweep(self,source,limit=140,rows=()):
         """Look over the whole pitch for a ball far from any player."""
         spots = small_spots(source)[:limit]
         values = self.scores(source,spots)
         found = sorted(((value,x,y) for value,(x,y) in zip(values,spots)
                         if value>=AT_FEET),reverse=True)
+        if not found:
+            clear = self.second_look(source,spots,values,rows=rows)
+            found = [(clear[0],*clear[1])] if clear else []
         if not found and hasattr(self,"vectors"):
             # Recheck distant tiny highlights at a larger scale. Keep the
             # same shape classifier and require extra confidence at this scale.

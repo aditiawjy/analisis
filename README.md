@@ -72,6 +72,8 @@ Bola yang tertutup pemain masih sering tidak terbaca.
 - Dilatih juga dengan tiga video EA FC yang punya radar kecil. Radar itu menunjukkan letak bola yang benar, jadi contohnya dikumpulkan otomatis.
 - Bola yang bentuknya sudah jelas tidak lagi ditolak hanya karena diam atau tidak punya bayangan.
 - Kalau belum ada bola yang jelas, aplikasi mencari di sekitar kaki pemain, lalu di seluruh lapangan.
+- Titik yang meragukan dinilai lagi 1 piksel di sekelilingnya, karena titik paling terang sering bukan tengah bola. Di dekat kaki, tampilan yang lebih dekat juga harus setuju supaya sepatu tidak ikut. Di 97 gambar dari laga BIH-NGA, bola yang ditemukan naik dari 59 menjadi 68.
+- Pengenalnya dilatih lagi dengan 1.416 contoh bola dari BIH-NGA dan MEX-ITA (30 Desember 2026), banyak di antaranya di kaki pemain, ditambah titik penalti dan sepatu sebagai contoh bukan bola. Diuji pada laga yang tidak ikut dilatih, bola yang terbaca naik dari 74% menjadi 81% (BIH-NGA) dan dari 89% menjadi 90% serta 92% menjadi 94% (dua potongan MEX-ITA). Sepatu pemain yang jatuh kadang masih dikira bola.
 - Bola yang samar (menempel di sepatu atau kena bayangan) hanya diterima di dekat tempat bola barusan terlihat, dan hanya kalau di situ tidak ada yang lebih jelas. Di tempat lain batasnya tetap ketat, karena melonggarkan semuanya membuat salah baca naik lebih dari dua kali lipat.
 - Dilatih ulang dengan sekitar 800 contoh dari dua laga SABA (POL-NOR dan PSG-VAL), termasuk titik penalti, bendera sudut, dan sepatu sebagai contoh bukan bola. Diuji silang antar laga, tebakan salah turun lebih dari separuh.
 - Dilatih lagi dengan sekitar 1.500 contoh dari empat laga SABA (NZL-CZE, MEX-SWE, BEL-ESP, MAR-CZE), termasuk mikrofon di pinggir lapangan, botol, dan sepatu terang sebagai contoh bukan bola. Batas nilai bola di kaki turun ke 0,30 karena bola yang menempel di kaki sering dinilai terlalu rendah.
@@ -108,6 +110,14 @@ Di bawahnya ada kesimpulan 1 menit terakhir (terbuka, sedang, atau tertutup) dan
 - `SALING SERANG CEPAT`: berganti minimal 3 kali, atau jarak antar serangan (dari awal serangan terakhir sebuah tim ke awal serangan lawan) biasanya paling lama 12 detik. Skor keterbukaan paling rendah 65 (Terbuka).
 - Kalau hanya satu tim yang tercatat menyerang (minimal 2 serangan) dan bola tidak masuk kotak satunya, tulisannya "X lebih banyak menyerang" dan skor keterbukaan paling tinggi 64, walau kedua tim sama-sama maju. Kalau belum ada serangan yang berbalas, tulisannya "kedua tim bergantian maju, belum saling serang".
 - Kalau gerak pemain kurang terbaca, tulisan saling serang tetap muncul tetapi tanpa skor keterbukaan.
+- `POIN x/5` menjawab lima pertanyaan ya/tidak dari panduan pengamatan untuk 1 menit terakhir. Skor 0-100 dihitung terpisah dan tidak berubah karenanya.
+  - *Bergantian*: serangan berganti tim minimal 2 kali.
+  - *Tengah bebas*: minimal 2 kali bola dibawa atau dioper melewati lini tengah dalam 8 detik tanpa lawan dalam 2,5 meter.
+  - *3+ maju*: minimal 2 serangan dengan 3 orang atau lebih di depan.
+  - *Bek mengejar*: minimal 2 kejadian BEK KETINGGALAN atau KALAH LARI.
+  - *Dua kotak*: minimal 3 serangan masuk kotak, dan kedua tim kebagian.
+  - 0-1 Tertutup, 2 Cenderung tertutup, 3 Sedang, 4 Terbuka, 5 Sangat terbuka. Kalau hanya satu tim yang menyerang dan poinnya minimal 2, tulisannya `TEKANAN SATU ARAH`.
+  - Tanda `?` berarti belum cukup terbaca untuk menjawab tidak; selama ada `?`, poinnya tidak diberi nama. Poin ini alat mengamati, bukan ramalan gol. Kolomnya `poin_..._60s` di `*_15s.csv` dan `poin_...` di `*_60s.csv`.
 - Hanya dinilai untuk 1 menit, bukan untuk kotak 15, 30, dan 120 detik.
 - Tayangan ulang tidak ikut dihitung dalam jarak antar serangan. Tidak dinilai kalau arah serangan belum pasti atau lebih dari setengah menitnya jeda.
 - Judul serangan ditambah "Langsung membalas serangan X" kalau serangan dimulai paling lama 8 detik sesudah serangan lawan. Tulisan itu hilang 12 detik sesudah serangan dimulai.
@@ -128,6 +138,15 @@ Baris kuning bertanda ⚠ muncul kalau pembacaan buruk, beserta cara mengatasiny
 
 - Dicatat kalau bola melaju kencang (sekitar 20 meter per detik atau lebih) ke arah gawang, atau bola terlihat di gawang setelah berada di sekitar kotak.
 - **Tendangan bebas** dikenali dari bola yang diam di rumput lalu melaju ke gawang, juga dari sudut sempit dekat garis gawang. Umpan yang tidak mengarah ke gawang dan sepak pojok tidak dihitung.
+- **TENDANGAN BEBAS di dekat gawang** (paling jauh 40 meter) dihitung sendiri, juga kalau tidak menjadi tembakan. Cirinya: permainan lanjut setelah jeda minimal 3 detik, bola diam, seorang penyerang di dekatnya, dan bek terdekat minimal 7 meter.
+  - Gol dan tembakan darinya ditulis `tendangan bebas langsung` atau `umpan tendangan bebas` (dalam 10 detik sesudahnya), bukan lagi tembakan jauh.
+  - Dalam 32 meter muncul sinyal `TENDANGAN BEBAS!` di layar dan terminal. Jumlahnya ada di bawah tabel dan di CSV (`tendangan_bebas_a_laga`).
+  - Diuji pada satu laga (LIV-ASM, 30 Desember 2026): 3 dikenali, termasuk gol 1-1, tanpa salah tebak. Tendangan bebas cepat tanpa jeda dan penalti belum dikenali.
+- **SATU LAWAN SATU DENGAN KIPER** adalah peluang besar: tidak ada bek lagi antara bola dan gawang, jarak paling jauh 22 meter dan paling melebar 12 meter dari tengah gawang. Umpan silang, sepak pojok, bola pantul, tendangan bebas, tusukan dari sayap, dan tembakan jauh tidak dihitung.
+  - Di bawah tabel tertulis jumlahnya, berapa yang jadi gol, berapa yang digagalkan kiper, nama kipernya, dan siapa yang gagal. Saat kiper menang, muncul `PELUANG BESAR GAGAL!` selama 10 detik.
+  - Di CSV: `satu_lawan_satu_a_laga`, `satu_lawan_satu_gol_a_laga`, `satu_lawan_satu_digagalkan_a_laga`. Di `analisis_..._tembakan.csv` ada `satu_lawan_satu`, `hasil`, `jarak`, dan `samping`.
+  - Dari catatan 29-30 Desember 2026, 31 peluang seperti ini yang hasilnya jelas: 18 digagalkan kiper, 12 gol, 1 melenceng (batas jarak belum dipakai, karena belum tercatat waktu itu). Contohnya masih sedikit, jadi bukan ramalan.
+- **Nama pencetak gol** kalau tembakannya tidak terlihat: hanya ditulis kalau pemain terakhir yang terbaca memegang bola di depan gawang (paling jauh 25 meter dari garis gawang dan 16 meter dari tengah). Kalau bola terakhir terlihat di sayap, atau ada nama lain sesudahnya, golnya tetap dihitung untuk tim tetapi tanpa nama pemain.
 - **Kiper jatuh**: kalau bola baru saja di depan gawang lalu kiper tergeletak, itu dicatat sebagai tembakan walau tendangannya tidak terlihat. Bek yang menekel di depan kipernya dan umpan silang yang ditangkap kiper tidak dihitung.
 - "Dari dekat" berarti jaraknya 16,5 meter atau kurang dari tengah gawang.
 - **Kerumunan di depan gawang**: kalau bola terakhir terlihat bergerak kurang dari 11 meter di depan gawang, lalu hilang dan tayangan berpindah, itu dicatat sebagai tembakan tim yang menyerang. Bola yang diam untuk tendangan gawang tidak dihitung.
@@ -148,7 +167,7 @@ Baris kuning bertanda ⚠ muncul kalau pembacaan buruk, beserta cara mengatasiny
 - Setelah tembakan, bola diikuti sampai 10 detik. Hasilnya: gol, ditangkap kiper, ditepis kiper, mental, melenceng, atau belum jelas.
 - **Gol** hanya dari papan skor. **Mental** berarti bola berbalik di depan gawang, tetapi tidak terlihat menyentuh kiper (bisa bek atau tiang).
 - **Belum jelas** sering muncul karena bola mudah hilang di dekat gawang. Bola yang hilang lalu muncul lagi di depan gawang tidak dianggap ditepis, karena bola yang melenceng juga mental dari dinding di belakang gawang.
-- **Permainan dimulai lagi:** kalau hasil tembakan belum jelas sampai ada jeda (minimal 3 detik), cara permainan dimulai lagi ikut dibaca. Bola yang diletakkan diam di kotak gawang berarti tendangan gawang, jadi tembakannya **melenceng**. Sepak pojok untuk tim yang menembak berarti **mental**, atau **ditepis** kalau kiper terlihat menjatuhkan diri dalam 2,5 detik setelah tembakan, di dua gambar atau di satu gambar dan bolanya sempat terlihat di badannya. Ini juga jalan kalau nama pemain tidak terbaca.
+- **Permainan dimulai lagi:** kalau hasil tembakan belum jelas sampai ada jeda (minimal 3 detik), cara permainan dimulai lagi ikut dibaca. Bola yang diletakkan diam di kotak gawang berarti tendangan gawang, jadi tembakannya **melenceng**. Sepak pojok untuk tim yang menembak berarti **mental**, atau **ditepis** kalau kiper terlihat menjatuhkan diri dalam 2,5 detik setelah tembakan, di dua gambar atau di satu gambar dan bolanya sempat terlihat di badannya, atau kalau bola terakhir terlihat di dekat kiper dan mengarah ke dalam gawang. Bola yang melambat dan membelok di badan kiper langsung dihitung **ditepis**, tanpa menunggu sepak pojok. Ini juga jalan kalau nama pemain tidak terbaca.
 - **Permainan berjalan terus:** kalau bola terlihat di badan kiper sesudah tembakan, lalu 10 detik tidak ada jeda dan bola terlihat lagi jauh dari gawang, itu dihitung penyelamatan (**ditangkap** atau **ditepis**).
 - **Ditangkap:** bola di tangan kiper tidak terlihat, jadi tangkapan baru terbaca saat kiper melemparnya keluar, biasanya 2 sampai 5 detik setelah tembakan.
 - **Tepat sasaran** adalah gol, ditangkap, dan ditepis. **Melenceng** adalah tembakan yang keluar. Mental dan belum jelas tidak masuk keduanya.
@@ -184,6 +203,10 @@ Baris kuning bertanda ⚠ muncul kalau pembacaan buruk, beserta cara mengatasiny
 - Adu lari di samping bola juga tidak dihitung. Begitu juga kalau sesaat kemudian bola terlihat jauh dari tempat itu, karena berarti yang terbaca tadi bukan bola.
 - Hanya yang terlihat jelas yang masuk, jadi angkanya lebih kecil daripada jumlah sebenarnya.
 - Ada di tabel, halaman ringkasan, rekap laga, dan CSV (`potong_operan_a_laga`).
+- Bek yang menyerobot tepat di depan penerima operan juga dihitung, asalkan ia lalu menguasai bola.
+- **Bola hilang** di tabel adalah semua bola yang berpindah ke lawan: salah oper, direbut, atau sapuan yang jatuh ke lawan. Syaratnya lawan benar-benar menguasainya (minimal 3 sentuhan dalam 0,8 detik). Tembakan dan bola keluar yang diikuti pergantian kamera tidak masuk. CSV: `hilang_bola_a_laga`.
+- `*_bola_hilang.csv` mencatat tiap kejadian dengan jamnya, dan alasan kalau tidak dihitung sebagai interception.
+- `*_gerak.jsonl.gz` menyimpan posisi bola dan pemain berupa angka saja, tanpa gambar layar, untuk 20 kali buka terakhir. `python jejak.py` memutar ulang yang terbaru dengan aturan sekarang dan menulis tiap bola hilang beserta alasannya.
 
 - Operan satu sentuhan sengaja tidak dihitung. Kandidatnya di empat video rekaman ternyata operan tim itu sendiri, lemparan kiper ke bek, atau sapuan bola.
 - **Kecepatan baca menentukan.** Data rekaman yang sama kehilangan sebagian interception dan sundulan kalau dibaca 7 gambar per detik atau kurang, bukan 10. Karena itu aplikasi meminta Windows memakai inti prosesor yang cepat. Periksa kolom `gambar_per_detik` di CSV 15 detik; idealnya mendekati 10.
@@ -201,11 +224,27 @@ Baris kuning bertanda ⚠ muncul kalau pembacaan buruk, beserta cara mengatasiny
 ## Pemain bagus dan kurang
 
 - Tiap pemain mulai dari nilai 6. Naik karena gol, tembakan tepat, rebut bola, dan operan sampai; turun karena kehilangan bola. Kiper naik karena penyelamatan dan turun karena kebobolan.
+  - Tiap kehilangan bola mengurangi 0,25 dan tiap rebut bola menambah 0,25. Hitungannya sama dengan **Bola hilang** di tabel tim: lawan harus benar-benar menguasai bola. Kalau nama pemainnya tidak terbaca, bola hilang itu hanya dihitung untuk tim, jadi jumlah pemain bisa lebih kecil daripada jumlah tim.
+  - Tembakan yang melenceng, diblok, atau hasilnya tidak terbaca juga ditulis di samping nama, misalnya `1 tembakan`. Angkanya adalah semua tembakan pemain itu.
+- **Bek yang sering gagal memotong operan nilainya turun:** 0,2 untuk tiap kegagalan, mulai dari 2 kali dalam satu laga. Gagal berarti operan lawan lewat paling jauh 2 meter dari dia tetapi tetap sampai ke kawannya. Umpan lebih dari 25 meter tidak dihitung karena sering melambung di atasnya, begitu juga operan di daerah lawan. Pemainnya diambil dari nama yang tampil saat bola lewat; kiper tidak ikut. Gim tidak menampilkan posisi, jadi gelandang yang ikut bertahan juga bisa kena. Jumlahnya ada di **Detail** dan CSV (`gagal_potong_a_laga`, `pemain_gagal_a`).
 - **Bagus** mulai 7,0 dan **kurang** mulai 5,5 ke bawah. Pemain yang jarang terlihat tidak dinilai.
 - Ini perkiraan dari yang terlihat di layar, bukan nilai resmi dari permainan. Permainan ini tidak menampilkan nilai pemain di layar.
 - Tombol **Pemain** (atau tekan N) membuka daftar semua pemain yang namanya pernah tampil: nomor, nama, nilai, dan alasannya, dari yang terbaik. Tanda ▸ berarti namanya sedang tampil di layar, dan — berarti belum cukup terlihat untuk dinilai. Pemain yang belum pernah memegang bola tidak ada di daftar, karena gim hanya menampilkan nama pemain di dekat bola.
 - Nilai semua pemain disimpan di CSV 15 detik (`pemain_nilai_a`, `pemain_nilai_b`) dan di halaman ringkasan.
 - Di bawah video hanya satu pemain per tim; daftar lengkap di **Detail**, CSV (`pemain_bagus_a`, `pemain_kurang_a`), dan halaman ringkasan.
+
+## Bek yang mematikan penyerang
+
+- Dihitung saat penyerang membawa bola di separuh lapangan lawan, seorang bek berdiri di depannya (paling jauh 3,5 meter dari bola dan lebih dekat ke gawang), lalu salah satu ini terjadi: bola **direbut**, penyerang **tertahan** (dalam 1,8 detik maju paling banyak 1,5 meter), atau ia terpaksa **mundur** (bola dimainkan balik minimal 3 meter).
+- Penyerang yang tetap maju, bek yang hanya sekilas di depannya, dan operan yang dipotong tidak masuk hitungan ini. Operan yang dipotong ada di Interception.
+- **BEK JAGO** muncul di bawah video dan di terminal: pemain tiap tim yang paling sering melakukannya, setelah minimal 2 kali. Permainan tidak menulis posisi, jadi bisa juga gelandang yang turun membantu.
+- **BEK IKUT NAIK** menyebut bek yang memegang bola di depan (paling jauh 35 meter dari gawang lawan), setelah minimal 2 kali. Satu serangan dihitung sekali, dan 12 detik setelah sepak pojok tidak dihitung karena saat itu bek jangkung memang maju.
+  - Siapa yang bek ditebak dari tempatnya: minimal 3 kali namanya tampil menjaga saat lawan memegang bola dalam 35 meter dari gawangnya, dan tidak jauh lebih sering di depan. Gelandang bertahan bisa ikut tercatat, dan bek sayap yang hampir selalu di depan bisa terlewat.
+  - **Bek belum terlihat naik** ada di **Detail**. Itu bukan bukti dia diam: kamera mengikuti bola, dan bek yang maju tanpa menerima bola tidak ketahuan. Di CSV 15 detik: `bek_naik_a`, `bek_belum_naik_a`.
+- Daftar semua pemain ada di **Detail**, halaman ringkasan, rekap laga, dan CSV (`pemain_mematikan_a`); jumlah per tim di `bek_mematikan_a_laga`.
+- Namanya dari papan nama selama bek itu mengadang. Begitu bola dioper, papan berganti ke bek lain. Kalau dua bek menjaga bersama, hanya yang tertulis di papan yang dicatat.
+- **Direbut** hanya dihitung kalau penyerang yang kehilangan bola masih ada dalam 4 meter dari bola. Tanpa itu, pemain Real Sociedad (depan putih, punggung biru) yang berbalik badan dikira pemain Barcelona yang merebut bola. Loncatan letak bola yang mustahil juga menghentikan hitungan.
+- Dicocokkan dengan gambar di sekitar 10 menit rekaman tiga laga (30 Desember 2026): 7 dihitung dan ketujuhnya benar, tetapi aturannya disetel pada rekaman yang sama. Hadangan yang tidak terhitung masih ada, terutama kalau kaus terbaca salah atau bola tidak terlihat, jadi angkanya lebih kecil daripada sebenarnya.
 
 ## Siapa yang sering menembak dan sering dipotong
 
@@ -214,7 +253,9 @@ Baris kuning bertanda ⚠ muncul kalau pembacaan buruk, beserta cara mengatasiny
 - Di bawah video muncul `SERING MENEMBAK` dan `SERING DIPOTONG`, satu pemain per tim, setelah ia melakukannya minimal 2 kali. Daftar semua pemain ada di **Detail**, halaman ringkasan, dan CSV (`pemain_tembakan_a`, `pemain_dipotong_a`, `pemain_memotong_a`).
 - Begitu bola ditendang, gim langsung mengganti nama pengoper dengan nama calon penerima. Karena itu pengoper diambil dari nama 0,3 detik sebelumnya. Kalau namanya belum jelas, atau kiper yang mengoper, tidak ada yang dicatat.
 - Tembakan atau interception yang namanya belum terbaca dicoba lagi sampai 90 detik. Selama papan nama yang tampil belum terbaca, tidak ada yang dicatat atas nama pemain sebelumnya.
-- Ejaan nama dibetulkan dari daftar `nama_pemain.txt` (nomor lalu nama), hanya kalau nomornya sama dan tulisannya hampir sama. Nama yang tidak ada di daftar tampil seperti yang terbaca; tambahkan sendiri satu baris per pemain, lalu buka ulang aplikasi.
+- Ejaan nama dibetulkan dari daftar `nama_pemain.txt` (nomor lalu nama), hanya kalau nomornya sama dan tulisannya hampir sama. Nama yang tidak ada di daftar tampil seperti yang terbaca; tambahkan sendiri satu baris per pemain, lalu buka ulang aplikasi. Baris tanpa nomor berlaku untuk nomor berapa pun, asalkan nama belakangnya sangat mirip dan huruf depannya sama; isinya pemain dari puluhan negara dan klub.
+- Bacaan yang terlalu rusak untuk ditebak bisa ditulis sendiri di daftar itu: `19 D. SIDIBE = O. SWWIBE`. Nomor dan namanya diganti dengan yang di depan tanda sama dengan.
+- **Satu pemain, satu baris:** nomor di papan nama kecil sering salah terbaca (27 jadi 1 atau 79), dan dulu itu membuat satu orang tercatat beberapa kali. Sekarang nama yang sama di tim yang sama digabung, dan nomor serta ejaan yang paling sering terbaca yang dipakai. Dua pemain yang memang bernama sama, misalnya TORRES 4 dan TORRES 11, tetap dua.
 - **Semua laga dijumlahkan** di `rekaman/rekap_laga.html` (bagian "Pemain, dari semua laga") dan `rekaman/rekap_pemain.csv`, lengkap dengan angka per 90 menit. Diperbarui setiap laga selesai, atau dengan `python rekap.py`. Pemain yang sama dikenali dari tim, nomor, dan nama yang mirip, jadi salah baca satu dua huruf tidak memecah hitungannya.
 - Tanda * berarti timnya baru tercatat kurang dari 5 laga, terlalu sedikit untuk menyebutnya kebiasaan.
 - Hanya interception yang terlihat jelas yang dihitung, jadi angkanya lebih kecil daripada sebenarnya. Satu laga terlalu sedikit untuk menilai kebiasaan pemain.
@@ -280,6 +321,8 @@ Tidak ada tanda yang memastikan gol. Yang ada hanya tanda yang membuat gol lebih
 - **BAHAYA! (tim) MENGANCAM** berkedip merah di kotak atas, dengan nama tim yang menyerang, saat salah satu dari tiga sinyal ini muncul: BEK KALAH LARI, BEK KETINGGALAN, atau RUANG KOSONG. Kedipan berhenti sekitar 4 sampai 6 detik setelah bahayanya lewat, dan langsung berhenti saat jeda atau tayangan ulang. Kebanyakan tidak berujung gol: di catatan 29 Desember 2026, 4 dari 38 ancaman jadi gol (sekitar 1 dari 10).
 - **BEK KALAH LARI**: bola melaju lebih dari 5 meter per detik ke gawang, 8 sampai 45 meter dari garis gawang, dan paling banyak 1 orang di depannya. Ini muncul saat garis bek terlalu maju atau bek kalah cepat.
 - **BEK KETINGGALAN**: penyerang sudah lolos dan yang tersisa kiper dan paling banyak 1 bek. Ini lebih dekat ke tendangan.
+- **Bek yang memegang bola bukan bahaya:** operan mundur ke kiper juga melaju ke gawang tanpa penghadang. Karena itu sinyal tidak muncul kalau tim bertahan yang terakhir memainkan bola (3 detik terakhir, terlihat dua kali), dan kedipan berhenti begitu mereka merebutnya. Kolom `pemegang_bola` di `*_sinyal.csv` mencatat siapa yang terakhir memainkan bola saat sinyal muncul (penyerang / tidak terlihat), untuk memeriksa sinyal yang salah.
+- **Jendela memanjang sendiri** kalau baris tulisan bertambah, supaya video tidak mengecil. Setelah ukurannya diubah dengan tangan, jendela dibiarkan.
 - Semenit sebelumnya gol tidak bisa ditebak: di 57 laga yang tercatat tidak ada angka yang lebih baik daripada kebetulan, juga kalau semuanya digabung.
 - Kedua sinyal itu bersama-sama mendahului 13 dari 27 gol, dan kira-kira 1 dari 5 atau 6 berujung gol (18%, perkiraan 13 sampai 26%). Aturannya disetel dari gol yang sama, jadi di laga baru bisa lebih rendah.
 - Tiap sinyal (juga RUANG KOSONG) dicatat di `analisis_..._sinyal.csv`: waktu, tim, orang di depan bola, teman yang ikut maju, dan `jadi_gol`. Isinya `ya` kalau tim itu mencetak gol dalam 12 detik, `tidak` kalau tidak ada gol 150 detik kemudian, dan `tidak diketahui` kalau papan skor tidak terbaca atau laga berganti. Kosong berarti belum diputuskan. `.\.venv\Scripts\python.exe cek_peluang.py` menghitung persentasenya dari semua laga.

@@ -219,7 +219,10 @@ class GoalWatch:
         shooter = team or patterns.chances.last_attacker(patterns,moment)
         if shooter:
             patterns.weak.conceded(moment,"ba"["ab".index(shooter)])
+            before = len(patterns.shots.inferred)
             patterns.shots.scored(moment,shooter)
+            if len(patterns.shots.inferred)>before:
+                patterns.form.unseen_goals[moment,shooter] = now
             patterns.results.scored(moment,shooter,patterns.shots.done,now)
         story = patterns.story.goal(moment,shooter,patterns.sure_direction(),patterns.shots.done,patterns.corners.done) if shooter else None
         rival = names[1-side] or (teams["ba".index(shooter)] if shooter and teams else "")

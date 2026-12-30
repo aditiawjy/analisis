@@ -12,7 +12,7 @@ starts again then tells what the ball did, also when the names of the players
 cannot be read.
 """
 from collections import deque
-from math import hypot
+from math import atan2, degrees, hypot
 
 from shot_tracker import FASTEST, GOAL, ShotTracker
 
@@ -38,6 +38,8 @@ DOWN = 2.5          # seconds after the shot in which a keeper who went to groun
 TOUCH = 2.          # seconds after the shot in which the keeper stops it
 AWAY = 20.          # metres from the goal line; seen out there the ball is in play again
 CLEARED = 25.       # metres per second at most from the keeper to there, or it is a wrong find
+SLOWED,BENT = .7,25.   # share of its speed left, and degrees it turned, after the keeper touched the ball
+LAST = 6.           # metres from the goal line; seen that close and on its way in, only the keeper is left
 HIGH = 8.5          # a ball as high as the bar appears this much further away
 
 
@@ -54,6 +56,7 @@ class ShotResults:
         self.released = deque()  # times at which it was there or just next to him
         self.falls = deque()     # times at which a keeper lay near his goal, and its side
         self.reached = False     # whether the ball was at the keeper's body after the unclear shot
+        self.aimed = False       # whether that shot was last seen on its way in, next to the keeper
         self.pending = None      # an unclear shot whose restart may tell: (time, team), side
         self.broke = False       # whether play has stood still after it
         self.halted = None       # since when it stands still now
@@ -114,6 +117,7 @@ class ShotResults:
                 self.told = now,shot[1],self.results[shot]
             if self.results[shot]=="tak_jelas":
                 self.reached = any(shot[0]<=t<=shot[0]+DOWN for t in self.hands)
+                self.aimed = self.on_its_way(shot[0],side)
                 self.pending,self.broke,self.halted,self.last,self.played,self.laid = (shot,side),False,None,(now,None),0.,[]
 
     def restart(self,now,point,held,stop):
@@ -166,7 +170,7 @@ class ShotResults:
             (start,_),side = self.pending
             # One picture of him on the ground is not enough by itself.
             down = sum(start<=at<=start+DOWN and s==side for at,s in self.falls)
-            self.settle("ditepis" if down and down+self.reached>=2 else "mental",now)
+            self.settle("ditepis" if self.aimed or down and down+self.reached>=2 else "mental",now)
 
     def settle(self,kind,now):
         shot,self.pending = self.pending[0],None
@@ -200,6 +204,8 @@ class ShotResults:
             return "ditangkap"
         end = next((i for i in range(1,len(path)) if path[i][0]-path[i-1][0]>GAP),len(path))
         near = min(range(end),key=lambda i:path[i][1])
+        if self.turned(path):
+            return "ditepis"
         if self.wide(path[:end],near):
             return "melenceng"
         if self.rebound(path[:end],near):
@@ -274,6 +280,35 @@ class ShotResults:
             else:
                 held.clear()
         return False
+
+    def turned(self,path):
+        """The ball left the keeper slower and in another direction, still on the pitch.
+
+        BAR - RSO, 46:36, and LEI - MUN, 56:17: both were tipped round the post.
+        """
+        i = next((i for i,p in enumerate(path) if i and p[0] in self.hands and p[1]<=BOX/2 and p[0]-path[0][0]<=TOUCH),None)
+        if i is None:
+            return False
+        came = next(p for p in path[:i] if path[i][0]-p[0]<=GAP+.2) if path[i][0]-path[i-1][0]<=GAP else None
+        after = [p for p in path[i+1:] if p[0]-path[i][0]<=1.2 and p[1]>=0]
+        if came is None or len(after)<3 or after[0][0]-path[i][0]>.8 or after[-1][0]-after[0][0]<.25:
+            return False
+        speed = lambda a,b:((b[1]-a[1])/(b[0]-a[0]),(b[2]-a[2])/(b[0]-a[0]))
+        old,new = speed(came,path[i]),speed(after[0],after[-1])
+        bend = abs((degrees(atan2(new[1],new[0])-atan2(old[1],old[0]))+180)%360-180)
+        return hypot(*old)>=8 and 2<=hypot(*new)<=SLOWED*hypot(*old) and bend>=BENT
+
+    def on_its_way(self,start,side):
+        """Last seen beside the keeper and heading between the posts.
+
+        BAR - RSO, 52:38: two pictures later it was hidden behind him, and a corner followed.
+        """
+        ball = [(t,ShotTracker.depth(x,side),y) for t,x,y in self.path if start-.35<=t<=start+TOUCH]
+        ball = [p for p in ball if ball[-1][0]-p[0]<=GAP]
+        if len(ball)<3 or ball[-1][0] not in self.released or not 0<ball[-1][1]<=LAST:
+            return False
+        (_,far,y),(_,d,v) = ball[0],ball[-1]
+        return far-d>=2 and abs(v+(v-y)*d/(far-d)-GOAL)<=POSTS
 
     @staticmethod
     def rebound(path,near):
