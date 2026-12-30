@@ -92,6 +92,7 @@ class PlayerForm:
         self.struck = deque(maxlen=60)      # shots the ball showed: time, team
         self.unsure = deque(maxlen=20)      # named in front of his own goal, perhaps the keeper: time, player, last ball there, shooter
         self.cornered = {}       # per team: its last corner
+        self.kicked = deque(maxlen=8)       # the last corners: time, team
         self.gone = deque(maxlen=200)       # when the plates disappeared
         self.ends = deque(maxlen=50)        # the same, when they came back, and where the ball was as the left side sees it, and who is left
         self.unseen_goals = {}   # (time, team) of a goal whose shot nobody saw: when the board showed it
@@ -265,7 +266,10 @@ class PlayerForm:
         """Who made a goal whose shot was not seen: the last one named in front of the goal, or None.
 
         ARS - UDI, 34:26: LASAGNA took the ball into the box, went to the wing and lost sight; DE PAUL scored.
+        BEL - SWE, 40:51: a goal from a corner, where the plate still told of ISAK. Who heads it in is not named before.
         """
+        if any(0<=t-kicked<=CORNER and self.squad(key)==squad for kicked,key in self.kicked):
+            return None
         end = next((e for e in self.ends if t-KICK<=e[0]<=seen and (e[1] is None or e[1]-e[0]>=KICK)),None)
         if end is None or end[2] is None:
             return None
@@ -487,6 +491,7 @@ class PlayerForm:
         """A corner after a shot: the keeper or a defender turned the ball away."""
         self.log.append((now,"sepak pojok",key))
         self.cornered[key] = now
+        self.kicked.append((now,key))
         if self.waiting and self.waiting[0][1]==key and 0<=now-self.waiting[0][0]<=AFTER:
             self.saves[self.waiting[0]] = "ditepis" if self.waiting[1] else "mental"
         else:

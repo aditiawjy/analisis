@@ -37,7 +37,7 @@ class FormTests(unittest.TestCase):
             self.play(HOME,then,1,ball=(90.,30.))
         return start
 
-    def unseen_goal(self,ball,then=None):
+    def unseen_goal(self,ball,then=None,corner=None):
         """Silva takes the ball into the box, then nothing is seen until the board shows a goal."""
         self.play(HOME,AWAY,3)
         moment = self.now
@@ -46,6 +46,8 @@ class FormTests(unittest.TestCase):
         if then:
             self.play(then,AWAY,1,ball=None)
         self.away(4)
+        if corner:
+            self.f.corner(moment-4,corner)
         self.f.unseen_goals[moment,"a"] = self.now
         self.shots.append((moment,"a",float("inf")))
         self.away(1)
@@ -59,6 +61,13 @@ class FormTests(unittest.TestCase):
         """ARS - UDI, 30 December 2026: LASAGNA got the goal of DE PAUL."""
         self.assertIsNone(self.unseen_goal((93.,63.)))
         self.assertEqual(sum(r["gol"] for r in self.f.actions({s[:2]:"gol" for s in self.shots})),0)
+
+    def test_goal_from_a_corner(self):
+        """BEL - SWE, 30 December 2026, 40:51: ISAK got it because his name was still up."""
+        self.assertIsNone(self.unseen_goal((95.,36.),corner="a"))
+
+    def test_a_corner_of_the_other_team_says_nothing(self):
+        self.assertEqual(self.f.name(self.unseen_goal((95.,36.),corner="b")),"SILVA")
 
     def test_another_one_named_after_the_break(self):
         self.assertIsNone(self.unseen_goal((95.,36.),then=PARTNER))

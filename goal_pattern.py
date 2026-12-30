@@ -159,8 +159,10 @@ class GoalStory:
             wrong = path.pop()[0]
             rows = [(row[0],None,*row[2:]) if row[0]==wrong else row for row in rows]
             distance = hypot(105-path[-1][1],34-path[-1][2])
+        cornered = any(k==key and 0<t-c<=CORNER for c,k in corners)
         if len(path)<3:
-            return None
+            # The ball is easily lost in the crowd, but where it came from is known.
+            return dict.fromkeys(FIELDS)|dict(jenis="SEPAK POJOK",sisi="") if cornered else None
         middle = [now for now,u,_ in path if u<=52.5]
         quick = round(t-middle[-1],1) if middle else None
         # The ball often leaves the foot only after the moment noted for the shot.
@@ -168,7 +170,7 @@ class GoalStory:
         flight = steady([(now,*ball) for now,ball,*_ in later if ball])
         distance = max((d for d in (distance,struck(flight,t,received(later,t))) if d is not None and isfinite(d)),default=None)
         kind,side = self.kind(path,rows,team,t,distance,
-                              any(k==key and 0<t-c<=CORNER for c,k in corners),
+                              cornered,
                               any(k==key and 0<t-s<=REBOUND for s,k,_ in shots))
         duel = self.duel(rows,team,t)
         if not kind:

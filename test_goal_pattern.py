@@ -68,6 +68,14 @@ class StoryTests(unittest.TestCase):
         self.assertNotEqual(told(tape,9,corners=[(101.,"b")])["jenis"],"SEPAK POJOK")
         self.assertEqual(told(tape,9,shots=[(105.,"a",9.),(109.,"a",9.)])["jenis"],"BOLA PANTUL")
 
+    def test_corner_whose_ball_was_not_seen(self):
+        """BEL - SWE, 30 December 2026, 40:51: the goal came four seconds after the corner, without a pattern."""
+        story = told(GoalStory(),5,corners=[(101.,"a")])
+        self.assertEqual(story_text(story,"SWE","BEL"),"sepak pojok")
+        self.assertEqual(list(story_columns(story,"","")),list(story_columns(None,"","")))
+        self.assertIsNone(told(GoalStory(),5,corners=[(101.,"b")]))
+        self.assertIsNone(told(GoalStory(),25,corners=[(101.,"a")]))
+
     def test_nothing_before_a_break_belongs_to_it(self):
         story = play([(0,45,34),(3,50,34)],until=3)
         story.observe(103.5,None,(),(),True)
