@@ -424,6 +424,7 @@ Lama tiap tim memegang bola dalam 15 detik terakhir (`pegang_bola_a`, `pegang_bo
 - Aplikasi mempelajari sendiri letak papan skor dalam sekitar 6 detik. Kalau papan itu hilang setelah kamera berpindah, tayangan dianggap ulangan dan semua hitungan berhenti sampai papan muncul lagi.
 - Tayangan ulang yang tetap menampilkan papan skor yang sama tidak bisa dikenali dengan cara ini.
 - Setelah tayangan ulang yang panjang, menit yang sudah jauh maju langsung dianggap wajar sesuai lamanya jeda. Dulu menitnya bisa hilang satu menit lebih.
+- Setelah tayangan ulang, bentuk papan yang benar selalu dicoba lagi. Dulu ia bisa terus dilewati, sehingga menit dan skor tidak terbaca walaupun papannya sudah tampil.
 - Kalau letak video bergeser, papan skor langsung dicari dan dipelajari ulang. Kalau jam pertandingan ternyata terus berjalan, status "Dugaan replay" dibatalkan.
 
 ## Rekam pertandingan sebagai video

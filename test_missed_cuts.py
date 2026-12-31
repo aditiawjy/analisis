@@ -101,6 +101,7 @@ class MarkTests(unittest.TestCase):
         # ARG - MEX, 31 December 2026: the number tells which of the two it is.
         self.assertEqual((told(9,"ALVAREZ"),told(4,"ALVAREZ"),told(23,"MARTINEZ"),told(22,"MARTINEZ")),("(d)","(t)","(K)","(d)"))
         self.assertNotIn("ALVAREZ",positions())
+        self.assertEqual(told(1,"DIBUSZ"),"(K)")            # listed with and without his initial
         self.assertEqual(told(26,"A. ROBERTSON",9),"(b)")   # known, although he is mostly seen up front
         self.assertEqual(told(14,"J. HENDERSON",3,5),"(t)")
         self.assertEqual(told(9,"H. KANE"),"(d)")

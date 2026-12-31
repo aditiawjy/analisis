@@ -489,6 +489,10 @@ class LayoutFinder:
                     self.misses = 0
                 if best==5:
                     return result
+        if not result and self.skip:
+            # A long replay had even the right layout passed over, and nothing else fits: MUN - LIV, 31 December 2026.
+            self.skip.clear()
+            return self.find(rgb)
         return result
 
 

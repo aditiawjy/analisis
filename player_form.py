@@ -103,7 +103,11 @@ def positions():
                 found[line.upper()] = letter
     last = {}
     for name in listed()|set(found):
-        last.setdefault(parts(name)[1],set()).add(found.get(name))
+        # DIBUSZ stands in the list of names as well, and says nothing against D. DIBUSZ.
+        if name in found or ". " in name:
+            last.setdefault(parts(name)[1],set()).add(found.get(name))
+            if " " in name and ". " not in name:
+                last.setdefault(parts(name.split()[-1])[1],set()).add(found.get(name))      # BRUNO FERNANDES
     for name,letter in list(found.items()):
         if ". " in name and last[parts(name)[1]]=={letter}:
             found.setdefault(name.split(". ",1)[1],letter)

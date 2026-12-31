@@ -506,6 +506,14 @@ class AlignmentTests(unittest.TestCase):
         self.assertEqual(readings(True),1)
         self.assertGreater(readings(False) or 99,1)
 
+    def test_board_is_found_again_after_any_replay(self):
+        """Pictures of a replay had the right layout passed over, and nothing else fitted the board: it was never read again."""
+        finder,board = LayoutFinder(),self.board(0,0)
+        finder.skip = {"bertingkat","sebaris"}
+        self.assertEqual(alignment(finder.find(board))[0],5)
+        self.assertEqual((finder.name,finder.skip),("bertingkat",set()))
+        self.assertEqual(finder.find(np.zeros_like(board)),{})
+
     def test_cut_text_has_no_room(self):
         crop = np.full((16,40,3),235,np.uint8)
         crop[5:11,10:30:3] = 25
