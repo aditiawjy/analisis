@@ -489,6 +489,23 @@ class AlignmentTests(unittest.TestCase):
         finder.accept({"menit":"73:52"})
         self.assertEqual(finder.profiles["bertingkat"],finder.lock)
 
+    def test_video_that_moved_is_read_again_at_once(self):
+        """JUV - CHE and BEL - POL, 31 December 2026: no clock for a minute after the video area moved."""
+        read = lambda crop:"73:42" if text_room(crop) else None
+        def readings(told):
+            finder,image,shifted = LayoutFinder(),self.board(0,0),self.board(-8,8)
+            for clock in ("73:20","73:30","73:40"):
+                finder.probe(image,finder.find(image),read)
+                finder.accept({"menit":clock,"nama_1":"BEL","nama_2":"POL"})
+            if told:
+                finder.moved()
+            for count in range(1,20):
+                clock = read(finder.probe(shifted,finder.find(shifted),read).get("menit",np.zeros((9,9,3),np.uint8)))
+                if finder.accept({"menit":clock,"nama_1":"BEL" if clock else None,"nama_2":"POL","skor_1":0}).get("skor_1")==0 and clock:
+                    return count
+        self.assertEqual(readings(True),1)
+        self.assertGreater(readings(False) or 99,1)
+
     def test_cut_text_has_no_room(self):
         crop = np.full((16,40,3),235,np.uint8)
         crop[5:11,10:30:3] = 25

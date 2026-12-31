@@ -174,11 +174,39 @@ def players(lines):
     return sorted(found,key=lambda p:(-p["tembakan"],-p["dipotong"],-p["memotong"],p["tim"],p["nama"]))
 
 
+def known_players(folder):
+    """Team -> number and name of everybody seen for it in earlier matches."""
+    teams = {}
+    try:
+        with (Path(folder)/PLAYERS).open(newline="",encoding="utf-8-sig") as file:
+            for q in csv.DictReader(file):
+                if q["nomor"].isdigit():
+                    teams.setdefault(q["tim"],[]).append((int(q["nomor"]),q["nama"]))
+    except (OSError,KeyError,ValueError,AttributeError):
+        return {}
+    return teams
+
+
+def teams_told(seen,first,second):
+    """Which of the two squads on the plates is the team named first, by who played for whom before; else None.
+
+    seen: (squad, number, name). In 80 matches of December 2026 three players of
+    other matches named 65 right and none wrong; the rest had too few names.
+    """
+    votes = [0,0]
+    for squad,shirt,name in seen:
+        plays = [any(one_player((name,shirt),(n,k)) for k,n in group) for group in (first,second)]
+        if plays[0]!=plays[1]:
+            votes[squad if plays[0] else 1-squad] += 1
+    best = int(votes[1]>votes[0])
+    return best if votes[best]>=3 and votes[best]>=4*votes[1-best] else None
+
+
 def players_html(rows):
     if not rows:
         return "<p class='verdict'>Belum ada laga dengan catatan nama pemain.</p>"
     parts = []
-    for what,title in (("tembakan","Paling sering menembak"),("dipotong","Operannya paling sering dipotong"),("memotong","Paling sering memotong operan"),("mematikan","Bek jago, paling sering mematikan penyerang")):
+    for what,title in (("tembakan","Paling sering menembak"),("dipotong","Operannya paling sering dipotong"),("memotong","Paling sering memotong operan"),("mematikan","Paling sering mematikan penyerang")):
         best = sorted((p for p in rows if p[what]),key=lambda p:(-p[what],-(p[what+"_per_90"] or 0)))[:MOST]
         body = "".join(f"<tr><td class='name'>{escape(p['nama'])}</td><td>{escape(p['tim'])}</td><td><b>{p[what]}</b></td>"
                        f"<td>{str(p[what+'_per_90']).replace('.',',') or '·'}</td><td>{p['laga']}{'*' if p['laga']<OFTEN else ''}</td></tr>" for p in best)

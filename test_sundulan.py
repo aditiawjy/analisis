@@ -43,6 +43,43 @@ class HeaderTests(unittest.TestCase):
         kicker = (1,302.,172.,30.)
         self.assertEqual(self.feed(IN+[None]+OUT,(MAN,kicker)),[])
 
+    def test_a_jump_takes_the_ball_above_the_head(self):
+        """30 and 31 December 2026: every second header was lost because the ball turned over the head, not at it."""
+        higher = lambda by:[p and (p[0],p[1]-by) for p in IN+[None]+OUT]
+        self.assertEqual([f[1] for f in self.feed(higher(16))],[0])
+        self.setUp()
+        self.assertEqual(self.feed(higher(40)),[])                          # far over him
+        self.setUp()
+        self.assertEqual(self.feed(higher(16),(MAN,(1,302.,142.,30.))),[])  # a foot of somebody behind him
+        self.setUp()
+        self.assertEqual(self.feed(higher(-16)),[])                         # at his chest or knee
+
+    def test_the_ball_goes_on_slowly_or_is_lost_for_a_moment(self):
+        """30 and 31 December 2026: these follow a long ball as often as the clear headers."""
+        flat = [(292-6*i,181) for i in range(3)]
+        self.assertEqual(len(self.feed(IN+[None]+flat)),1)
+        self.setUp()
+        self.assertEqual(self.feed(IN+[None]+flat,(MAN,(1,300.,165.,30.))),[])      # a foot not far away: brought down
+        self.setUp()
+        lost = [IN[0],None,None,None,IN[2],None,OUT[0],OUT[1]]
+        lost[0] = (200,158)
+        self.assertEqual(len(self.feed(lost)),1)
+        self.setUp()
+        lost[0:1] = [(160,146),None,None]           # a whole second
+        self.assertEqual(self.feed(lost),[])
+
+    def test_a_small_turn_is_no_header(self):
+        """LIV - INT, 31 December 2026, checked on video: the ball flew on past everybody."""
+        for dx,dy,counted in ((20,-10,0),(20,-20,1)):                   # 43 and 62 degrees
+            self.setUp()
+            after = [(300+dx*(i+1),186+dy*(i+1)) for i in range(3)]
+            self.assertEqual(len(self.feed(IN+[None]+after)),counted,(dx,dy))
+
+    def test_a_pass_at_first_touch_is_no_header(self):
+        """LIV - INT, 31 December 2026, checked on video: the ball was at a foot of the same player at once."""
+        down = [(296-4*i,206+20*i) for i in range(3)]
+        self.assertEqual(self.feed(IN+[None]+down),[])
+
     def test_a_soft_header_goes_up_and_a_ball_off_the_chest_goes_down(self):
         """MUN - RMA, 67:20 and 74:33."""
         for rise,counted in ((-1,1),(1,0)):

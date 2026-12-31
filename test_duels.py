@@ -124,6 +124,8 @@ class NameTests(unittest.TestCase):
         self.assertEqual([(r["name"],r["mematikan"]) for r in did],[("GALLARDO",2)])
         self.assertEqual(deeds_text(did,{"a":"ITA","b":"MEX"}),"BEK JAGO:  MEX GALLARDO mematikan penyerang 2x")
         self.assertEqual(self.p.players_stats()["pemain_mematikan_b"],"GALLARDO (23) 2")
+        next(p for p in self.p.form.players if p["name"][1]=="GALLARDO")["pos"] = "t"       # a midfielder
+        self.assertEqual(deeds_text(self.p.form.actions({}),{"a":"ITA","b":"MEX"}),"RAJIN BERTAHAN:  MEX GALLARDO mematikan penyerang 2x")
 
     def test_being_beaten_lowers_the_mark(self):
         self.p.duels.fresh_lost.append((3.,1))

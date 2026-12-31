@@ -132,6 +132,28 @@ class MemoryTests(unittest.TestCase):
         self.assertTrue(memory.poll(p,board(clock=3300,seen=22.),22.))
         self.assertEqual(len(p.shots.done),1)
 
+    def test_other_colours_told_by_the_players(self):
+        """JUV - ATA, 31 December 2026: Putih/Hijau and Putih/Putih became Biru and Putih, and nothing was taken over."""
+        home,away = [(10,"SILVA"),(8,"NEVES"),(4,"MAGUIRE")],[(9,"KANE"),(1,"NAVAS"),(3,"PEPE")]
+        def seen(p,left,right,t0,count=30):
+            for k in range(3*count):
+                p.form.observe(t0+k/10,(left[k//count],right[k//count]),1)
+        for turned in (False,True):
+            with self.subTest(turned):
+                self.setUp()
+                seen(self.first,home,away,80.)
+                memory = self.memory()
+                memory.old = None
+                memory.poll(self.first,board(),100.)
+                p = patterns(("Biru","Gelap"))
+                seen(p,*((away,home) if turned else (home,away)),10.,3)
+                p,_,text = self.restart(p=p,order=None)
+                self.assertEqual(text,"")                   # one second is not enough
+                seen(p,*((away,home) if turned else (home,away)),20.)
+                self.assertTrue(self.memory().poll(p,board(clock=3300,seen=30.,order=None),30.))
+                self.assertEqual(len(p.form.players),6)
+                self.assertEqual([k for _,k,_ in p.shots.done],["a" if turned else "b"])
+
     def test_another_match_starts_from_zero(self):
         for name,kind in dict(teams=dict(names=("INT","ARM")),score=dict(score=(0,0)),
                               earlier=dict(clock=600),too_late=dict(clock=5400)).items():

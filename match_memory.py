@@ -24,6 +24,7 @@ KEEP = 60.          # seconds between two spares
 SAVE = 5.           # seconds between two saves
 OLDEST = 30*60      # a longer pause outlasts any match
 BREAK = 7*60        # the clock may stand still this long: half-time, drinks, replays
+TOLD = 5            # pictures of a player's name that are enough to tell his team again
 SURE = 20           # seconds the board must contradict before the old counts are dropped
 EDGES = (2700,5400,6300)    # each half restarts its clock here
 
@@ -115,6 +116,25 @@ def same_match(old,names,score,seconds,seen):
         return False
     # A later match of the same teams would show too early a minute by now.
     return restart or seconds-last>=max(.8,.4*(old["rate"] or 0))*(elapsed-BREAK)
+
+
+def players_swapped(old,form):
+    """Whether team a was team b before, as at least three players tell who were seen before and since; None otherwise."""
+    if not old or not old.get("players"):
+        return None
+    lead = old["votes"][0][0]-old["votes"][0][1]-old["votes"][1][0]+old["votes"][1][1]
+    if not lead:
+        return None
+    before = {}
+    for p in old["players"]:
+        if sum(p["names"].values())>=TOLD:
+            before.setdefault(tuple(p["name"]),set()).add(int((lead<0)!=(p["squad"]==1)))
+    pairs = [before[p["name"]]!={form.team(p["squad"])} for p in form.players
+             if len(before.get(p["name"],()))==1 and form.team(p["squad"]) is not None and sum(p["names"].values())>=TOLD]
+    # The colours are only sure once the direction of play is.
+    if len(pairs)<3 or len(set(pairs))>1 or form.direction() is None:
+        return None
+    return pairs[0]
 
 
 class MatchMemory:
@@ -233,6 +253,10 @@ class MatchMemory:
         before,teams = tuple(self.old["teams"]),tuple(patterns.tracker.teams)
         if set(before)==set(teams):
             return before!=teams
+        # JUV - ATA, 31 December 2026: other colours, and the match was over before the board told whose they are.
+        told = players_swapped(self.old["data"].get("form"),patterns.form)
+        if told is not None:
+            return told
         order = board.team_order(patterns)
         return None if not order or not self.old["order"] else order!=self.old["order"]
 

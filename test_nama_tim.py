@@ -50,6 +50,55 @@ class NameTests(unittest.TestCase):
         self.p.paused = "Dugaan replay"
         self.assertEqual(self.watch("20:00",1),(None,""))
 
+    def test_opened_right_after_the_break(self):
+        self.assertEqual(self.watch("46:19",-1,12),(None,""))
+        self.assertEqual(self.watch("50:00",-1,8),(None,""))
+        self.assertEqual(self.watch("52:01",-1,2),(1,"Sisi lapangan"))
+
+    def test_added_time_is_not_taken_for_the_second_half(self):
+        self.watch("46:19",1)
+        self.assertEqual(self.watch("45:10",-1,3),(None,""))    # the clock went back: that was the first half
+        self.assertEqual(self.watch("52:01",-1,5),(None,""))
+        self.setUp()
+        self.watch("46:19",1)
+        self.now += 60                                          # nothing seen for a minute, perhaps the break
+        self.assertEqual(self.watch("52:01",-1,5),(None,""))
+
+    def test_players_are_read_again_for_every_match(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.b.recap = Path(folder)
+            table = Path(folder)/"rekap_pemain.csv"
+            table.write_text("tim,nama,nomor\nBUL,DESPODOV,11\n",encoding="utf-8-sig")
+            self.b.observe_players(self.p.form,self.tracker.teams,1.)
+            self.assertEqual(self.b.known_players,{"BUL":[(11,"DESPODOV")]})
+            table.write_text("tim,nama,nomor\nMUN,CAVANI,7\nMUN,RUSAK,\n",encoding="utf-8-sig")
+            self.b.observe_players(self.p.form,self.tracker.teams,3.)
+            self.assertIn("BUL",self.b.known_players)       # still the same match
+            self.b.names = "EVE","MUN"
+            self.b.observe_players(self.p.form,self.tracker.teams,5.)
+            self.assertEqual(self.b.known_players,{"MUN":[(7,"CAVANI")]})
+            table.unlink()
+
+    def test_players_of_earlier_matches_tell_the_team(self):
+        """EVE - MUN, 31 December 2026: with Maguire and Rashford on the plate the names still took a minute."""
+        self.b.names = "EVE","MUN"
+        self.b.known_players = {"MUN":[(5,"H. MAGUIRE"),(10,"M. RASHFORD"),(7,"CAVANI")],"EVE":[(9,"D. CALVERT-LEWIN")]}
+        for direction,order in ((1,-1),(-1,1)):         # MUN on the left plate: the colour attacking to the right
+            with self.subTest(direction):
+                self.p = MatchPatterns()
+                self.p.tracker.teams = "Merah","Putih"
+                form = self.p.form
+                for k,left in enumerate(((5,"H. MAGUIRE"),(10,"M. RASHFORD"),(7,"CAVANI"))):
+                    self.b.observe_players(form,self.p.tracker.teams,500.+2*k-20*direction)
+                    if k<2:                         # one or two known players are not enough
+                        self.assertEqual(self.b.team_source(self.p),(None,""))
+                    for i in range(20):
+                        form.observe(100.+2*k+i/10,(left,(9,"D. CALVERT-LEWIN")),direction)
+                self.b.observe_players(form,self.p.tracker.teams,510.-20*direction)
+                self.assertEqual(self.b.team_source(self.p),(order,"Pemain"))
+        self.b.sides["Putih","Merah"] = 6               # the ends say otherwise: name nobody
+        self.assertEqual(self.b.team_source(self.p),(None,""))
+
     def test_short_view_is_not_enough_and_doubt_removes_the_name(self):
         self.assertEqual(self.watch("20:00",1,10),(None,""))
         self.assertEqual(self.watch("20:00",1,20)[0],1)

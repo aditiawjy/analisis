@@ -11,6 +11,7 @@ SURE = .55          # share of the chances that the best time needs, with the ti
 CLOSE = 9           # seconds; a last digit that may be a 3 or an 8 does no harm
 CLOCK = -3.         # the four digits together are at least this likely, or it is no clock
 UNLIKELY = .05      # weight of a time that does not follow the known one
+ROOM,LATER,PACE = 185,20,8      # seconds of the match that may have passed, and for every second after a longer wait
 SHORT = 2.55        # 4:29 is no wider than this, in heights
 OPEN,HALF,BETTER = .5,.75,.35   # ink between 4 and 2: surely a colon, or maybe when three digits also fit this much better
 ALONE = -1.5        # its three digits together are at least this likely
@@ -157,8 +158,12 @@ class ClockReader:
         chances[ones[:,:,None].astype(bool)!=(np.arange(10)==1)] = -1e3
         return sum(chances[:,k][:,times[:,k]] for k in range(times.shape[1]))
 
-    def read(self,rgb,last_seconds=None):
-        """(seconds, whether that is sure, table). Seconds is None when it is no clock."""
+    def read(self,rgb,last_seconds=None,waited=0.):
+        """(seconds, whether that is sure, table). Seconds is None when it is no clock.
+
+        waited: seconds since last_seconds was read. BEL - POL, 31 December 2026: after a long
+        replay the right time was too far on to be likely, and the clock stayed away for a minute.
+        """
         table = self.table(rgb)
         if table is None or table.max()<CLOCK:
             return None,False,None
@@ -166,7 +171,8 @@ class ClockReader:
         if last_seconds is not None:
             likely = table+np.log(UNLIKELY)
             first = max(0,int(last_seconds)-5)
-            likely[first:first+185] = table[first:first+185]
+            room = ROOM+int(PACE*max(0.,waited-LATER))
+            likely[first:first+room] = table[first:first+room]
         best = int(likely.argmax())
         chance = np.exp(likely-likely[best])
         share = chance[max(0,best-CLOSE):best+CLOSE+1].sum()/chance.sum()

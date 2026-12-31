@@ -269,6 +269,16 @@ class ClockShapeTests(unittest.TestCase):
             self.assertEqual(self.reader.read(None,59*60+10)[:2],(39*60+21,True))
 
 
+    def test_after_a_long_wait_a_later_time_is_no_surprise(self):
+        table = np.full(6000,-20.)
+        table[61*60+21],table[67*60+21] = -.5,-.6
+        with patch.object(self.reader,"table",side_effect=lambda rgb:table.copy()):
+            self.assertEqual(self.reader.read(None,61*60+10,5.)[:2],(61*60+21,True))
+            self.assertFalse(self.reader.read(None,61*60+10,60.)[1])        # both are possible by now
+            table[61*60+21] = -3.
+            self.assertFalse(self.reader.read(None,61*60+10,5.)[1])
+            self.assertEqual(self.reader.read(None,61*60+10,60.)[:2],(67*60+21,True))
+
     def test_doubt_about_the_last_digit_is_no_doubt(self):
         table = np.full(6000,-20.)
         table[52*60+3] = table[52*60+8] = -.7
@@ -311,7 +321,8 @@ class BoardClockTests(unittest.TestCase):
         reader = BoardReader("ocr")
         with patch.object(reader.clock,"read",return_value=(3565,True,None)) as by_shape:
             self.assertEqual(reader.read({"menit":self.CELL},1.,3560),{"menit":"59:25"})
-        self.assertEqual(by_shape.call_args[0][1],3560)
+            reader.read({"menit":self.CELL},50.,3300,None,45.)
+        self.assertEqual([call[0][1:] for call in by_shape.call_args_list],[(3560,0.),(3300,45.)])
 
 
 if __name__ == "__main__":

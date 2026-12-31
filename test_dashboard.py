@@ -45,8 +45,8 @@ class ReportTests(unittest.TestCase):
         p.form.shown = [silva,None]
         board.update_players()
         texts = [[cell.cget("text") for cell in board.list_cells[i][0]] for i in range(2)]
-        self.assertEqual(texts,[["▸ 10 SILVA","(–)","7,2","1 gol"],["  9 KANE","(d)","—","baru sebentar terlihat"]])
-        self.assertEqual([name.cget("text") for name in board.list_names],["NED   rata-rata 7,2","ENG"])
+        self.assertEqual(texts,[["▸ 10 SILVA","(–)","7,5","1 gol"],["  9 KANE","(d)","—","baru sebentar terlihat"]])
+        self.assertEqual([name.cget("text") for name in board.list_names],["NED   rata-rata 7,5","ENG"])
         self.assertEqual(board.list_cells[0][1][0].cget("text"),"")
         shown = []
         for _ in range(4):

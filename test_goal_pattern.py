@@ -62,6 +62,19 @@ class StoryTests(unittest.TestCase):
         self.assertEqual(story["jenis"],"TEMBAKAN JAUH")
         self.assertEqual(told(play([(0,60,34),(10,90,34),(10.5,104,34)]),10.1)["jenis"],"LEWAT TENGAH")
 
+    def test_the_pass_before_the_shot_is_no_long_shot(self):
+        """AUS - KOR, 31 December 2026, 43:30: the pass of LEE from 24 metres was told as the shot."""
+        story = GoalStory()
+        shot = 110.1,"a"
+        story.done[shot] = told(play([(0,45,34),(10,78,34),(11,104,34)]),10.1,27.)
+        story.goals.append((*shot,story.done[shot]))
+        self.assertEqual(story.done[shot]["jenis"],"TEMBAKAN JAUH")
+        story.passed(shot)
+        story.passed(shot)
+        story.passed((1.,"b"))          # not described
+        self.assertEqual((story.goals[0][2]["jenis"],story.goals[0][2]["jarak"]),("LEWAT TENGAH",None))
+        self.assertTrue(story_text(story.goals[0][2]).startswith("lewat tengah"))
+
     def test_corner_and_rebound(self):
         tape = play([(0,60,34),(10,90,34)])
         self.assertEqual(told(tape,9,corners=[(101.,"a")])["jenis"],"SEPAK POJOK")

@@ -617,6 +617,9 @@ class ScoreTracker:
 
     def __init__(self):
         self.official = OfficialStats()     # in the order of these names; only another match ends it
+        self.known_players = {}             # who played for which team in earlier matches
+        self.recap = None                   # folder it is read from again for every match
+        self._recap_for = None
         self.reset()
 
     def release(self):
@@ -695,6 +698,9 @@ class ScoreTracker:
         self.pale_pair = ()     # like auto_mapping, from strips too pale to trust alone
         self.sides = {}         # (first colour, second colour): seconds of evidence
         self._sides_at = None
+        self._waiting = [None,0.,0.,0]      # pair, seconds, when and at which clock it was last added to
+        self._players_at = float("-inf")
+        self.told_by_players = ()           # colour of the team named first and of the other one
         self.rates = deque(maxlen=4)
         self.paces = deque(maxlen=60)       # the same over the last minutes
         self.ticks = deque(maxlen=8)        # when it was read, and seconds of the match
@@ -792,8 +798,39 @@ class ScoreTracker:
                 or mode.conflict or not (mode.manual or mode.settled)):
             return
         way = next((way for start,end,way in self.HALVES if start<=self._clock_seconds<=end),None)
+        self._after_break(way,tuple(tracker.teams[::-tracker.direction]),now,min(2,now-before))
         if way:
             self._add_side(tuple(tracker.teams[::way*tracker.direction]),min(2,now-before))
+
+    def _after_break(self,way,pair,now,weight):
+        """EVE - MUN, 31 December 2026: opened at 46:00, which is added time or the second half.
+
+        What was seen counts once the clock shows, without a break, that it was the second half.
+        """
+        held,seconds,at,clock = self._waiting
+        broken = held!=pair or now-at>20 or self._clock_seconds<clock
+        if way==1 or self.sides:
+            self._waiting = [None,0.,0.,0]
+        elif way is None and 2700<=self._clock_seconds<=52*60:
+            self._waiting = [pair,weight+(0. if broken else seconds),now,self._clock_seconds]
+        elif way==-1 and not broken:
+            self._add_side(pair,seconds)
+
+    def observe_players(self,form,teams,now):
+        """Maguire and Rashford played for MUN before, so their colour is that of MUN."""
+        if now-self._players_at<1:
+            return
+        self._players_at = now
+        self.told_by_players = ()
+        if self.recap and all(self.names) and self._recap_for!=self.names:
+            self._recap_for,self.known_players = self.names,rekap.known_players(self.recap)
+        first,second = (self.known_players.get(name,()) for name in self.names)
+        if not first and not second or len(teams)!=2 or form.direction() is None:
+            return
+        seen = [(p["squad"],*p["name"]) for p in form.players if sum(p["names"].values())>=5]
+        squad = rekap.teams_told(seen,first,second)
+        if squad is not None:
+            self.told_by_players = tuple(teams[::1 if form.team(squad)==0 else -1])
 
     def observe_scorer(self,teams,side,key):
         """The only team seen at the goal just before it scored: a check on the sides."""
@@ -823,6 +860,8 @@ class ScoreTracker:
         needed = self.HINTED if self.pale_pair==teams[::order] else self.SURE
         if most>=needed and agreed:
             return order,"Sisi lapangan"
+        if set(self.told_by_players)==set(teams) and (most<self.HINTED or self.told_by_players==teams[::order]):
+            return (1 if self.told_by_players==teams else -1),"Pemain"
         return None,""
 
     def observe_board(self,values,now=None):
@@ -2150,7 +2189,7 @@ def main():
     previous = None
     previous_pitch = None
     was_large = False
-    place = None
+    place = board_place = None
     tempo = TempoTracker(window_sec=args.jendela)
     analyzer = MatchAnalyzer(window_sec=max(60.0, args.jendela * 4))
 
@@ -2172,6 +2211,8 @@ def main():
         official = dashboard.official = score_tracker.official
         official.executable = tesseract
         memory = MatchMemory(logger.path.parent if logger.path else None)
+        if logger.path:
+            score_tracker.recap = logger.path.parent
         players[0].remember = lambda:memory.recall(players[0],score_tracker,time.monotonic())
         clock = ReportClock(players[0],tempo,logger,time.monotonic(),score_tracker)
         clock.run(root,dashboard.show_report)
@@ -2226,7 +2267,7 @@ def main():
         signals,attempts,passes = SignalWatch(),ShotWatch(),PassWatch()
 
         def poll_board():
-            nonlocal first_half_seen, pending_board, last_clock_ocr,tempo,analyzer,reader,pending,previous,previous_pitch
+            nonlocal first_half_seen, pending_board, last_clock_ocr,board_place,tempo,analyzer,reader,pending,previous,previous_pitch
             if pending_board is not None and pending_board.done():
                 try:
                     values,kit_teams,order = pending_board.result()
@@ -2268,6 +2309,11 @@ def main():
                 kit_teams = players[0].tracker.teams
                 order = None,False
                 last_seconds,last_score = score_tracker._clock_seconds,score_tracker.score
+                waited = now-score_tracker.clock_seen if score_tracker.clock_seen is not None else 0.
+                here = tuple(area[k] for k in ("left","top","width","height"))
+                if board_place is not None and here!=board_place:
+                    finder.moved()
+                board_place = here
                 try:
                     frame = np.asarray(source.grab(area))[:,:,2::-1]
                     regions = board_crops(frame,profile) if profile else finder.find(frame)
@@ -2291,7 +2337,7 @@ def main():
                         if finder.name!=layout:
                             reader = BoardReader(tesseract)
                             found = {k:v for k,v in found.items() if k in regions}
-                    values = reader.read(found,now,last_seconds,last_score)
+                    values = reader.read(found,now,last_seconds,last_score,waited)
                     if "menit" in crops:
                         values["legacy"] = read_clock(tesseract,crops["menit"])
                     return values,*kits
@@ -2320,6 +2366,7 @@ def main():
                 first_half_seen = not second_half
                 players[0].tracker.orientation.clock(seconds,score_tracker.clock_seen)
             score_tracker.observe_sides(players[0],now)
+            score_tracker.observe_players(players[0].form,players[0].tracker.teams,now)
             news = official.poll(name_reader)
             gone = score_tracker.check_official(players[0]) if news else []
             news = [name for name in news if name not in gone]
@@ -2333,7 +2380,7 @@ def main():
             if score_tracker.score or score_tracker.clock or any(score_tracker.display_names()):
                 text = score_tracker.board_text()
                 order = dashboard.order = score_tracker.team_order(players[0])
-                players[0].form.score = dict(zip("ab",score_tracker.score[::order])) if order and score_tracker.score else None
+                players[0].form.follow_board(score_tracker.score,order)
                 dashboard.names = {}
                 if order and all(score_tracker.display_names()) and players[0].tracker.teams:
                     dashboard.names = dict(zip(players[0].tracker.teams[::order],score_tracker.display_names()))

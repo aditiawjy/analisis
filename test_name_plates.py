@@ -41,6 +41,12 @@ class Now:
 
 
 class PlateTests(unittest.TestCase):
+    def test_a_wrong_reading_listed_without_a_number(self):
+        """AUS - KOR, 31 December 2026: LUONGO was H. LUONGO as often as M. LUONGO."""
+        self.assertEqual(spelled((19,"H. LUONGO")),(19,"M. LUONGO"))
+        self.assertEqual(spelled((27,"B. BARKLEY")),(27,"R. BARKLEY"))
+        self.assertEqual(spelled((18,"A. REBO")),(18,"A. REBIC"))       # with one
+
     def test_numbers_and_names(self):
         self.assertEqual(parse("10 SILVA\n",0),(10,"SILVA"))
         self.assertEqual(parse("G. DONNARUMMA 99",1),(99,"G. DONNARUMMA"))
@@ -255,6 +261,14 @@ class PlateTests(unittest.TestCase):
     def test_a_reading_written_in_the_list_is_no_name(self):
         from name_plates import listed
         self.assertFalse([name for name in listed() if "=" in name or name in ("O. SWWIBE","V. VAN OIM")])
+
+
+class LostDotTests(unittest.TestCase):
+    def test_a_lost_dot_or_space_is_put_back(self):
+        """NOR - CRO and AUS - KOR, 31 December 2026."""
+        for read,right in (("J KING","J. KING"),("K.AJER","K. AJER"),("M.RYAN","M. RYAN")):
+            self.assertEqual(name_plates.spelled((7,read)),(7,right))
+        self.assertEqual(name_plates.spelled((23,"SUSZ")),name_plates.spelled((23,"SLI62Z")))
 
 
 if __name__ == "__main__":

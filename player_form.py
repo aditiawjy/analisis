@@ -7,7 +7,7 @@ two squads change places at half-time. The players' marks are an estimate from
 what could be seen; a player seen too little gets none.
 """
 import difflib
-from collections import deque
+from collections import Counter, deque
 from functools import lru_cache
 from math import hypot, inf
 from pathlib import Path
@@ -63,15 +63,19 @@ KEEPERS = {(11,"BOUNOU"),(12,"S. GONDA"),(12,"TRUBIN"),(12,"WARD"),(13,"OCHOA"),
            (21,"CHO HYUN WOO"),(22,"COSTA"),(23,"MARTINEZ"),(23,"SIMON"),(39,"S. SIRIGU"),(40,"B. LECOMTE"),(99,"G. DONNARUMMA")}
 
 # What each thing adds to the 6 every player starts with.
-WORTH = {"gol":1.2,"tepat":.6,"tembakan":.1,"operan":.06,"rebut":.25,"hilang":-.25,"tahan":.6,"kebobolan":-.4,"gagal":-.2,"dilewati":-.3,"jebol":-.3,"lepas":-.3,
+WORTH = {"gol":1.5,"tepat":.4,"tembakan":.1,"operan":.06,"rebut":.25,"hilang":-.25,"tahan":.6,"kebobolan":-.4,"gagal":-.2,"dilewati":-.3,"jebol":-.3,"lepas":-.3,
          "assist":.8,"umpan":.2,"buang":-.4,"hadang":.2}
 WORDS = {"gol":"gol","tepat":"tembakan tepat","tahan":"penyelamatan","rebut":"rebut bola","operan":"operan sampai",
          "hilang":"kehilangan bola","kebobolan":"kebobolan","gagal":"gagal memotong operan","dilewati":"kali dilewati","jebol":"kebobolan","lepas":"gol di dekatnya",
          "assist":"assist","umpan":"umpan jadi tembakan","buang":"peluang bagus terbuang","hadang":"hadangan"}
+ASTRAY = 20.        # metres from the middle of the goal; a ball that would cross the goal line there was a pass, not a shot
+FLIGHT = .45        # seconds of its way that tell where it goes
+HANDED = 1.         # seconds in which the name of the one who gets that pass comes up
 FED = 6.            # seconds between the pass that reached the shooter and his shot
 CHANCE = 11.        # metres from the goal; a shot from there that goes wide is a good chance thrown away
 WON = 3.            # seconds around a stop in which the ball he won counts already
 OFTEN = 2           # passes let by before that lowers his mark; one alone says nothing
+CHECKED,TWICE = 25,5    # pictures with both names between two looks at the squads, and pictures in each of them that prove a mix-up
 
 
 DEEDS = "tembakan","tepat","gol","dipotong","memotong","mematikan","gagal","dilewati"     # what is counted per player without a mark
@@ -120,7 +124,9 @@ class PlayerForm:
         self.left = 0            # the squad on the left plate
         self.doubt = 0           # names in a row that say the squads have changed places
         self.turned = set()      # who they are; one alone may be a rival with nearly the same name
+        self.both = 0            # pictures with both names
         self.votes = [[0,0],[0,0]]   # per squad: pictures in which it was team a, team b
+        self.facing = Counter()  # pictures in which two players were up together; they are of different teams, whatever else is wrong
         self.goal_kicks = set()  # players whose name came up at a goal kick
         self.shown = [None,None] # per squad: player on the plate
         self.unread = [None,None]    # per side: since when a name is up that is not read yet, and its plate
@@ -135,6 +141,8 @@ class PlayerForm:
         self.shooters = {}       # (time, team) of a shot: player
         self.passes = deque(maxlen=60)      # time, squad, who passed, who got it; the last two None when the other squad won the ball
         self.fed = {}            # (time, team) of a shot: whose pass it came from
+        self.handed = set()      # (time, team) of what was taken for a shot and was the pass before it
+        self.aims = {}           # (time, team) of a shot: metres from the middle of the goal to where its ball was going
         self.far = {}            # (time, team) of a shot: metres from the goal
         self.cuts = {}           # (time, team) of an interception: player whose pass it was, player who took it
         self.losses = {}         # (time, team) of a ball lost: player who lost it, player who won it
@@ -155,6 +163,8 @@ class PlayerForm:
         self.ends = deque(maxlen=50)        # the same, when they came back, and where the ball was as the left side sees it, and who is left
         self.unseen_goals = {}   # (time, team) of a goal whose shot nobody saw: when the board showed it
         self.score = None        # goals of team a and b on the board, while it is known whose is whose
+        self.began = None        # goals of the team named first and second when this match came on screen
+        self.order = 1           # 1 when team a is named first, -1 when second
         self.count = 0
         self.log = deque(maxlen=200)       # time, text, for checking by hand
 
@@ -169,7 +179,7 @@ class PlayerForm:
                 self.mixed = self.mixed or sum(p["names"].values())==SETTLED
                 return i
         self.mixed = True
-        self.players.append(dict(name=tuple(name),names={name[1]:1},numbers={name[0]:1},squad=squad,depth=deque(maxlen=200),episode={},sisi=[],tempat=[],pos=None,
+        self.players.append(dict(name=tuple(name),names={name[1]:1},numbers={name[0]:1},squad=squad,warna=[0,0],depth=deque(maxlen=200),episode={},sisi=[],tempat=[],pos=None,
                                  **dict.fromkeys((*WORTH,"sentuhan","times",*PLACES),0)))
         return len(self.players)-1
 
@@ -209,6 +219,7 @@ class PlayerForm:
         for field in (*WORTH,"sentuhan","times",*PLACES):
             p[field] += q[field]
         p["depth"].extend(q["depth"])
+        p["warna"] = [a+b for a,b in zip(p["warna"],q["warna"])]
         p["sisi"] = (p["sisi"]+q["sisi"])[-SIDES:]
         p["tempat"] = (p["tempat"]+q["tempat"])[-SIDES:]
         p["pos"] = p["pos"] or q["pos"]
@@ -217,6 +228,11 @@ class PlayerForm:
         self.settle_name(p)
         new = lambda k:None if k is None else i if k==j else k-(k>j)
         at = lambda row,*places:row and tuple(new(x) if n in places else x for n,x in enumerate(row))
+        facing,self.facing = self.facing,Counter()
+        for pair,n in facing.items():
+            a,b = map(new,pair)
+            if a!=b:
+                self.facing[min(a,b),max(a,b)] += n
         self.shooters = {shot:new(k) for shot,k in self.shooters.items()}
         self.fed = {shot:new(k) for shot,k in self.fed.items()}
         self.passes = deque((at(row,2,3) for row in self.passes),maxlen=self.passes.maxlen)
@@ -232,6 +248,92 @@ class PlayerForm:
         self.touch,self.taken,self.open = at(self.touch,2),at(self.taken,2),at(self.open,2)
         self.closed = deque((at(row,4) for row in self.closed),maxlen=self.closed.maxlen)
         self.unsure = deque((at(row,1,3) for row in self.unsure),maxlen=self.unsure.maxlen)
+
+    def sort_out(self,names):
+        """Part the squads anew when some names stand in both of them.
+
+        UDI - MCI, 31 December 2026: opened a minute before half-time, when few names were known. The plates changed
+        sides, every name that was new went to the wrong squad, and DE BRUYNE and MAHREZ were called players of Udinese.
+        """
+        men = {}
+        for i,p in enumerate(self.players):
+            met = any(self.facing[j,i] for j in men.get((p["name"],0),()))      # up together, so there are two of them
+            men.setdefault((p["name"],int(met)),[]).append(i)
+        seen = lambda i:sum(self.players[i]["names"].values())
+        mixed = [who for who in men.values() if len({self.players[i]["squad"] for i in who})==2 and min(map(seen,who))>=TWICE]
+        if not mixed or not any(names):
+            return
+        man = {i:name for name,who in men.items() for i in who}
+        rivals = {name:Counter() for name in men}
+        for (i,j),n in self.facing.items():
+            if man[i]!=man[j]:
+                rivals[man[i]][man[j]] += n
+                rivals[man[j]][man[i]] += n
+        # From the one named most often on, always the one who is tied most clearly to those already placed.
+        size = lambda name:sum(map(seen,men[name]))
+        place,left = {},{name for name in men if rivals[name]}
+        while left:                 # groups that never met; the largest one counts
+            group = {max(left,key=size):1}
+            pull = lambda name:-sum(group.get(other,0)*n for other,n in rivals[name].items())
+            while True:
+                near = [name for name in left if name not in group and pull(name)]
+                if not near:
+                    break
+                name = max(near,key=lambda n:abs(pull(n)))
+                group[name] = 1 if pull(name)>0 else -1
+            left -= set(group)
+            place = max(place,group,key=lambda g:sum(map(size,g)))
+        pull = lambda name:-sum(place.get(other,0)*n for other,n in rivals[name].items())
+        for _ in range(20):
+            wrong = [name for name in place if pull(name)*place[name]<0]
+            if not wrong:
+                break
+            name = max(wrong,key=lambda n:abs(pull(n)))
+            place[name] = -place[name]
+        shown = next(((side,(name,0)) for side,name in enumerate(map(self.listed_as,names)) if (name,0) in place and (name,1) not in men),None)
+        if len(place)<4 or shown is None:
+            return
+        # The squads keep their numbers where most names are right already.
+        stay = sum(seen(i)*place[name]*(1 if self.players[i]["squad"]==0 else -1) for name in place for i in men[name])
+        turn = 1 if stay>=0 else -1
+        team = self.team(self.left)
+        side,name = shown
+        right = {i:int(who*turn<0) for name,who in place.items() for i in men[name]}
+        left = int(place[name]*turn<0)^side
+        if left==self.left and all(self.players[i]["squad"]==q for i,q in right.items()):
+            return                  # only those who met nobody yet are left; they wait
+        for i,q in right.items():
+            self.players[i]["squad"] = q
+        self.left = left
+        # Which team a squad is was counted with the wrong names as well.
+        votes = [[sum(p["warna"][k] for p in self.players if p["squad"]==q) for k in (0,1)] for q in (0,1)]
+        if abs(votes[0][0]-votes[0][1]-votes[1][0]+votes[1][1])>=SURE:
+            self.votes = votes
+        elif team is not None and self.team(self.left)!=team:
+            self.votes = self.votes[::-1]
+        self.changes = deque(((t,q if i is None else self.players[i]["squad"],i) for t,q,i in self.changes),maxlen=self.changes.maxlen)
+        # What was noted for a player of the wrong team belongs to somebody else.
+        own = lambda i,key:i is None or self.key(self.players[i]["squad"])==key
+        other = {"a":"b","b":"a"}
+        for table in (self.shooters,self.fed,self.stops,self.missed,self.beaten):
+            for event in [e for e,i in table.items() if not own(i,e[1])]:
+                del table[event]
+        for event in [e for e,i in self.marking.items() if not own(i,other[e[1]])]:
+            self.marking[event] = None
+        for table,sides in ((self.cuts,(other,None)),(self.losses,(None,other))):
+            for event,who in list(table.items()):
+                keys = [event[1] if side is None else side[event[1]] for side in sides]
+                table[event] = tuple(i if own(i,key) else None for i,key in zip(who,keys))
+        self.passes.clear()
+        self.shown,self.open,self.touch,self.taken,self.doubt = [None,None],None,None,None,0
+        self.turned.clear()
+        self.mixed = True
+        self.tidy()
+
+    def listed_as(self,name):
+        """The name under which a player on the plate is kept, or None."""
+        found = [p for p in self.players if name and p["name"][0]==name[0] and (name[1]==p["name"][1] or name[1] in p["names"])]
+        return max(found,key=lambda p:sum(p["names"].values()))["name"] if found else None
 
     def settle_sides(self,names):
         """The squads change places at half-time; known names show it. False while in doubt."""
@@ -345,8 +447,38 @@ class PlayerForm:
             self.beaten[t,"ab"[team]] = who
         return who is not None
 
+    def aim(self,t,squad):
+        """How far from the middle of the goal the ball was going, or None when too little of its way was seen."""
+        way = [(x,y) if squad==self.left else (105-x,y) for stamp,x,y in self.trail if -.05<=stamp-t<=FLIGHT]
+        if len(way)<3:
+            return None
+        (x,y),(ahead,beside) = way[0],way[-1]
+        if hypot(ahead-x,beside-y)<1.5:
+            return None
+        return inf if ahead-x<=.5 else abs(y+(beside-y)/(ahead-x)*(105-x)-34)
+
+    def follow_through(self,now):
+        """AUS - KOR, 31 December 2026, 43:30: LEE KANG-IN passed to KIM SHIN-WOOK, who scored a second later.
+
+        The pass was taken for the shot, so LEE got the goal. It went sideways, and KIM was named right after it.
+        """
+        for shot in self.struck:
+            squad = self.squad(shot[1])
+            if shot not in self.aims and squad is not None and FLIGHT<=now-shot[0]<=2.5:
+                self.aims[shot] = self.aim(shot[0],squad)
+        for shot,passer in list(self.shooters.items()):
+            if (self.aims.get(shot) or 0)<ASTRAY or now-shot[0]<HANDED:
+                continue
+            squad = self.squad(shot[1])
+            receiver = next((i for stamp,q,i in self.changes if q==squad and 0<stamp-shot[0]<=HANDED and i is not None),None)
+            self.aims[shot] = None
+            if receiver not in (None,passer) and not self.is_keeper(receiver):
+                self.shooters[shot],self.fed[shot] = receiver,passer
+                self.handed.add(shot)
+
     def follow_passes(self,now,results):
         """Whose pass led to a shot: the last one before it, when it went to the shooter."""
+        self.follow_through(now)
         for (t,key),shooter in self.shooters.items():
             if (t,key) in self.fed or (t,key) not in results or not 0<=now-t<=LATE:
                 continue
@@ -427,6 +559,10 @@ class PlayerForm:
             return
         fresh = [name==UNREAD for name in names]
         names = [None if new else name for new,name in zip(fresh,names)]
+        if all(names):
+            self.both += 1
+            if self.both%CHECKED==0:
+                self.sort_out(names)
         settled = self.settle_sides(names)
         gap = None if self.visible is None else now-self.visible
         self.visible = now
@@ -442,6 +578,7 @@ class PlayerForm:
             right = self.left if direction==1 else 1-self.left        # the squad that is team a
             for squad in (0,1):
                 self.votes[squad][int(squad!=right)] += 5 if sure else 1
+        up = []
         while self.trail and now-self.trail[0][0]>3:
             self.trail.popleft()
         if ball is not None:
@@ -462,6 +599,11 @@ class PlayerForm:
             if came!=now and (came,squad,None) in self.changes:
                 self.changes.remove((came,squad,None))
             i = self.index(names[side],squad)
+            up.append(i)
+            if direction:
+                self.players[i]["warna"][side if direction==1 else 1-side] += 5 if sure else 1
+            if len(up)==2 and up[0]!=i:
+                self.facing[min(up),max(up)] += 1
             depth = None if ball is None else ball[0] if side==0 else 105-ball[0]
             if depth is not None:
                 self.players[i]["depth"].append(depth)
@@ -721,8 +863,16 @@ class PlayerForm:
 
     # Kept when the program is closed and opened again
 
+    def follow_board(self,score,order):
+        """The score as it stands on the board; order is None while nobody knows whose colours those are."""
+        if score:
+            # A score still left from the match before is too high; the right one takes its place.
+            self.began = tuple(score) if self.began is None else tuple(map(min,self.began,score))
+        self.order = order or self.order
+        self.score = dict(zip("ab",score[::order])) if order and score else None
+
     def dump(self):
-        return dict(left=self.left,votes=self.votes,kicks=sorted(self.goal_kicks),
+        return dict(began=self.began,left=self.left,votes=self.votes,facing=[[i,j,n] for (i,j),n in self.facing.items()],kicks=sorted(self.goal_kicks),
                     fed=[[t,k,i] for (t,k),i in self.fed.items()],
                     far=[[t,k,d] for (t,k),d in self.far.items()],
                     shooters=[[t,k,i] for (t,k),i in self.shooters.items()],
@@ -738,6 +888,10 @@ class PlayerForm:
 
     def load(self,data,at,key):
         """Put what was saved before what was seen since. at, key: new time and team of a saved one."""
+        # Goals while the program was closed count, as he was seen before them. Older files do not tell.
+        before = data.get("began",(0,0))
+        if before:
+            self.began = tuple(before) if self.began is None else tuple(map(min,self.began,before))
         votes = data["votes"] if key("a")=="a" else [v[::-1] for v in data["votes"]]
         turn = 0
         if self.players:
@@ -762,7 +916,16 @@ class PlayerForm:
             p["sisi"] = [*old.get("sisi",()),*p["sisi"]][-SIDES:]
             p["tempat"] = [*old.get("tempat",()),*p["tempat"]][-SIDES:]
             p["pos"] = p["pos"] or old.get("pos")
+            p["warna"] = [a+b for a,b in zip(p["warna"],old.get("warna",(0,0))[::1 if key("a")=="a" else -1])]
             place.append(i)
+        facing = data.get("facing")
+        if facing is None:          # older files only tell who came up at the same moment
+            rows = [row for row in data.get("changes",()) if row[2] is not None]
+            facing = [(a[2],b[2],1) for a,b in zip(rows,rows[1:]) if a[0]==b[0] and a[1]!=b[1]]
+        for i,j,n in facing:
+            i,j = place[i],place[j]
+            if i!=j:
+                self.facing[min(i,j),max(i,j)] += n
         self.votes = [[a+b for a,b in zip(self.votes[q],votes[q^turn])] for q in (0,1)]
         self.goal_kicks |= {place[i] for i in data["kicks"]}
         for t,k,i in data["shooters"]:
@@ -841,7 +1004,9 @@ class PlayerForm:
         against = [sum(kind=="gol" and self.squad(key)==1-q for (_,key),kind in results.items()) for q in (0,1)]
         if self.score:
             # CRO - ENG 2-2: nobody saw the shot, but it was a goal against all the same.
-            against = [self.score.get(self.key(1-q),0) for q in (0,1)]
+            # SRB - POR, 31 December 2026: 1-1 when it came on screen at 46:00. Who was to blame for that is not known.
+            early = dict(zip("ab",(self.began or (0,0))[::self.order]))
+            against = [self.score.get(k,0)-early.get(k,0) for k in (self.key(1),self.key(0))]
             for q in (0,1):
                 for k in keepers[q][:1]:
                     done[k]["kebobolan"] = against[q]
@@ -882,7 +1047,8 @@ class PlayerForm:
         def add(i,*what):
             key = self.key(self.players[i]["squad"])
             if key is not None:
-                row = found.setdefault(i,dict(team=key,name=self.name(i),number=self.players[i]["name"][0],**dict.fromkeys(DEEDS,0)))
+                row = found.setdefault(i,dict(team=key,name=self.name(i),number=self.players[i]["name"][0],place=self.position(i)[0],
+                                              **dict.fromkeys(DEEDS,0)))
                 for name in what:
                     row[name] += 1
         for shot,kind in results.items():
@@ -920,9 +1086,10 @@ def sharp(rows,least=2):
     return [r for r in found if r]
 
 
-def walls(rows,least=2):
-    """Per team the one who stopped most attackers, once he did it twice; cutting off passes decides between equals."""
-    found = (max((r for r in rows if r["team"]==key and r["mematikan"]>=least),key=lambda r:(r["mematikan"],r["memotong"]),default=None) for key in "ab")
+def walls(rows,least=2,backs=True):
+    """Per team the defender, or else the midfielder or forward, who stopped most attackers, once he did it twice; cutting off passes decides between equals."""
+    found = (max((r for r in rows if r["team"]==key and r["mematikan"]>=least and (r.get("place") in ("b",None))==backs),
+                 key=lambda r:(r["mematikan"],r["memotong"]),default=None) for key in "ab")
     return [r for r in found if r]
 
 
@@ -935,10 +1102,11 @@ def deeds_text(rows,names,least=2):
     if best:
         lines.append("PENYERANG TAJAM:  "+"   |   ".join(
             f"{names[r['team']]} {r['name']} {r['tembakan']} tembakan, {r['tepat']} tepat, {r['gol']} gol" for r in best))
-    solid = walls(rows)
-    if solid:
-        lines.append("BEK JAGO:  "+"   |   ".join(
-            f"{names[r['team']]} {r['name']} mematikan penyerang {r['mematikan']}x"+(f", memotong operan {r['memotong']}x" if r["memotong"] else "") for r in solid))
+    # AUS - KOR, 31 December 2026: LEE KANG-IN, a midfielder, was called the best defender.
+    for title,backs in (("BEK JAGO",True),("RAJIN BERTAHAN",False)):
+        if solid := walls(rows,backs=backs):
+            lines.append(f"{title}:  "+"   |   ".join(
+                f"{names[r['team']]} {r['name']} mematikan penyerang {r['mematikan']}x"+(f", memotong operan {r['memotong']}x" if r["memotong"] else "") for r in solid))
     for title,what in (("SERING MENEMBAK","tembakan"),("SERING DIPOTONG","dipotong")):
         found = [f"{names[key]} {r['name']} {r[what]}x"+(f" ({r['tepat']} tepat)" if what=="tembakan" else "")
                  for key in "ab" for r in ranked(rows,key,what)[:1] if r[what]>=least and not (what=="tembakan" and r in best)]

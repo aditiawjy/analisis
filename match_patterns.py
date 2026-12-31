@@ -615,6 +615,8 @@ class MatchPatterns:
                 self.shots.add(t,1 if form.squad(key)==form.left else -1,distance,direction)
         form.far.update({(t,key):round(float(d),1) for t,key,d in self.shots.done if isfinite(d)})
         form.follow_passes(now,self.results.results)
+        for shot in form.handed:
+            self.story.passed(shot)
         form.conceded(now,self.results.results)
         for shot,kind in form.saves.items():
             if self.told.get(shot)!=kind:

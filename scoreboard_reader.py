@@ -322,6 +322,12 @@ class LayoutFinder:
         self.blind = 0          # readings in a row with a clock but no full score
         self.names = None       # both names on the last trusted board
 
+    def moved(self):
+        """The video sits elsewhere now: look for the board again at once instead of after eight empty readings."""
+        self.lock = self.last_clock = None
+        self.clocks = self.blank = self.misses = self.blind = 0
+        self.skip.clear()
+
     def accept(self,values):
         """Trust a layout only after its clock reads twice in a row.
 
@@ -732,11 +738,11 @@ class BoardReader:
             sure = .8
         return int(text),sure
 
-    def read_time(self,crop,last_seconds=None):
+    def read_time(self,crop,last_seconds=None,waited=0.):
         """The match clock from its shape, with OCR for boards whose digits are not known yet."""
         # The shapes were learned with four digits, so OCR reads 100:00 and later.
         late = last_seconds is not None and last_seconds>=99*60
-        seconds,sure,table = (None,False,None) if late else self.clock.read(crop,last_seconds)
+        seconds,sure,table = (None,False,None) if late else self.clock.read(crop,last_seconds,waited)
         if sure:
             self.clocks_by_shape += 1
             return f"{seconds//60:02d}:{seconds%60:02d}"
@@ -750,7 +756,7 @@ class BoardReader:
                 return None
         return clock
 
-    def read(self,crops,now,last_seconds=None,score=None):
+    def read(self,crops,now,last_seconds=None,score=None,waited=0.):
         values = {}
         for key,crop in crops.items():
             ref = self.last.get(key)
@@ -784,7 +790,7 @@ class BoardReader:
                     self.pending[key] = value,sure
                     continue
                 if key=="menit":
-                    values[key] = self.read_time(crop,last_seconds)
+                    values[key] = self.read_time(crop,last_seconds,waited)
                     continue
                 text = str(match) if match is not None else read_text(self.executable,crop,key)
                 if key.startswith("nama"):

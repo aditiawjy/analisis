@@ -98,6 +98,20 @@ class GoalStory:
         self.goals.append((moment,key,story))
         return story
 
+    def passed(self,shot):
+        """What was described as this shot was the pass before it, so nothing is known of where the shot came from."""
+        story = self.done.get(shot)
+        if story and story["jarak"] is not None:
+            story["jarak"] = story["samping"] = story["ruang"] = None
+            if story["jenis"]=="TEMBAKAN JAUH":
+                story["jenis"] = self.plain(story["bek_depan"],story["cepat"],story["sisi"])
+
+    @staticmethod
+    def plain(left,quick,side):
+        """How the attack went when nothing special made the chance."""
+        return ("LOLOS" if left is not None and left<1 else "SERANGAN CEPAT" if quick is not None and quick<=FAST
+                else "LEWAT TENGAH" if side=="tengah" else "LEWAT SAYAP")
+
     def noted(self):
         """Where team a attacked the last time that was sure."""
         return next((row[4] for row in reversed(self.tape) if row[4]),None)
@@ -174,9 +188,7 @@ class GoalStory:
                               any(k==key and 0<t-s<=REBOUND for s,k,_ in shots))
         duel = self.duel(rows,team,t)
         if not kind:
-            kind = ("LOLOS" if duel["bek_depan"] is not None and duel["bek_depan"]<1 else
-                    "SERANGAN CEPAT" if quick is not None and quick<=FAST
-                    else "LEWAT TENGAH" if side=="tengah" else "LEWAT SAYAP")
+            kind = self.plain(duel["bek_depan"],quick,side)
         free = self.free.before(t,key) if self.free and kind not in ("SEPAK POJOK","BOLA PANTUL") else ""
         if free:                # the ball lay there, so neither the speed of the attack nor the room says anything
             kind,quick,duel["ruang"] = free,None,None

@@ -298,6 +298,35 @@ class FormTests(unittest.TestCase):
         self.assertTrue(self.f.is_keeper(i))
         self.assertFalse(self.f.is_keeper(self.f.index(AWAY,1)))
 
+    def test_opened_right_before_half_time(self):
+        """UDI - MCI, 31 December 2026: DE BRUYNE and MAHREZ were called players of Udinese."""
+        home = [(15,"K. LASAGNA"),(7,"S. OKAKA"),(22,"T. ARSLAN"),(37,"R. PEREYRA"),(3,"SAMIR"),(11,"WALACE")]
+        away = [(20,"BERNARDO SILVA"),(17,"K. DE BRUYNE"),(26,"R. MAHREZ"),(2,"K. WALKER"),(14,"A. LAPORTE"),(22,"B. MENDY")]
+        self.play(home[0],away[0],2)
+        self.play(home[1],away[0],1)
+        self.away(30)
+        for turn in range(2):
+            for k in range(36):         # the plates have changed sides, and most names are new
+                self.play(away[(k*5+1)%6],home[(k+k//6+2)%6],.8,direction=-1)
+        for names,key in ((home,"a"),(away,"b")):
+            for name in names:
+                self.assertEqual([self.f.key(p["squad"]) for p in self.f.players if p["name"]==name],[key],name)
+        self.assertEqual(len(self.f.players),12)
+        self.assertEqual(self.f.key(self.f.left),"b")
+        # It is kept when the program is closed and opened again.
+        again = PlayerForm()
+        again.load(json.loads(json.dumps(self.f.dump())),lambda t:t,lambda k:{"a":"b","b":"a"}[k])
+        self.assertEqual({p["name"]:again.key(p["squad"]) for p in again.players}[home[0]],"b")
+        self.assertEqual(sum(again.facing.values()),sum(self.f.facing.values()))
+        self.assertEqual(sum(sum(p["warna"]) for p in again.players),sum(sum(p["warna"]) for p in self.f.players))
+
+    def test_two_men_of_one_name(self):
+        """Both teams may have a number 9 of that name; up at the same time they are two."""
+        twin = (9,"KANE")
+        for k in range(12):
+            self.play(HOME if k%2 else twin,AWAY,2)
+        self.assertEqual(sorted(p["squad"] for p in self.f.players if p["name"]==twin),[0,1])
+
     def test_the_squads_change_places_at_half_time(self):
         self.play(HOME,AWAY,3)
         self.assertEqual((self.f.direction(),self.f.left),(1,0))
@@ -384,6 +413,27 @@ class FormTests(unittest.TestCase):
         new.load(self.f.dump(),lambda t:t+5,lambda k:k)
         self.assertEqual([new.name(i) for i in new.fed.values()],["SILVA"])
 
+    def test_a_pass_taken_for_the_shot(self):
+        """AUS - KOR, 31 December 2026: LEE passed sideways to KIM, who scored; the goal went to LEE."""
+        def goal(ways,then=PARTNER):
+            """SILVA has the ball 24 metres out; it goes that many metres sideways in every picture."""
+            self.setUp()
+            self.play(HOME,AWAY,2,ball=(80.,34.),touch=0)
+            key = self.now,"a"
+            self.shots.append((*key,24.))
+            for n in range(1,8):
+                self.play(then if n>1 else HOME,AWAY,.1,ball=(80.+n*.7,34.+n*ways))
+                self.f.follow_passes(self.now,{key:"gol"})
+            for _ in range(8):
+                self.play(then,AWAY,.1,ball=None)
+                self.f.follow_passes(self.now,{key:"gol"})
+            did = {r["name"]:r["did"] for r in self.f.roster({key:"gol"})}
+            return {n:(d["gol"],d["assist"]) for n,d in did.items() if d["gol"] or d["assist"]}
+        self.assertEqual(goal(1.2),{"NEVES":(1,0),"SILVA":(0,1)})
+        self.assertEqual(goal(-1.2),{"NEVES":(1,0),"SILVA":(0,1)})
+        self.assertEqual(goal(.1),{"SILVA":(1,0)})              # straight at the goal: his own shot
+        self.assertEqual(goal(1.2,then=HOME),{"SILVA":(1,0)})   # nobody else was named
+
     def test_a_good_chance_thrown_away(self):
         """CRO - ENG, 31 December 2026: KANE shot wide from 8.5 metres and his mark went up."""
         self.play(HOME,AWAY,2,touch=0)
@@ -416,7 +466,7 @@ class FormTests(unittest.TestCase):
         self.f.players[self.f.index(AWAY,1)]["hilang"] = 4
         rows = self.f.marks({(start,"a"):"gol",(start+9,"a"):"ditangkap"})
         best,poor = standouts(rows)["a"][0],standouts(rows)["b"][1]
-        self.assertEqual([player_text(r) for r in best],["SILVA 7,3 (1 gol)"])
+        self.assertEqual([player_text(r) for r in best],["SILVA 7,6 (1 gol)"])
         self.assertEqual([player_text(r) for r in poor],["KANE 5,0 (4 kehilangan bola)"])
 
     def test_a_shot_that_went_wide_is_told_as_well(self):
@@ -436,8 +486,8 @@ class FormTests(unittest.TestCase):
         results = {(start,"a"):"gol"}
         rows = self.f.roster(results)
         self.assertEqual([(r["name"],r["number"],r["mark"],r["keeper"]) for r in rows if r["name"] in ("SILVA","KANE","S1 4F","XQ")],
-                         [("SILVA",10,7.3,False),("KANE",9,6.1,False)])
-        self.assertEqual((marks_list(rows,"a"),marks_list(rows,"b")),("SILVA (10) 7,3","KANE (9) 6,1; PICKFORD (1) 5,6"))
+                         [("SILVA",10,7.6,False),("KANE",9,6.1,False)])
+        self.assertEqual((marks_list(rows,"a"),marks_list(rows,"b")),("SILVA (10) 7,6","KANE (9) 6,1; PICKFORD (1) 5,6"))
         self.assertEqual(reasons(rows[0]["did"]),"1 gol")
         self.assertEqual(len(self.f.marks(results)),sum(r["sure"] for r in rows))
 
@@ -509,7 +559,7 @@ class FormTests(unittest.TestCase):
         self.assertEqual([self.f.name(i) for i in self.f.cuts[3.,"b"]],["SILVA","KANE"])
         self.f.shooters.update({(5.,"a"):0,(6.,"a"):0,(7.,"a"):0})
         rows = self.f.actions({(5.,"a"):"gol",(6.,"a"):"ditepis",(7.,"a"):"melenceng"})
-        self.assertEqual(rows[0],dict(team="a",name="SILVA",number=10,tembakan=3,tepat=2,gol=1,dipotong=1,memotong=0,mematikan=0,gagal=0,dilewati=0))
+        self.assertEqual(rows[0],dict(team="a",name="SILVA",number=10,place=None,tembakan=3,tepat=2,gol=1,dipotong=1,memotong=0,mematikan=0,gagal=0,dilewati=0))
         self.assertEqual(deeds_text(rows,{"a":"NED","b":"ENG"}),"PENYERANG TAJAM:  NED SILVA 3 tembakan, 2 tepat, 1 gol")
         self.assertEqual((deeds_list(rows,"a","dipotong"),deeds_list(rows,"b","memotong")),("SILVA (10) 1","KANE (9) 1"))
         kept = json.loads(json.dumps(self.f.dump()))
@@ -656,7 +706,7 @@ class MatchTests(unittest.TestCase):
             self.p.form.shooters[t,"a"] = 0
             self.p.results.results[t,"a"] = "gol"
         row = self.p.players_stats()
-        self.assertEqual(row["pemain_bagus_a"],"SILVA 8,6 (2 gol)")
+        self.assertEqual(row["pemain_bagus_a"],"SILVA 9,2 (2 gol)")
         self.assertEqual(row["pemain_kurang_b"],"")
         self.assertEqual((row["pemain_tembakan_a"],row["pemain_dipotong_a"]),("SILVA (10) 2",""))
         self.p.cuts.fresh.append((self.now,1,1.))

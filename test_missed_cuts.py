@@ -136,6 +136,14 @@ class MarkTests(unittest.TestCase):
         self.f.score = dict(a=2,b=3)
         did = {name:did for _,_,name,did in self.f.marks({(10.,"a"):"gol"})}
         self.assertEqual((did["VAN DIJK"]["jebol"],did["ALISSON"]["kebobolan"]),(2,2))
+        self.f.follow_board((3,2),-1)               # came on screen like this: nobody seen since is to blame
+        self.f.follow_board((3,3),-1)
+        did = {name:did for _,_,name,did in self.f.marks({(10.,"a"):"gol"})}
+        self.assertEqual((did["VAN DIJK"]["jebol"],did["ALISSON"]["kebobolan"]),(1,1))
+        self.f.follow_board((0,1),-1)               # that was the score of the match before
+        self.f.follow_board((0,2),-1)
+        did = {name:did for _,_,name,did in self.f.marks({(10.,"a"):"gol"})}
+        self.assertEqual((self.f.began,did["VAN DIJK"]["jebol"]),((0,1),1))
         self.f.score = None
         did = {name:did for _,_,name,did in self.f.marks({(10.,"a"):"gol"})}
         self.assertEqual((did["VAN DIJK"]["jebol"],did["ALISSON"]["kebobolan"]),(1,1))

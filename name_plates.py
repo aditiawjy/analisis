@@ -315,13 +315,16 @@ def spellings():
 
 @lru_cache(1)
 def misread():
-    """Readings too far off to guess, with the number and name they stand for: 19 D. SIDIBE = O. SWWIBE in the list."""
+    """Readings too far off to guess, with the number and name they stand for: 19 D. SIDIBE = O. SWWIBE in the list.
+
+    Without a number, M. LUONGO = H. LUONGO, the number stays as it was read; it is 0 here.
+    """
     try:
         lines = SPELLING.read_text(encoding="utf-8-sig").upper().splitlines()
     except (OSError,UnicodeDecodeError):
         return {}
-    found = (re.fullmatch(r"\s*(\d+) ([^=]+?)\s*=\s*(.+?)\s*",line) for line in lines if not line.startswith("#"))
-    return {row[3]:(int(row[1]),row[2]) for row in found if row}
+    found = (re.fullmatch(r"\s*(?:(\d+) )?([^=]+?)\s*=\s*(.+?)\s*",line) for line in lines if not line.startswith("#"))
+    return {row[3]:(int(row[1] or 0),row[2]) for row in found if row}
 
 
 def parts(name):
@@ -378,9 +381,13 @@ def spelled(player):
         return None
     # M. AMOURA is a player himself, but number 8 of Argentina is M. ACUNA.
     if player[1] in misread() and (player[1] not in listed() or misread()[player[1]][0]==player[0]):
-        return misread()[player[1]]
+        number,name = misread()[player[1]]
+        return number or player[0],name
     if player[1] in listed():
         return player           # read letter by letter as it is written
+    initial = re.fullmatch(r"([A-Z])[. ]\s*(\S.*)",player[1])
+    if initial and f"{initial[1]}. {initial[2]}" in listed():
+        return player[0],f"{initial[1]}. {initial[2]}"      # J KING, K.AJER: only the dot or the space was lost
     letters = lambda text:re.sub(r"[^A-Z]","",text)
     def likeness(name):
         read,right = letters(player[1]),letters(name)

@@ -226,15 +226,16 @@ Baris kuning bertanda ⚠ muncul kalau pembacaan buruk, beserta cara mengatasiny
 
 ## Pemain bagus dan kurang
 
-- Tiap pemain mulai dari nilai 6. Naik karena gol, tembakan tepat, rebut bola, dan operan sampai; turun karena kehilangan bola. Kiper naik karena penyelamatan dan turun karena kebobolan.
+- Tiap pemain mulai dari nilai 6. Naik karena gol, tembakan tepat, rebut bola, dan operan sampai; turun karena kehilangan bola. Gol bernilai 1,5 dan tembakan tepat 0,4, jadi satu gol lebih tinggi daripada tiga tembakan tepat. Kiper naik karena penyelamatan dan turun karena kebobolan.
   - Tiap kehilangan bola mengurangi 0,25 dan tiap rebut bola menambah 0,25. Hitungannya sama dengan **Bola hilang** di tabel tim: lawan harus benar-benar menguasai bola. Kalau nama pemainnya tidak terbaca, bola hilang itu hanya dihitung untuk tim, jadi jumlah pemain bisa lebih kecil daripada jumlah tim.
   - Tembakan yang melenceng, diblok, atau hasilnya tidak terbaca juga ditulis di samping nama, misalnya `1 tembakan`. Angkanya adalah semua tembakan pemain itu.
 - **Bek yang sering gagal memotong operan nilainya turun:** 0,2 untuk tiap kegagalan, mulai dari 2 kali dalam satu laga. Gagal berarti operan lawan lewat paling jauh 2 meter dari dia tetapi tetap sampai ke kawannya. Umpan lebih dari 25 meter tidak dihitung karena sering melambung di atasnya, begitu juga operan di daerah lawan. Pemainnya diambil dari nama yang tampil saat bola lewat; kiper tidak ikut. Gim tidak menampilkan posisi, jadi gelandang yang ikut bertahan juga bisa kena. Jumlahnya ada di **Detail** dan CSV (`gagal_potong_a_laga`, `pemain_gagal_a`).
 - **Bek yang dilewati nilainya turun:** 0,3 tiap kali. Dihitung kalau ia menghadang penyerang, lalu penyerang itu maju minimal 4 meter dengan bola di kakinya, bek itu tertinggal paling jauh 5 meter dari bola, dan tidak ada bek lain di depannya. Di catatan 29–31 Desember 2026, 15 dari 35 kejadian ini berlanjut jadi tembakan, dibanding 18 dari 169 saat bek menang. Jumlahnya ada di **Detail** dan CSV (`bek_dilewati_a_laga`, `pemain_dilewati_a`).
 - **Hadangan bek menambah nilai:** 0,2 tiap kali ia mematikan penyerang (lihat bagian berikutnya). Kalau bolanya juga ia rebut, yang dihitung hanya rebutannya.
 - **Umpan sebelum tembakan:** pengoper yang bolanya langsung ditembak penerimanya dalam 6 detik mendapat 0,8 kalau jadi gol (`assist`) dan 0,2 kalau tidak (`umpan jadi tembakan`). Hanya dihitung kalau nama keduanya terbaca.
+- **Operan yang dikira tembakan:** kalau bolanya jelas tidak ke gawang (lebih dari 20 meter dari tengah gawang) dan nama teman setimnya muncul dalam 1 detik, temannya itulah yang dicatat sebagai penembak, dan pengopernya mendapat umpannya. Pola golnya juga tidak lagi ditulis tembakan jauh, dan jaraknya dikosongkan karena letak tembakan sebenarnya tidak terlihat.
 - **Peluang bagus yang dibuang:** tembakan melenceng dari paling jauh 11 meter mengurangi 0,4.
-- **Nilai bek turun kalau timnya kebobolan:** 0,3 untuk tiap gol lawan di papan skor (juga yang tembakannya tidak terlihat atau terjadi sebelum aplikasi dibuka), dan 0,3 lagi untuk pemain yang namanya tampil paling dekat dengan bola saat gol itu ditembak (`gol di dekatnya`; ini juga bisa kena gelandang atau penyerang yang ikut bertahan). Gim tidak menampilkan posisi, jadi bek dikenali dari `posisi.txt` atau, kalau namanya tidak ada di sana, dari cara mainnya.
+- **Nilai bek turun kalau timnya kebobolan:** 0,3 untuk tiap gol lawan di papan skor (juga yang tembakannya tidak terlihat; gol yang sudah ada saat laganya mulai ditonton tidak dihitung), dan 0,3 lagi untuk pemain yang namanya tampil paling dekat dengan bola saat gol itu ditembak (`gol di dekatnya`; ini juga bisa kena gelandang atau penyerang yang ikut bertahan). Gim tidak menampilkan posisi, jadi bek dikenali dari `posisi.txt` atau, kalau namanya tidak ada di sana, dari cara mainnya.
 - **Bagus** mulai 7,0 dan **kurang** mulai 5,5 ke bawah. Hanya pemain yang cukup lama terlihat memegang bola atau berperan di depan gawang yang bisa disebut bagus atau kurang.
   - Nilai di daftar **Pemain** keluar lebih cepat: begitu namanya tampil minimal 3 kali dan 30 gambar, atau begitu ada satu hal yang ia lakukan (operan, rebut, tembakan, kehilangan bola, mematikan penyerang). Kalau belum ada yang dihitung, nilainya 6,0 dengan tulisan `belum menonjol`.
 - Ini perkiraan dari yang terlihat di layar, bukan nilai resmi dari permainan. Permainan ini tidak menampilkan nilai pemain di layar.
@@ -250,7 +251,7 @@ Baris kuning bertanda ⚠ muncul kalau pembacaan buruk, beserta cara mengatasiny
 
 - Dihitung saat penyerang membawa bola di separuh lapangan lawan, seorang bek berdiri di depannya (paling jauh 3,5 meter dari bola dan lebih dekat ke gawang), lalu salah satu ini terjadi: bola **direbut**, penyerang **tertahan** (dalam 1,8 detik maju paling banyak 1,5 meter), atau ia terpaksa **mundur** (bola dimainkan balik minimal 3 meter).
 - Penyerang yang tetap maju, bek yang hanya sekilas di depannya, dan operan yang dipotong tidak masuk hitungan ini. Operan yang dipotong ada di Interception.
-- **BEK JAGO** muncul di bawah video dan di terminal: pemain tiap tim yang paling sering melakukannya, setelah minimal 2 kali. Permainan tidak menulis posisi, jadi bisa juga gelandang yang turun membantu.
+- **BEK JAGO** muncul di bawah video dan di terminal: pemain tiap tim yang paling sering melakukannya, setelah minimal 2 kali. Pemain tengah dan depan yang melakukannya ditulis di baris **RAJIN BERTAHAN**. Pemain yang posisinya belum diketahui tetap masuk **BEK JAGO**.
 - **BEK IKUT NAIK** menyebut bek yang memegang bola di depan (paling jauh 35 meter dari gawang lawan), setelah minimal 2 kali. Satu serangan dihitung sekali, dan 12 detik setelah sepak pojok tidak dihitung karena saat itu bek jangkung memang maju.
   - Siapa yang bek dibaca dari `posisi.txt`, atau ditebak dari cara mainnya kalau namanya tidak ada di sana.
   - **Bek belum terlihat naik** ada di **Detail**. Itu bukan bukti dia diam: kamera mengikuti bola, dan bek yang maju tanpa menerima bola tidak ketahuan. Di CSV 15 detik: `bek_naik_a`, `bek_belum_naik_a`.
@@ -268,6 +269,7 @@ Baris kuning bertanda ⚠ muncul kalau pembacaan buruk, beserta cara mengatasiny
 - Tembakan atau interception yang namanya belum terbaca dicoba lagi sampai 90 detik. Selama papan nama yang tampil belum terbaca, tidak ada yang dicatat atas nama pemain sebelumnya.
 - Ejaan nama dibetulkan dari daftar `nama_pemain.txt` (nomor lalu nama), hanya kalau nomornya sama dan tulisannya hampir sama. Nama yang tidak ada di daftar tampil seperti yang terbaca; tambahkan sendiri satu baris per pemain, lalu buka ulang aplikasi. Baris tanpa nomor berlaku untuk nomor berapa pun, asalkan nama belakangnya sangat mirip dan huruf depannya sama; isinya pemain dari puluhan negara dan klub.
 - Bacaan yang terlalu rusak untuk ditebak bisa ditulis sendiri di daftar itu: `19 D. SIDIBE = O. SWWIBE`. Nomor dan namanya diganti dengan yang di depan tanda sama dengan.
+- **Tim tiap pemain:** dua nama yang tampil bersamaan di papan kiri dan kanan pasti dari tim yang berbeda. Kalau ada nama yang tercatat di kedua tim (misalnya karena aplikasi dibuka tepat sebelum turun minum), semua pemain dipisah ulang dari situ.
 - **Satu pemain, satu baris:** nomor di papan nama kecil sering salah terbaca (27 jadi 1 atau 79), dan dulu itu membuat satu orang tercatat beberapa kali. Sekarang nama yang sama di tim yang sama digabung, dan nomor serta ejaan yang paling sering terbaca yang dipakai. Dua pemain yang memang bernama sama, misalnya TORRES 4 dan TORRES 11, tetap dua.
 - **Semua laga dijumlahkan** di `rekaman/rekap_laga.html` (bagian "Pemain, dari semua laga") dan `rekaman/rekap_pemain.csv`, lengkap dengan angka per 90 menit. Diperbarui setiap laga selesai, atau dengan `python rekap.py`. Pemain yang sama dikenali dari tim, nomor, dan nama yang mirip, jadi salah baca satu dua huruf tidak memecah hitungannya.
 - Tanda * berarti timnya baru tercatat kurang dari 5 laga, terlalu sedikit untuk menyebutnya kebiasaan.
@@ -370,11 +372,14 @@ Tidak ada tanda yang memastikan gol. Yang ada hanya tanda yang membuat gol lebih
 ## Sundulan
 
 - Dicatat kalau bola yang melaju kencang berubah arah di dekat kepala pemain dan tidak ada kaki di dekatnya.
-- Bola yang hanya lewat di belakang kepala pemain tidak dihitung.
+- Pemain yang melompat ikut dihitung: bola boleh berbelok sampai satu tinggi badan di atas atau di samping kepalanya, asal tidak ada kaki siapa pun di dekatnya. Di 18 catatan laga (30-31 Desember 2026) belokan seperti ini sama seringnya didahului bola panjang (50-56%) seperti sundulan yang sudah dihitung (53%); sentuhan kaki hanya 22%.
+- Bola yang hanya lewat di belakang kepala pemain tidak dihitung, begitu juga bola yang sesaat sebelum atau sesudahnya terlihat di kaki pemain yang sama (operan sekali sentuh).
 - Kalau kepala pemain kedua tim sama dekatnya, dicatat sebagai "duel udara" tanpa nama tim.
 - Sundulan ke arah gawang juga dihitung sebagai tembakan.
 - Sundulan pelan yang memantul naik juga dihitung. Kalau bolanya jatuh ke kaki pemain itu sendiri, itu kontrol dada dan tidak dihitung.
-- Sundulan pelan yang lain, yang hanya membelokkan bola sedikit, atau bolanya tidak terlihat sebelum dan sesudahnya tidak tercatat.
+- Sundulan yang bolanya lalu bergerak pelan dihitung kalau bolanya mendatar atau naik dan tidak ada kaki di dekatnya.
+- Bola boleh hilang paling lama 0,8 detik sebelum atau sesudah kepala, asal kedua jalurnya bertemu di sana.
+- Sundulan yang hanya membelokkan bola sedikit (kurang dari 50 derajat), atau yang bolanya hilang lebih lama, tidak tercatat.
 
 ## Peluang gol (uji coba)
 
@@ -418,7 +423,8 @@ Lama tiap tim memegang bola dalam 15 detik terakhir (`pegang_bola_a`, `pegang_bo
 
 - Aplikasi mempelajari sendiri letak papan skor dalam sekitar 6 detik. Kalau papan itu hilang setelah kamera berpindah, tayangan dianggap ulangan dan semua hitungan berhenti sampai papan muncul lagi.
 - Tayangan ulang yang tetap menampilkan papan skor yang sama tidak bisa dikenali dengan cara ini.
-- Kalau letak video bergeser, papan skor dipelajari ulang. Kalau jam pertandingan ternyata terus berjalan, status "Dugaan replay" dibatalkan.
+- Setelah tayangan ulang yang panjang, menit yang sudah jauh maju langsung dianggap wajar sesuai lamanya jeda. Dulu menitnya bisa hilang satu menit lebih.
+- Kalau letak video bergeser, papan skor langsung dicari dan dipelajari ulang. Kalau jam pertandingan ternyata terus berjalan, status "Dugaan replay" dibatalkan.
 
 ## Rekam pertandingan sebagai video
 
@@ -459,7 +465,7 @@ Lama tiap tim memegang bola dalam 15 detik terakhir (`pegang_bola_a`, `pegang_bo
 
 ## Menutup lalu membuka lagi aplikasi
 
-- Hitungan laga disimpan tiap 5 detik di `rekaman/laga_terakhir.json`. Kalau aplikasi dibuka lagi pada laga yang sama, hitungannya diteruskan dan terminal menulis "Laga ... dilanjutkan". Hanya untuk mode layar, dan tidak dengan `--tanpa-log`. Salinan yang sedikit lebih lama ada di `laga_terakhir_cadangan.json`, dipakai kalau komputer mati mendadak dan berkas utamanya rusak.
+- Hitungan laga disimpan tiap 5 detik di `rekaman/laga_terakhir.json`. Kalau aplikasi dibuka lagi pada laga yang sama, hitungannya diteruskan dan terminal menulis "Laga ... dilanjutkan". Kalau warna timnya kali ini terbaca berbeda, tiga pemain yang sama sudah cukup untuk mengenali timnya. Hanya untuk mode layar, dan tidak dengan `--tanpa-log`. Salinan yang sedikit lebih lama ada di `laga_terakhir_cadangan.json`, dipakai kalau komputer mati mendadak dan berkas utamanya rusak.
 - Laga dianggap sama kalau nama kedua tim sama, skornya tidak berkurang, dan menitnya cocok dengan lama aplikasi ditutup (paling lama 30 menit). Kalau tidak cocok, hitungan mulai dari nol.
 - Yang terjadi selama aplikasi tertutup tidak ikut terhitung.
 - Tombol **Reset (R)** di Detail dan **Atur tim** tetap memulai hitungan dari nol.
@@ -474,4 +480,6 @@ Lama tiap tim memegang bola dalam 15 detik terakhir (`pegang_bola_a`, `pegang_bo
 - Angka yang meragukan dicocokkan dengan skor terakhir: skor hanya bisa tetap atau naik satu. Angka lain yang jelas tetap diterima.
 - Setelah replay, papan dengan dua nama tim yang sama langsung dipercaya walaupun menitnya salah terbaca.
 - Nama tim dicocokkan dengan warna bajunya dari arah serang (tim yang disebut pertama menyerang ke kanan di babak pertama), dari gol, dan dari garis warna di papan. Garis warna yang buram tidak dipercaya sendirian, karena bisa menampilkan warna kedua seragam. Biasanya nama muncul setelah 5 sampai 15 detik arah serang terbaca.
+- Warna mana milik tim mana diketahui dari warna di papan skor, dari sisi lapangan yang diserang, atau dari pemainnya: tiga pemain yang pernah tercatat di salah satu tim itu di laga lain (`rekaman/rekap_pemain.csv`) sudah cukup. Di 80 laga lama, cara terakhir ini benar 65 kali dan tidak pernah salah; sisanya belum cukup nama.
+- Menit 44 sampai 52 bisa berarti tambahan waktu atau babak kedua. Yang terlihat di menit itu baru dipakai setelah menitnya lewat 52 tanpa terputus.
 - Kalau nama negara tidak muncul di samping warna tim, klik **Atur tim** dan pilih posisi tim di papan skor.
