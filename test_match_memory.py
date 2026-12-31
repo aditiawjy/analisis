@@ -279,3 +279,22 @@ class SummaryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SideTests(unittest.TestCase):
+    def test_which_colour_has_which_name_is_kept(self):
+        """CRO - ENG, 31 December 2026: a goal right after opening again went to the other team."""
+        from monitor_video import ScoreTracker
+        with tempfile.TemporaryDirectory() as folder:
+            def opened(teams):
+                b = ScoreTracker()
+                b.names,b.score,b._clock_seconds,b.clock_seen = ("CRO","ENG"),(1,1),2700,100.
+                return MatchMemory(Path(folder),lambda:5000.),patterns(teams),b
+            memory,p,b = opened(("Biru","Putih"))
+            b.sides["Putih","Biru"] = 60
+            memory.poll(p,b,100.)
+            for teams,order in ((("Biru","Putih"),-1),(("Putih","Biru"),1),(("Biru","Merah"),None)):
+                memory,p,b = opened(teams)
+                self.assertIsNone(b.team_order(p))
+                memory.take_over(p,b,100.)
+                self.assertEqual(b.team_order(p),order)

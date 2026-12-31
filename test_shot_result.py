@@ -170,7 +170,41 @@ class ResultTests(unittest.TestCase):
             t = 10+i/5
             p = (97,41) if i==0 else (99.2,43) if 175<=i<190 else None
             self.r.observe(t,p,False,shots,1,i in (45,95,145))
-        self.assertEqual(self.r.results[10.,"a"],"tak_jelas")
+        self.assertEqual(self.r.results[10.,"a"],"mental")          # not wide: play never stopped
+
+    def test_a_goal_kick_taken_at_once(self):
+        """GER - TUR, 30 December 2026: after the replay it lies on its spot for less than a second."""
+        def laid(place,n=6,**more):
+            self.r = ShotResults()
+            return self.restart([place]*n,**more)     # the first one falls in the break
+        self.assertEqual(laid((4.9,30.9)),"melenceng")
+        self.assertEqual(laid((5.,35.5),key="b"),"melenceng")
+        self.assertEqual(laid((5.,35.5),held=range(6)),"tak_jelas")     # in his arms
+        self.assertEqual(laid((5.,40.)),"tak_jelas")                    # not the spot
+        self.assertEqual(laid((5.,35.5),2),"tak_jelas")
+        self.assertEqual(laid((5.,35.5),5,wait=4),"tak_jelas")            # play had gone on for a while
+        self.assertEqual(laid((5.,35.5),5,pause=(0,0),wait=1),"mental")       # no break: play went on
+
+    def test_beside_the_goal_and_play_stopped(self):
+        """30 December 2026, 12:51:18: seen beside the post, then a replay, and the goal kick was not seen."""
+        def shot(y,stop,corner=False,goal=False):
+            self.r = ShotResults()
+            shots = [(10.,"a",12.)]
+            for i in range(350):
+                t = round(10+i/5,1)
+                p = (93.,30.) if i==0 else (104.,y) if i in (5,6) else (60.,20.) if t>40 and i%3 else None
+                self.r.observe(t,p,False,shots,1,stop<=t-10<=25)
+                if corner and t==30:
+                    self.r.corner(t,"a",t)
+                if goal and t==30:
+                    self.r.scored(10.,"a",shots,t)
+            return self.r.results[10.,"a"]
+        self.assertEqual(shot(24.,3),"melenceng")
+        self.assertEqual(shot(41.,3),"melenceng")
+        self.assertEqual(shot(34.,3),"tak_jelas")           # between the posts
+        self.assertEqual(shot(24.,9),"tak_jelas")           # play went on first: perhaps he caught it
+        self.assertEqual(shot(24.,3,corner=True),"mental")
+        self.assertEqual(shot(24.,3,goal=True),"gol")
 
     def test_a_goal_ends_the_wait_for_a_restart(self):
         shots = [(10.,"a",12.)]
@@ -204,6 +238,23 @@ class ResultTests(unittest.TestCase):
         self.assertEqual(self.go_on(shot+[(1.8,12,45),(2.,14,47),(3.,24,50),(3.2,25,51)],(.8,)),"ditepis")
         # GHA - ROU, 73:02: a wrong find 50 metres away a second later, and the shot went wide.
         self.assertEqual(self.go_on([(0,10,41),(.4,3,35),(1.8,55,8),(2.,57,11),(2.2,59,14)],(.4,)),"tak_jelas")
+
+    def test_play_that_never_stops_means_somebody_stopped_it(self):
+        """LIV - ATA, 31 December 2026: a shot by ZAPATA stayed unclear although play simply went on."""
+        def after(stops=(),laid=False,until=30):
+            self.r = ShotResults()
+            for i in range(until*5):
+                ball = (99.5,38.) if laid and i>=60 else (60.,20.) if i%4==0 else None
+                self.r.observe(10+i/5,ball,False,[(10.,"a",12.)],1,i in stops)
+            return self.r.results[10.,"a"]
+        self.assertEqual(after(),"mental")
+        self.assertEqual(after(until=20),"tak_jelas")       # too early to tell
+        self.assertEqual(after(stops=(70,)),"mental")       # one picture is no break
+        self.assertEqual(after(stops=range(70,76)),"tak_jelas")
+        self.assertEqual(after(stops=range(5,40)),"tak_jelas")
+        self.assertEqual(after(laid=True),"tak_jelas")      # a goal kick taken at once
+        after()
+        self.assertIsNone(self.r.latest(40.))               # no news by then
 
     def test_nothing_is_joined_across_a_cut(self):
         ball = [(14,36),(9,35),(4,34),(6.5,36),(9,39),(12,42)]

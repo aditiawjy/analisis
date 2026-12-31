@@ -244,6 +244,14 @@ class PlateTests(unittest.TestCase):
             with self.subTest(read):
                 self.assertEqual(spelled(read),right)
 
+    def test_liverpool_against_atalanta(self):
+        """As read on 31 December 2026; 3 WILALOUM stood in the list beside 5 G. WIJNALDUM."""
+        from name_plates import spelled
+        for read,right in {(72,"MITEE"):(72,"J. ILICIC"),(72,"MIDST"):(72,"J. ILICIC"),(72,"J. WIS"):(72,"J. ILICIC"),(72,"J. MICEE"):(72,"J. ILICIC"),(2,"RAFAEL TOLGI"):(2,"RAFAEL TOLOI"),
+                           (3,"WILALOUM"):(5,"G. WIJNALDUM"),(6,"PALOMINO"):(6,"PALOMINO"),(3,"FABINHO"):(3,"FABINHO")}.items():
+            with self.subTest(read):
+                self.assertEqual(spelled(read),right)
+
     def test_a_reading_written_in_the_list_is_no_name(self):
         from name_plates import listed
         self.assertFalse([name for name in listed() if "=" in name or name in ("O. SWWIBE","V. VAN OIM")])

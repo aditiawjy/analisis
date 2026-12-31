@@ -70,10 +70,8 @@ class BackTests(unittest.TestCase):
 
     def test_two_readings_of_one_man_are_added(self):
         self.defend()
-        i = self.f.shown[1]
-        self.attack((3,"XQZWVK"))
-        j = next(k for k,p in enumerate(self.f.players) if p["name"][1]=="XQZWVK")
-        self.f.join(i,j)
+        self.attack((3,"XQZWVK"))               # nonsense on the plate of 3 FABINHO
+        self.assertFalse([p for p in self.f.players if p["name"][1]=="XQZWVK"])
         self.assertEqual([(r["up"],r["back"]) for r in self.f.backs()],[(2,3)])
 
     def test_kept_after_a_restart_and_older_files_still_open(self):

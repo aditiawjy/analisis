@@ -16,7 +16,7 @@ from support import support_text
 from five_points import points_text
 from situasi import Situation, openness_text, plain, read as read_situation
 from big_chances import big_save_text
-from player_form import GOOD, POOR, backs_list, comma, deeds_list, player_text, reasons
+from player_form import GOOD, POOR, backs_list, comma, deeds_list, player_text, position_text, reasons
 from shot_result import result_text
 from attack_grade import attack_grade_text, quality_text
 from keeper_grade import keeper_text
@@ -786,15 +786,17 @@ class Dashboard:
                 side = tk.Frame(grid,bg=CARD)
                 side.grid(row=0,column=i,sticky="n",padx=(0,14) if not i else 0)
                 name = label(side,"",16,color,True,anchor="w")
-                name.grid(row=0,column=0,columnspan=3,sticky="w",pady=(0,3))
+                name.grid(row=0,column=0,columnspan=4,sticky="w",pady=(0,3))
                 self.list_names.append(name)
                 rows = []
                 for row in range(1,SQUAD+1):
                     # Fixed widths: the window must not jump while names come and go.
-                    cells = [label(side,"",13,TEXT,True,anchor="w",width=21),label(side,"",15,TEXT,True,anchor="e",width=4),
+                    cells = [label(side,"",13,TEXT,True,anchor="w",width=21),label(side,"",12,MUTED,anchor="w",width=4),label(side,"",15,TEXT,True,anchor="e",width=4),
                              label(side,"",12,MUTED,anchor="w",width=37)]
                     for column,cell in enumerate(cells):
                         cell.grid(row=row,column=column,sticky="w",padx=(0,8))
+                    cells[1].config(cursor="hand2")
+                    cells[1].bind("<Button-1>",lambda _,cell=cells[1]:self.move_player(cell))
                     rows.append(cells)
                 self.list_cells.append(rows)
             self.list_note = label(panel,"",13,MUTED,justify="left",wraplength=700)
@@ -804,8 +806,16 @@ class Dashboard:
         self.list_panel.lift()
         self.update_players()
 
+    def move_player(self,cell):
+        """A click on somebody's position changes it for this match."""
+        i = self.list_index.get(cell)
+        if i is not None and i<len(self.patterns.form.players):
+            self.patterns.form.move(i)
+            self.update_players()
+
     def update_players(self):
         p = self.patterns
+        self.list_index = {}
         everybody = p.form.roster(p.results.results)
         now_up = {i for i in p.form.shown if i is not None}
         for i,team in enumerate(p.tracker.teams or ("Tim A","Tim B")):
@@ -815,18 +825,19 @@ class Dashboard:
             for k,cells in enumerate(self.list_cells[i]):
                 r = mine[k] if k<len(mine) else None
                 if r is None:
-                    texts,colors = ("","",""),(TEXT,TEXT,MUTED)
+                    texts,colors = ("","","",""),(TEXT,MUTED,TEXT,MUTED)
                 else:
                     mark = r["mark"]
-                    texts = (f"{'▸' if r['index'] in now_up else ' '} {r['number']} {r['name']}{' (K)' if r['keeper'] else ''}",
+                    self.list_index[cells[1]] = r["index"]
+                    texts = (f"{'▸' if r['index'] in now_up else ' '} {r['number']} {r['name']}",position_text(r) or "(–)",
                              "—" if mark is None else comma(mark),
-                             reasons(r["did"]) if mark is not None else "baru sebentar terlihat")
-                    colors = (TEXT,MUTED if mark is None else MINT if mark>=GOOD else "#ff8894" if mark<=POOR else TEXT,MUTED)
+                             "baru sebentar terlihat" if mark is None else reasons(r["did"]) or "belum menonjol")
+                    colors = (TEXT,MUTED,MUTED if mark is None else MINT if mark>=GOOD else "#ff8894" if mark<=POOR else TEXT,MUTED)
                 for cell,text,color in zip(cells,texts,colors):
                     cell.config(text=text,fg=color)
         self.list_note.config(text="Nama pemain belum terbaca. Daftar terisi saat pemain memegang bola." if not everybody else
-                              "▸ namanya sedang tampil di layar  ·  (K) kiper  ·  — belum cukup terlihat untuk dinilai\n"
-                              "Nilai dari 3 sampai 10, mulai dari 6. Ini perkiraan aplikasi, bukan nilai resmi gim.")
+                              "▸ namanya sedang tampil di layar  ·  (K) kiper  (b) belakang  (t) tengah  (d) depan  ·  ? = perkiraan  ·  — belum cukup terlihat\n"
+                              "Posisi keliru? Klik tandanya untuk menggantinya di laga ini.  Nilai dari 3 sampai 10, mulai dari 6. Ini perkiraan aplikasi, bukan nilai resmi gim.")
 
     def defense_line(self,now,seconds):
         p = self.patterns
@@ -937,12 +948,14 @@ class Dashboard:
         stops = p.duels.stats(now)
         attacks += "\nPenyerang lawan dimatikan bek (hanya yang terlihat jelas):  "+",  ".join(
             f"{name} {stops[f'bek_mematikan_{key}_laga']}" for key,name in names.items())
+        attacks += "\nBek dilewati penyerang yang ia hadang:  "+",  ".join(
+            f"{name} {stops[f'bek_dilewati_{key}_laga']}" for key,name in names.items())
         marks = p.form.marks(p.results.results)
         for key,name in names.items():
             rows = [player_text(r) for r in marks if r[1]==key]
             attacks += f"\nNilai pemain {name} (perkiraan):  {', '.join(rows) or 'belum cukup terlihat'}"
         did = p.form.actions(p.results.results)
-        for title,what in (("Tembakan","tembakan"),("Operannya dipotong lawan","dipotong"),("Memotong operan lawan","memotong"),("Mematikan penyerang","mematikan"),("Gagal memotong operan","gagal")):
+        for title,what in (("Tembakan","tembakan"),("Operannya dipotong lawan","dipotong"),("Memotong operan lawan","memotong"),("Mematikan penyerang","mematikan"),("Gagal memotong operan","gagal"),("Dilewati penyerang","dilewati")):
             attacks += f"\n{title} per pemain:  "+"   |   ".join(f"{name}: {deeds_list(did,key,what) or '—'}" for key,name in names.items())
         backs = p.form.backs()
         for title,up in (("Bek ikut naik (perkiraan)",True),("Bek belum terlihat naik",False)):

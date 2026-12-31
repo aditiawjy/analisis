@@ -105,6 +105,8 @@ def main():
         print("Bola hilang: "+", ".join(f"{name} {n}" for name,n in zip(teams,cuts.losses(float('inf')).values())))
         print("Gagal memotong: "+", ".join(f"{name} "+(" ".join(time.strftime("%H:%M:%S",time.localtime(one["mulai"]+t)) for t,i in one["missed"].done if i==k) or "0")
                                            for k,name in enumerate(teams)))
+        print("Bek dilewati: "+", ".join(f"{name} "+(" ".join(time.strftime("%H:%M:%S",time.localtime(one["mulai"]+t)) for t,i in one["duels"].lost if i==k) or "0")
+                                         for k,name in enumerate(teams)))
         for t,team,length,seconds,why in cuts.log:
             cut = any(winner==1-team and abs(at-t)<=3 for at,winner in cuts.done)
             print(time.strftime("%H:%M:%S",time.localtime(one["mulai"]+t)),teams[team],"" if length is None else f"{length:.0f} m",

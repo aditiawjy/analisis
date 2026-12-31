@@ -1,8 +1,10 @@
+import json
 import unittest
 
 from duels import Duels
+from match_memory import restore, snapshot
 from match_patterns import MatchPatterns
-from player_form import deeds_text
+from player_form import deeds_text, reasons
 
 
 def play(rows,direction=1):
@@ -30,12 +32,23 @@ class DuelTests(unittest.TestCase):
     def test_an_attacker_who_gets_no_further_is_stopped(self):
         found,d = play(run(.3,2.5))
         self.assertEqual(found,[(1,"tahan")])
-        self.assertEqual(d.stats(10.),{"bek_mematikan_a_laga":0,"bek_mematikan_b_laga":1})
+        self.assertEqual(d.stats(10.),{"bek_mematikan_a_laga":0,"bek_mematikan_b_laga":1,"bek_dilewati_a_laga":0,"bek_dilewati_b_laga":0})
         self.assertEqual(d.stats(.5)["bek_mematikan_b_laga"],0)
 
     def test_an_attacker_who_keeps_coming_is_not(self):
         self.assertEqual(play(run(3.,2.5))[0],[])
         self.assertEqual(play(run(5.,2.5,follow=False))[0],[])      # he ran past him
+
+    def test_a_defender_who_is_beaten(self):
+        d = play(run(5.,1.2,follow=False))[1]
+        self.assertEqual([team for _,team in d.lost],[1])
+        self.assertLess(d.lost[0][0],.5)            # named while he stood there
+        self.assertEqual(d.stats(9.)["bek_dilewati_b_laga"],1)
+        cover = [(t,k,ball,[*men,(ball[0]+3,34.)]) for t,k,ball,men in run(5.,1.2,follow=False)]
+        self.assertEqual(play(cover)[1].lost,[])    # another one is still in front
+        far = [(t,k,ball,[men[0] if t<.4 else (men[0][0],50.)]) for t,k,ball,men in run(5.,1.2,follow=False)]
+        self.assertEqual(play(far)[1].lost,[])      # nobody was left behind
+        self.assertEqual(play(run(5.,1.2,gap=.5,follow=False))[1].lost,[])     # only a glimpse of him
 
     def test_nobody_in_his_way(self):
         self.assertEqual(play(run(.3,2.5,gap=6.))[0],[])
@@ -111,6 +124,27 @@ class NameTests(unittest.TestCase):
         self.assertEqual([(r["name"],r["mematikan"]) for r in did],[("GALLARDO",2)])
         self.assertEqual(deeds_text(did,{"a":"ITA","b":"MEX"}),"BEK JAGO:  MEX GALLARDO mematikan penyerang 2x")
         self.assertEqual(self.p.players_stats()["pemain_mematikan_b"],"GALLARDO (23) 2")
+
+    def test_being_beaten_lowers_the_mark(self):
+        self.p.duels.fresh_lost.append((3.,1))
+        self.p.duels.lost.append((3.,1))
+        self.p.tell_form(6.)
+        row = next(r for r in self.p.form.roster({}) if r["name"]=="GALLARDO")
+        self.assertEqual((row["mark"],reasons(row["did"])),(5.7,"1 kali dilewati"))
+        self.assertEqual(self.p.players_stats()["pemain_dilewati_b"],"GALLARDO (23) 1")
+        again = MatchPatterns()
+        restore(again,json.loads(json.dumps(snapshot(self.p))),100.)
+        self.assertEqual((again.duels.lost,list(again.form.beaten)),([(103.,1)],[(103.,"b")]))
+
+    def test_stopping_an_attacker_raises_the_mark(self):
+        form = self.p.form
+        self.p.duels.fresh.append((3.,1))
+        self.p.tell_form(6.)
+        row = lambda:next(r for r in form.roster({}) if r["name"]=="GALLARDO")
+        self.assertEqual((row()["mark"],reasons(row()["did"])),(6.2,"1 hadangan"))
+        i = next(iter(form.stops.values()))
+        form.losses[4.,"a"] = None,i            # he won the ball with it: that counts already
+        self.assertEqual((row()["did"]["hadang"],row()["did"]["rebut"]),(0,1))
 
     def test_once_is_not_enough_for_the_headline(self):
         self.p.duels.fresh.append((3.,1))

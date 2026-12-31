@@ -1,5 +1,5 @@
 from collections import deque
-from math import hypot
+from math import hypot, isfinite
 import time
 
 import cv2
@@ -288,7 +288,7 @@ class MatchPatterns:
         return {**{f"pemain_nilai_{key}":marks_list(everybody,key) for key in "ab"},
                 **{f"pemain_{word}_{key}":"; ".join(map(player_text,rows))
                    for key,found in self.standouts().items() for word,rows in zip(("bagus","kurang"),found)},
-                **{f"pemain_{what}_{key}":deeds_list(did,key,what) for key in "ab" for what in ("tembakan","dipotong","memotong","mematikan","gagal")},
+                **{f"pemain_{what}_{key}":deeds_list(did,key,what) for key in "ab" for what in ("tembakan","dipotong","memotong","mematikan","gagal","dilewati")},
                 **{f"bek_naik_{key}":backs_list(backs,key) for key in "ab"},
                 **{f"bek_belum_naik_{key}":backs_list(backs,key,False) for key in "ab"},
                 **{f"pemain_tajam_{key}":sharp_list(did,key) for key in "ab"}}
@@ -597,6 +597,10 @@ class MatchPatterns:
             stop = self.duels.fresh.pop(0)
             if not form.stopped(*stop):
                 form.nameless.append((stop[0],form.stopped,stop))
+        while self.duels.fresh_lost and (not self.unnamed or self.unnamed[0][1]>self.duels.fresh_lost[0][0]):
+            past = self.duels.fresh_lost.pop(0)
+            if not form.beaten_by(*past):
+                form.nameless.append((past[0],form.beaten_by,past))
         while self.missed.fresh and (not self.unnamed or self.unnamed[0][1]>self.missed.fresh[0][0]):
             miss = self.missed.fresh.pop(0)
             if not form.missed_by(*miss):
@@ -609,6 +613,9 @@ class MatchPatterns:
                 self.shots.remember(t,key,distance)     # the keeper was not known then
             else:
                 self.shots.add(t,1 if form.squad(key)==form.left else -1,distance,direction)
+        form.far.update({(t,key):round(float(d),1) for t,key,d in self.shots.done if isfinite(d)})
+        form.follow_passes(now,self.results.results)
+        form.conceded(now,self.results.results)
         for shot,kind in form.saves.items():
             if self.told.get(shot)!=kind:
                 # A shot is only counted once the direction is sure.

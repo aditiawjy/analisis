@@ -2333,6 +2333,7 @@ def main():
             if score_tracker.score or score_tracker.clock or any(score_tracker.display_names()):
                 text = score_tracker.board_text()
                 order = dashboard.order = score_tracker.team_order(players[0])
+                players[0].form.score = dict(zip("ab",score_tracker.score[::order])) if order and score_tracker.score else None
                 dashboard.names = {}
                 if order and all(score_tracker.display_names()) and players[0].tracker.teams:
                     dashboard.names = dict(zip(players[0].tracker.teams[::order],score_tracker.display_names()))

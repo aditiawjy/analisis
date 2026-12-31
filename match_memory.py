@@ -41,7 +41,7 @@ def snapshot(patterns):
         losses=p.mistakes.losses,free=p.mistakes.free,headers=p.headers.done,
         spaces=p.weak.attacks,conceded=p.weak.goals,beaten=p.weak.beaten,
         stories=[[t,k,story] for (t,k),story in p.story.done.items()],goal_stories=p.story.goals,
-        corners=p.corners.done,cuts=p.cuts.done,lost=p.cuts.lost,duels=p.duels.done,missed=p.missed.done,free_kicks=p.free.done,support=p.support.done,form=p.form.dump())
+        corners=p.corners.done,cuts=p.cuts.done,lost=p.cuts.lost,duels=p.duels.done,dribbled=p.duels.lost,missed=p.missed.done,free_kicks=p.free.done,support=p.support.done,form=p.form.dump())
 
 
 def restore(patterns,data,shift,swapped=False):
@@ -89,6 +89,7 @@ def restore(patterns,data,shift,swapped=False):
     p.cuts.done[:0] = [(at(t),team(i)) for t,i in data.get("cuts",())]
     p.cuts.lost[:0] = [(at(t),team(i)) for t,i in data.get("lost",())]
     p.duels.done[:0] = [(at(t),team(i),how) for t,i,how in data.get("duels",())]
+    p.duels.lost[:0] = [(at(t),team(i)) for t,i in data.get("dribbled",())]
     p.free.done[:0] = [(at(t),key(k),far,across) for t,k,far,across in data.get("free_kicks",())]
     p.missed.done[:0] = [(at(t),team(i)) for t,i in data.get("missed",())]
     p.support.done[:0] = [(at(t),team(i),n) for t,i,n in data.get("support",())]
@@ -212,6 +213,10 @@ class MatchMemory:
             restore(patterns,old["data"],shift,swapped)
             if getattr(board,"official",None):
                 board.official.load(old.get("official",{}),lambda t:t+shift)
+            # CRO - ENG, 31 December 2026: opened again at 45:20, and with nothing known until 52:00 a goal went to the wrong team.
+            for *pair,n in old.get("sides",()):
+                if set(pair)==set(patterns.tracker.teams):
+                    board._add_side(tuple(pair),n)
         except (KeyError,TypeError,ValueError) as error:
             print(f"Catatan laga terakhir tidak bisa dipakai: {error}",flush=True)
             self.old = None
@@ -242,7 +247,7 @@ class MatchMemory:
         state = dict(version=VERSION,now=now,wall=wall,since=since,names=board.names,score=board.score,
                      clock=board._clock_seconds,clock_at=wall-(now-board.clock_seen),
                      rate=rates[len(rates)//2] if rates else None,teams=patterns.tracker.teams,
-                     order=board.team_order(patterns),data=snapshot(patterns),
+                     order=board.team_order(patterns),sides=[[*pair,n] for pair,n in getattr(board,"sides",{}).items()],data=snapshot(patterns),
                      official=board.official.dump() if getattr(board,"official",None) else {})
         temporary = self.path.with_suffix(".tmp")
         try:

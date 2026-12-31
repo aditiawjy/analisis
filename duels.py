@@ -27,6 +27,10 @@ ROBBED = 4.          # metres from the ball in which the robbed attacker still i
 FASTEST,LEEWAY = 32.,2.     # metres a second, and metres of error; beyond this the map of the pitch has jumped
 LOST = 1.5          # seconds without the ball after which nothing is known any more
 LONGEST = 8.
+# 29 to 31 December 2026, 212,000 pictures: a shot followed within 9 seconds after 15 of 35 of these, after 18 of
+# 169 duels the defence won, and after 1 of 10 in which another defender was still in front.
+MET = 3             # pictures with a defender in the way before he counts as beaten
+BEHIND = 5.         # metres from the ball in which the beaten one still is, no longer nearer to the goal
 AGAIN = 3.          # seconds after which the same defence can stop somebody anew
 
 
@@ -34,6 +38,8 @@ class Duels:
     def __init__(self):
         self.done = []      # time, defending team, how: "rebut", "tahan" or "mundur"
         self.fresh = []     # time and team, until the defender's name is found
+        self.lost = []      # time he was last in the way, defending team: the attacker went past him
+        self.fresh_lost = []
         self.clear()
 
     def clear(self):
@@ -90,6 +96,11 @@ class Duels:
         if hypot(ball[0]-self.owner[2][0],ball[1]-self.owner[2][1])>AWAY:
             self.finish(now,"mundur" if self.sent_back(away) else None)
         elif touch==team and self.active[2]-away>=PAST and not blocked:
+            met = [row[0] for row in self.trail if row[2]]
+            if len(met)>=MET and any(i!=team and hypot(x-ball[0],y-ball[1])<=BEHIND and hypot(goal-x,34-y)-away>-AHEAD for i,x,y in players):
+                if not any(i==1-team and met[-1]-t<AGAIN for t,i in self.lost[-3:]):
+                    self.lost.append((met[-1],1-team))
+                    self.fresh_lost.append((met[-1],1-team))
             self.finish(now,None)
         elif now-self.owner[0]<=AT_FEET and now-self.active[1]>=STAND:
             seen = [row for row in self.trail if now-row[0]<=STAND+.05]
@@ -116,4 +127,5 @@ class Duels:
             self.fresh.append((t,team))
 
     def stats(self,end):
-        return {f"bek_mematikan_{key}_laga":sum(team==i and t<=end for t,team,_ in self.done) for i,key in enumerate("ab")}
+        return {**{f"bek_mematikan_{key}_laga":sum(team==i and t<=end for t,team,_ in self.done) for i,key in enumerate("ab")},
+                **{f"bek_dilewati_{key}_laga":sum(team==i and t<=end for t,team in self.lost) for i,key in enumerate("ab")}}
