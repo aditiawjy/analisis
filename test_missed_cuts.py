@@ -90,7 +90,7 @@ class MarkTests(unittest.TestCase):
         from name_plates import listed
         from player_form import POSITIONS, position_text, positions
         lines = [line for line in POSITIONS.read_text(encoding="utf-8").splitlines() if line and line[0] not in "#["]
-        self.assertEqual(set(lines)-listed(),set())
+        self.assertEqual({line.partition(" ")[2] if line.partition(" ")[0].isdigit() else line for line in lines}-listed(),set())
         self.assertEqual(len(lines),len(set(lines)))        # nobody has two
         self.assertEqual(positions()["MILENKOVIC"],"b")     # as EA writes N. MILENKOVIC
         self.assertNotIn("MARTINEZ",positions())            # there are keepers, defenders and strikers of that name
@@ -98,6 +98,9 @@ class MarkTests(unittest.TestCase):
             i = self.f.index((number,name),0)
             self.f.players[i].update(naik=up,jaga=own)
             return position_text(dict(position=self.f.position(i)))
+        # ARG - MEX, 31 December 2026: the number tells which of the two it is.
+        self.assertEqual((told(9,"ALVAREZ"),told(4,"ALVAREZ"),told(23,"MARTINEZ"),told(22,"MARTINEZ")),("(d)","(t)","(K)","(d)"))
+        self.assertNotIn("ALVAREZ",positions())
         self.assertEqual(told(26,"A. ROBERTSON",9),"(b)")   # known, although he is mostly seen up front
         self.assertEqual(told(14,"J. HENDERSON",3,5),"(t)")
         self.assertEqual(told(9,"H. KANE"),"(d)")

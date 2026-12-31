@@ -83,8 +83,11 @@ DEEDS = "tembakan","tepat","gol","dipotong","memotong","mematikan","gagal","dile
 
 @lru_cache(1)
 def positions():
-    """Letter of the position by name; by the bare last name as well when everybody of that name plays there."""
-    found,letter = {},None
+    """Letter of the position by name; by the bare last name as well when everybody of that name plays there.
+
+    By number and name where the list gives a number: 9 ALVAREZ is a striker, 4 ALVAREZ a midfielder.
+    """
+    found,numbered,letter = {},{},None
     try:
         lines = POSITIONS.read_text(encoding="utf-8-sig").splitlines()
     except (OSError,UnicodeDecodeError):
@@ -93,14 +96,23 @@ def positions():
         if line.startswith("["):
             letter = LETTERS.get(line.strip("[] ").lower())
         elif line and line[0]!="#" and letter:
-            found[line.upper()] = letter
+            number,_,name = line.upper().partition(" ")
+            if number.isdigit():
+                numbered[int(number),name] = letter
+            else:
+                found[line.upper()] = letter
     last = {}
     for name in listed()|set(found):
         last.setdefault(parts(name)[1],set()).add(found.get(name))
     for name,letter in list(found.items()):
         if ". " in name and last[parts(name)[1]]=={letter}:
             found.setdefault(name.split(". ",1)[1],letter)
-    return found
+    return found|numbered
+
+
+def listed_position(player):
+    """Letter of the position of a player, number and name, or None when the list does not tell."""
+    return positions().get(tuple(player)) or positions().get(player[1])
 
 
 def stray(p,name):
@@ -375,7 +387,7 @@ class PlayerForm:
     def is_keeper(self,i):
         """Number 1, else the one whose name comes up at goal kicks or only near his own goal."""
         p = self.players[i]
-        known = lambda q:positions().get(q["name"][1])
+        known = lambda q:listed_position(q["name"])
         if known(p) not in (None,"k"):
             return False                        # 91 D. ZAPATA is easily read as 1
         first = [k for k,q in enumerate(self.players) if q["squad"]==p["squad"] and q["name"][0]==1 and known(q) in (None,"k")]
@@ -825,7 +837,7 @@ class PlayerForm:
         if p["pos"]:
             return p["pos"],True        # the user said so
         central = len(p["tempat"])>=APPEARS and not p["naik"] and sum(d<DEEP for d in p["tempat"])>=CENTRAL*len(p["tempat"])
-        known = positions().get(p["name"][1])
+        known = listed_position(p["name"])
         up,back = p["naik"],p["jaga"]
         if known:
             team = lambda what:sum(q[what] for q in self.players if q["squad"]==p["squad"])

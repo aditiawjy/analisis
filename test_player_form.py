@@ -539,10 +539,10 @@ class FormTests(unittest.TestCase):
     def test_a_player_named_often_gets_a_mark(self):
         """KOR - HUN, 30 December 2026: half of Hungary had no mark, for the ball was rarely seen at their feet."""
         self.f.votes = [[300,0],[0,300]]
-        for number,name,times,pictures in ((9,"A. SZALAI",30,500),(20,"R. SALLAI",17,230),(5,"LANG",2,300),(6,"VIDA",9,12)):
+        for number,name,times,pictures in ((39,"A. SZALAI",30,500),(20,"R. SALLAI",17,230),(5,"LANG",2,300),(6,"VIDA",9,12)):
             p = self.f.players[self.f.index((number,name),0)]
             p["times"],p["names"][name] = times,pictures
-        self.f.index((9,"XQ RT"),0)                                 # the number 9 read wrong
+        self.f.index((39,"XQ RT"),0)                                # the number 39 read wrong
         self.f.players[-1].update(times=3,names={"XQ RT":40})
         found = lambda:{r["name"]:r["mark"] for r in self.f.roster({})}
         self.assertEqual(found(),{"A. SZALAI":6.,"R. SALLAI":6.,"LANG":None,"VIDA":None})
@@ -559,7 +559,7 @@ class FormTests(unittest.TestCase):
         self.assertEqual([self.f.name(i) for i in self.f.cuts[3.,"b"]],["SILVA","KANE"])
         self.f.shooters.update({(5.,"a"):0,(6.,"a"):0,(7.,"a"):0})
         rows = self.f.actions({(5.,"a"):"gol",(6.,"a"):"ditepis",(7.,"a"):"melenceng"})
-        self.assertEqual(rows[0],dict(team="a",name="SILVA",number=10,place=None,tembakan=3,tepat=2,gol=1,dipotong=1,memotong=0,mematikan=0,gagal=0,dilewati=0))
+        self.assertEqual(rows[0],dict(team="a",name="SILVA",number=10,place="d",tembakan=3,tepat=2,gol=1,dipotong=1,memotong=0,mematikan=0,gagal=0,dilewati=0))
         self.assertEqual(deeds_text(rows,{"a":"NED","b":"ENG"}),"PENYERANG TAJAM:  NED SILVA 3 tembakan, 2 tepat, 1 gol")
         self.assertEqual((deeds_list(rows,"a","dipotong"),deeds_list(rows,"b","memotong")),("SILVA (10) 1","KANE (9) 1"))
         kept = json.loads(json.dumps(self.f.dump()))
