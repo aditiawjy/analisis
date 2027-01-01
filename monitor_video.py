@@ -121,6 +121,26 @@ class ShotCounts:
         return True
 
 
+class NextPicture:
+    """Holds back the newest picture while the one before it is worked out.
+
+    The search for players and ball in the new one runs in the meantime, so
+    more pictures are read. Every picture keeps the moment it was taken.
+    """
+    def __init__(self):
+        self.held = None
+
+    def clear(self):
+        self.held = None
+
+    def swap(self,rgb,taken,tracker,busy=True):
+        """(picture, moment, what was started for it) of the picture before, or None."""
+        before,self.held = self.held,(rgb,taken,tracker.prepare(rgb) if busy else None)
+        if before is not None and before[0].shape!=rgb.shape:
+            return None
+        return before
+
+
 class LiveCadence:
     """Schedule capture starts on the same clock, including grab and render time."""
     def __init__(self):
@@ -1309,6 +1329,7 @@ class ReportClock:
                        nama_1=names[0],nama_2=names[1],
                        warna_a=row["tim_a"],warna_b=row["tim_b"])
             if board:
+                self.patterns.form.follow_clock(end,minute_of(row["menit"]))
                 board.check_official(self.patterns)
             row.update(official_fields(board.official_said() if board else {}))
             order,known = board.team_source(self.patterns) if board else (None,"")
@@ -1406,6 +1427,8 @@ class ReportClock:
                     print(f"{stamp}  {openness_text(opening,names=shown)}  |  {pace_text(row)}",flush=True)
                     if points_text(opening,shown):
                         print(f"{stamp}  {points_text(opening,shown)}",flush=True)
+                    for line in filter(None,self.patterns.squads_text((row["tim_a"],row["tim_b"])).split("\n")):
+                        print(f"{stamp}  {line}",flush=True)
                     for line in filter(None,quality_text(quality,(row["tim_a"],row["tim_b"])).split("\n")):
                         print(f"{stamp}  {line}",flush=True)
                     for line in filter(None,self.patterns.deeds_text((row["tim_a"],row["tim_b"])).split("\n")):
@@ -1744,9 +1767,9 @@ def add_player_panel(root, dashboard=None, board=None):
 def update_analysis_labels(
     tempo, analyzer, tempo_label, pattern_label, advice_label,
     score, pan_px, pan_dx, player_motion, peak,
-    logger=None, score_tracker=None, players=None, rgb=None, paced=False,
+    logger=None, score_tracker=None, players=None, rgb=None, paced=False, now=None,
 ):
-    now = time.monotonic()
+    now = time.monotonic() if now is None else now
     pause = players[0].scene.observe(rgb,now,score,peak) if players and rgb is not None else ""
     tempo_res = tempo.observe(score, pan_px=pan_px, player_motion=player_motion, peak=peak,now=now,pause=pause)
     level, text, color, tempo_index, avg_pan, avg_player, cuts = tempo_res
@@ -2213,7 +2236,7 @@ def main():
         memory = MatchMemory(logger.path.parent if logger.path else None)
         if logger.path:
             score_tracker.recap = logger.path.parent
-        players[0].remember = lambda:memory.recall(players[0],score_tracker,time.monotonic())
+        players[0].remember = lambda itself=False:memory.recall(players[0],score_tracker,time.monotonic(),itself)
         clock = ReportClock(players[0],tempo,logger,time.monotonic(),score_tracker)
         clock.run(root,dashboard.show_report)
 
@@ -2398,6 +2421,7 @@ def main():
             root.after(250 if pending_board else 500, poll_board)
 
         cadence = LiveCadence()
+        queue = NextPicture()
 
         def update():
             nonlocal previous, previous_pitch, was_large, place
@@ -2412,6 +2436,7 @@ def main():
                 dashboard.blocked = True
                 players[0].observe_blocked(time.monotonic())
                 previous = previous_pitch = None
+                queue.clear()
                 if source.problem and source.covered:
                     try:
                         source.problem = ""
@@ -2430,6 +2455,7 @@ def main():
             except mss.ScreenShotError as error:
                 previous = None
                 previous_pitch = None
+                queue.clear()
                 was_large = False
                 status.config(
                     text=f"Tangkapan layar gagal, mencoba ulang... Tekan Q untuk berhenti. ({error})",
@@ -2445,18 +2471,25 @@ def main():
             if not source.settled:
                 players[0].observe_blocked(time.monotonic())
                 previous = previous_pitch = None
+                queue.clear()
                 root.after(100, update)
                 return
             frame_time = None
             now_at = tuple(area[k] for k in ("left","top","width","height"))
             if place is not None and now_at!=place:
                 previous = previous_pitch = None
+                queue.clear()
                 players[0].scene.moved()
             place = now_at
             # One packed RGB buffer for analysis, recorder and preview.
             import cv2
             rgb = cv2.cvtColor(np.asarray(screenshot),cv2.COLOR_BGR2RGB)
-            official.observe(rgb,time.monotonic(),score_tracker.shown_clock())
+            ready = queue.swap(rgb,time.monotonic(),players[0].tracker,not players[0].paused)
+            if ready is None:
+                root.after(cadence.delay(started,time.perf_counter()),update)
+                return
+            rgb,taken,players[0].tracker.ahead = ready
+            official.observe(rgb,taken,score_tracker.shown_clock())
             current = blurred_gray(rgb,True)
             curr_pitch, scale_x, scale_y = pitch_gray(rgb,True)
             if previous is not None and previous.shape!=current.shape:
@@ -2473,7 +2506,7 @@ def main():
                     tempo, analyzer, tempo_label, pattern_label, advice_label,
                     score, pan_px, pan_dx, player_motion, peak,
                     logger=logger, score_tracker=score_tracker, players=players,
-                    rgb=rgb, paced=True,
+                    rgb=rgb, paced=True, now=taken,
                 )
                 if recorder:
                     recorder.observe(rgb,frame_time,players[0],logger.match_number,

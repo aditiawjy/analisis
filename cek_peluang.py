@@ -7,6 +7,7 @@ import csv
 from pathlib import Path
 from statistics import median
 
+import uji_tanda
 from goal_chance import another_goal, minute_of, number, stalled
 
 FOLDER = Path(__file__).resolve().parent/"rekaman"
@@ -323,6 +324,12 @@ def main():
     print(chance_report(by_minute(folder)))
     print(stall_report(by_stall(folder)))
     print(opening_report(by_opening(folder)))
+    matches = uji_tanda.matches_in(folder)
+    signs = uji_tanda.collect(matches)
+    print(uji_tanda.report(signs,matches,between))
+    if signs:
+        uji_tanda.save(signs,Path(folder)/"uji_tanda.csv")
+        print(f"Daftar tiap tanda: {Path(folder)/'uji_tanda.csv'}")
 
 
 if __name__ == "__main__":

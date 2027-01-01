@@ -487,6 +487,7 @@ NAVY = "Biru+Gelap"     # frames with one full group of blue and dark shirts tog
 class PlayerTracker:
     def __init__(self):
         self.body = None
+        self.ahead = None       # what was already started for the picture to be observed now
         self.recovery = Recovery()
         self.referee = "Otomatis"
         self.assistants = True
@@ -560,6 +561,12 @@ class PlayerTracker:
             self.body = detector
         except Exception:
             self.failed(time.monotonic() if now is None else now,"inisialisasi")
+
+    def prepare(self,rgb):
+        """Start on a picture that will be observed after the one in hand."""
+        if self.body:
+            from vision_yolo import Ahead
+            return Ahead(np.ascontiguousarray(rgb),self.body.engine)
 
     def reset_body(self,now=None):
         if self.body:
@@ -681,7 +688,12 @@ class PlayerTracker:
     def observe(self, rgb, now):
         # A mirrored view of a screenshot is copied whole by every OpenCV call.
         source = rgb = np.ascontiguousarray(rgb)
-        rgb = cv2.resize(rgb, (640, 360), interpolation=cv2.INTER_AREA)
+        ahead,self.ahead = self.ahead,None
+        if ahead is not None and ahead.source is not source:
+            ahead = None        # that picture was skipped
+        if self.body:
+            self.body.ahead = ahead
+        rgb = ahead.rgb if ahead else cv2.resize(rgb, (640, 360), interpolation=cv2.INTER_AREA)
         if self.offline and now>=self.recovery.retry_at:
             self.start_body(now)
         if self.body:

@@ -925,7 +925,8 @@ class Dashboard:
             quality = quality.replace("PERTAHANAN:", "PERTAHANAN LAGA:")
             joined = support_text(p.support.stats(now),names.values())
             often = p.deeds_text(names.values())
-            self.form.config(text=(quality+"\n" if quality else "")+form_text(p.standouts(),names,self.root.winfo_width()<660)+(often and "\n"+often)+(joined and "\n"+joined),wraplength=max(490,self.root.winfo_width()-38))
+            squads = p.squads_text(names.values())
+            self.form.config(text=(squads+"\n" if squads else "")+(quality+"\n" if quality else "")+form_text(p.standouts(),names,self.root.winfo_width()<660)+(often and "\n"+often)+(joined and "\n"+joined),wraplength=max(490,self.root.winfo_width()-38))
             self.root.update_idletasks()
             self.make_room()
         last = "belum ada"

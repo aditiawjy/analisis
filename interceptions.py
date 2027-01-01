@@ -21,6 +21,8 @@ ALONE = 2.5         # metres to the nearest rival of a ball on its way
 SOON = 1.5          # seconds in which it must be seen like that, or it was lost in a duel
 ARRIVED = 2.        # metres to a team-mate: the pass came through and was lost afterwards
 INFRONT = .4        # seconds before the rival has it in which a team-mate may be that near: the rival stepped in front of him
+HANDLED = .4        # seconds after the last touch; with a man that near the ball it is not on its way
+STEADY = .6         # seconds between his last two touches when he clearly had it
 KEPT = 3.           # seconds to the second touch of the team that took it
 ROOM = 4.           # metres to anybody else; with less a third touch must show who has it
 SAME,MOMENT,RIVAL = 4.,1.,6.    # another team at the same place at once, and no rival near: the same man
@@ -176,6 +178,11 @@ class Interceptions:
             return self.no("terlalu dekat" if length<SHORT else "bola melompat")
         way = [(t-start,hypot(ball[0]-left[0],ball[1]-left[1]),near[1-winner],near[winner],near[2])
                for t,ball,*near in self.flight if start<t<end]
+        if any(start<t<end and min(ball[0],105-ball[0])<GOAL and abs(ball[1]-34)<14 for t,ball,*_ in self.flight):
+            return self.no("lewat depan gawang")        # ARS - RMA, 62:58: cleared after the keeper had stopped a cross
+        # MEX - SCO, 78:47: he dribbled on, tackled a second later; only his shirt was not recognised.
+        if any(t>=HANDLED and gone<SHORT and 0<anybody<=ARRIVED and rival<=RIVAL for t,gone,_,rival,anybody in way):
+            return self.no("masih di kaki")
         if any(t>=.5 and spent-t>INFRONT and mate<=ARRIVED for t,_,mate,*_ in way):
             return self.no("sempat sampai ke kawan")
         if way and spent-way[0][0]>=RACE and all(rival<=BESIDE for _,_,_,rival,_ in way):
@@ -183,7 +190,10 @@ class Interceptions:
         # Still at the feet of the man who dribbles, it is not on its way yet.
         gone = any(t<=SOON and (gone>=max(SHORT,QUICK*t) or rival>=ALONE and min(mate,anybody)>ARRIVED)
                    for t,gone,mate,rival,anybody in way)
-        if gone if length>=LONG else length>=QUICK*spent:
+        # Never seen in between, and its owner only now and then: one of the two places
+        # was read wrongly. SWE - GER, 80:07.
+        steady = way or had[0][0]-had[1][0]<=STEADY
+        if gone if length>=LONG else steady and length>=QUICK*spent:
             return start
         return self.no("bola tidak terlihat lepas")
 

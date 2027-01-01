@@ -3,7 +3,7 @@ import unittest
 from types import SimpleNamespace as NS
 
 from match_patterns import MatchPatterns
-from player_form import KICK, UNREAD, PlayerForm, deeds_list, deeds_text, marks_list, player_text, reasons, sharp_list, standouts
+from player_form import KICK, WORTH, worth, SURE, UNREAD, PlayerForm, deeds_list, deeds_text, marks_list, player_text, reasons, sharp_list, standouts, squads_text, lately_list, lately_text
 
 
 HOME,AWAY = (10,"SILVA"),(9,"KANE")
@@ -114,6 +114,27 @@ class FormTests(unittest.TestCase):
                     self.play(HOME,AWAY,.1,ball=(98-speed*(1.2-k*.1),37.),touch=touch)
                 self.play(HOME,OTHER,2.5,ball=(98.,37.))
                 self.assertEqual(len(self.f.extra),shots)
+
+    def test_a_spot_in_front_of_goal_while_the_ball_is_beside_it(self):
+        """MEX - SCO, 69:01: OCHOA picked up a ball his own defender had cleared."""
+        for place,shots in ((58.,0),(37.,1)):
+            self.setUp()
+            self.play(HOME,AWAY,3)
+            self.play(HOME,AWAY,.1,ball=(100.,31.))
+            self.play(HOME,AWAY,.4,ball=(102.,place))
+            self.play(HOME,OTHER,2.5,ball=(102.,place))
+            self.assertEqual(len(self.f.extra),shots)
+
+    def test_a_long_ball_back_to_the_keeper_is_no_shot(self):
+        """TOR - RSO, 73:31; but SWE - GER, 1904: lost close to his own goal, a rival shot at once."""
+        for start,shots in ((77.,0),(98.,1)):
+            self.setUp()
+            self.play(HOME,AWAY,3)
+            self.play(HOME,AWAY,.8,ball=(start,50.),touch=1)
+            self.play(HOME,AWAY,.6,ball=None)
+            self.play(HOME,AWAY,.3,ball=(94.,34.))
+            self.play(HOME,OTHER,2.5,ball=(97.,34.))
+            self.assertEqual(len(self.f.extra),shots)
 
     def test_a_goal_kick_means_the_shot_went_wide(self):
         self.play(HOME,AWAY,3)
@@ -535,6 +556,119 @@ class FormTests(unittest.TestCase):
         self.assertTrue(self.f.is_keeper(i))
         self.f.players[i]["naik"] = 1           # he had the ball up front
         self.assertFalse(self.f.is_keeper(i))
+
+    def test_teams_side_by_side(self):
+        did = dict.fromkeys(("hilang","gagal","dilewati"),0)
+        rows = [dict(team=k,name=f"{k.upper()}{i}",mark=6.+i/2,did=dict(did)) for k in "ab" for i in range(4)]
+        names = dict(a="LIV",b="KOL")
+        self.assertEqual(squads_text(rows,names),"NILAI PEMAIN:  LIV 6,8 (terbaik A3 7,5, A2 7,0)   |   KOL 6,8 (terbaik B3 7,5, B2 7,0)")
+        rows[4]["did"].update(hilang=2,dilewati=1)
+        rows[0]["did"].update(hilang=1)
+        self.assertEqual(squads_text(rows,names).split("\n")[1],"SERING SALAH SELAMA LAGA:  KOL B0 (2 kehilangan bola, 1 kali dilewati)")
+        rows[1]["mark"] = None                  # too few of them seen
+        self.assertEqual(squads_text(rows,names),"")
+
+    def recent(self):
+        """FRA - UKR, 31 December 2026: RABIOT lost the ball at 60, 82 and 84, just before the goal of DOVBYK."""
+        form = PlayerForm()
+        form.votes = [[SURE*2,0],[0,SURE*2]]
+        for squad,number,name in ((0,14,"RABIOT"),(0,16,"MAIGNAN"),(1,11,"DOVBYK"),(1,8,"MALINOVSKYI")):
+            i = form.index((number,name),squad)
+            form.players[i]["sentuhan"] = 20
+        for minute in range(55,86):
+            form.follow_clock(minute*10.,minute)
+        form.losses = {(600.,"a"):(0,2),(820.,"a"):(0,None),(840.,"a"):(0,3)}
+        form.shooters,form.fed = {(845.,"b"):2},{(845.,"b"):3}
+        return form
+
+    def test_who_goes_up_and_down_of_late(self):
+        form,names = self.recent(),dict(a="FRA",b="UKR")
+        rows = {r["name"]:r for r in form.lately({(845.,"b"):"ditepis"})}
+        self.assertEqual({n:r["kind"] for n,r in rows.items()},{"RABIOT":"salah","DOVBYK":"naik","MAIGNAN":"naik"})
+        self.assertEqual(list(rows)[-1],"MAIGNAN")      # a keeper after the others
+        self.assertEqual((rows["RABIOT"]["wrong"],rows["RABIOT"]["change"]),(2,-.5))        # not the one at 60
+        self.assertEqual(rows["DOVBYK"]["change"],.5)
+        self.assertEqual(lately_text(rows.values(),names),
+                         "NAIK 15 MENIT TERAKHIR:  FRA MAIGNAN +0,6 (1 penyelamatan)   |   UKR DOVBYK +0,5 (1 tembakan tepat)\n"
+                         "SERING SALAH 15 MENIT TERAKHIR:  FRA RABIOT (2 kehilangan bola)")
+        self.assertEqual(lately_list(rows.values(),"a","salah"),"RABIOT (14) -0.50: 2 kehilangan bola")
+        self.assertEqual(lately_list(rows.values(),"b","turun"),"")
+
+    def test_a_ball_on_its_way_out_is_no_shot(self):
+        """ENG - ARG, 56:25 and 64:46; and WAL - BEL, picture 397, which was one."""
+        form = PlayerForm()
+        def front(*run):
+            form.trail.clear()
+            form.trail.extend((10.+t,d,y) for t,d,y in run)
+            return form.before_goal(0,10.)
+        self.assertIsNone(front((-.9,9,24),(-.7,12,25),(-.4,22,29),(-.2,18,32)))
+        self.assertIsNone(front((-.6,2,24),(-.4,5,21),(0.,11,18)))
+        self.assertIsNotNone(front((-.8,13,32),(-.4,11,31),(0.,8,30)))
+        self.assertIsNotNone(front((-1.,6,19),(-.7,8,21),(-.5,8,27),(-.2,8,31),(0.,8,34)))     # MEX - SCO, 728: a goal
+
+    def test_a_busy_keeper_does_not_reach_ten_at_once(self):
+        did = dict.fromkeys(WORTH,0)
+        self.assertAlmostEqual(worth(did|dict(tahan=3)),1.8)
+        self.assertAlmostEqual(worth(did|dict(tahan=12,kebobolan=3)),1.8+9*.2-1.2)
+
+    def test_room_for_the_shooter(self):
+        """FRA - UKR, 84:34: DOVBYK had five and a half metres; that is up to whoever was nearest."""
+        form,shot = self.recent(),(845.,"b")
+        form.changes.append((840.,0,0))
+        story = dict(ruang=5.5,sendiri=True)
+        form.far[shot] = 25.
+        form.left_free(846.,{shot:story})
+        self.assertFalse(form.roomy)            # from too far out
+        form.far[shot] = 15.5
+        form.left_free(846.,{shot:dict(ruang=4.,sendiri=True)})
+        form.left_free(846.,{shot:dict(ruang=5.5,sendiri=False)})
+        form.left_free(846.,{shot:None})
+        self.assertFalse(form.roomy)
+        form.left_free(846.,{shot:story})
+        self.assertEqual(form.roomy,{shot:0})
+        did = lambda kind:next(r["did"] for r in form.roster({shot:kind}) if r["name"]=="RABIOT")
+        self.assertEqual(did("ditepis")["ruang"],1)
+        form.marking[shot] = 0
+        self.assertEqual((did("gol")["ruang"],did("gol")["lepas"]),(0,1))       # not blamed twice
+        again = PlayerForm()
+        again.load(json.loads(json.dumps(form.dump())),lambda t:t+1000,lambda k:k)
+        self.assertEqual(again.roomy,{(1845.,"b"):0})
+
+    def test_a_goal_does_not_lift_its_scorer(self):
+        form = self.recent()
+        change = lambda kind:{r["name"]:r["change"] for r in form.lately({(845.,"b"):kind})}["DOVBYK"]
+        self.assertEqual(change("gol"),change("ditepis"))
+
+    def test_nothing_of_late_without_a_clock(self):
+        form = self.recent()
+        form.minutes.clear()
+        self.assertIsNone(form.lately({}))
+        self.assertEqual((lately_text(None,{}),lately_list(None,"a","naik")),("",""))
+
+    def test_a_minute_read_too_high_is_dropped(self):
+        form = self.recent()
+        form.follow_clock(851.,98.)
+        form.follow_clock(852.,None)
+        form.follow_clock(860.,86.)
+        self.assertEqual([m for _,m in form.minutes][-2:],[85,86.])
+
+    def test_the_minutes_survive_opening_again(self):
+        again = PlayerForm()
+        again.load(json.loads(json.dumps(self.recent().dump())),lambda t:t+1000,lambda k:k)
+        again.follow_clock(1855.,85.5)
+        self.assertEqual((again.minutes[0],again.minutes[-1]),((1550.,55),(1855.,85.5)))
+        self.assertEqual([r["name"] for r in again.lately({}) if r["kind"]=="salah"],["RABIOT"])
+
+    def test_a_listed_keeper_named_once_is_shown(self):
+        """KOL - LIV, 31 December 2026: ADRIAN was missing from the list."""
+        self.f.votes = [[300,0],[0,300]]
+        for number,name,pictures in ((13,"ADRIAN",8),(17,"QWERTZ",8)):
+            p = self.f.players[self.f.index((number,name),0)]
+            p["times"],p["names"][name] = 1,pictures
+        rows = lambda:[(r["name"],r["mark"],r["keeper"]) for r in self.f.roster({})]
+        self.assertEqual(rows(),[("ADRIAN",None,True)])
+        self.f.players[0]["names"]["ADRIAN"] = 3
+        self.assertEqual(rows(),[])
 
     def test_a_player_named_often_gets_a_mark(self):
         """KOR - HUN, 30 December 2026: half of Hungary had no mark, for the ball was rarely seen at their feet."""

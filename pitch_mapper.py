@@ -111,13 +111,22 @@ def line_segments(gray):
     """Straight edges of a picture. Slow, and several steps ask for the same frame."""
     last = getattr(_lines,"last",None)
     if last is None or not np.array_equal(last[0],gray):
-        found = cv2.createLineSegmentDetector().detect(gray)[0]
-        if found is not None:
-            # An end may lie just past the last row or column of the picture.
-            h,w = gray.shape[:2]
-            found = np.clip(found,0,np.float32([w-1,h-1,w-1,h-1]))
-        last = _lines.last = gray.copy(),found
+        last = _lines.last = gray.copy(),find_lines(gray)
     return last[1]
+
+
+def find_lines(gray):
+    found = cv2.createLineSegmentDetector().detect(gray)[0]
+    if found is not None:
+        # An end may lie just past the last row or column of the picture.
+        h,w = gray.shape[:2]
+        found = np.clip(found,0,np.float32([w-1,h-1,w-1,h-1]))
+    return found
+
+
+def lines_known(gray,found):
+    """Take over the edges another thread has already found in this picture."""
+    _lines.last = gray,found
 
 
 def grass(rgb):

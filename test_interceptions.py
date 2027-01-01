@@ -100,6 +100,32 @@ class InterceptionTests(unittest.TestCase):
         late = [(t+(8 if k==1 else 0),k,b,m) for t,k,b,m in rows]
         self.assertEqual(self.lose(late)[0],(0,0))
 
+    def test_a_ball_past_the_goal_mouth_is_no_interception(self):
+        """ARS - RMA, 62:58: a cross, stopped by the keeper and cleared by SAKA."""
+        rows = passing(length=18.)
+        for shift,counted in ((0.,1),(-46.,0)):         # in midfield, and along the own goal line
+            moved = [(t,k,(b[0],b[1]) if not shift else (3.,b[0]-20.),[(i,x,y) if not shift else (i,3.+y-30,x-20.) for i,x,y in men])
+                     for t,k,b,men in rows]
+            if shift:           # taken well beside the goal
+                moved[-2:] = [(t,k,(12.,b[1]+12.),[(i,12.,b[1]+12.5) for i,_,_ in men]) for t,k,b,men in moved[-2:]]
+            self.assertEqual(play(moved)["potong_operan_b_laga"],counted)
+
+    def test_the_ball_still_at_an_unknown_mans_feet_is_no_pass(self):
+        """MEX - SCO, 78:47: SANCHEZ dribbled on and was tackled."""
+        rows = passing(length=14.,seconds=1.8)
+        now,touch,ball,men = rows[-5]           # .45 seconds after the last touch
+        for beside,counted in ((1.5,0),(3.,1)):
+            seen = [*rows[:-5],(now,None,(43.,30.),[(None,43.-beside,30.),(1,48.,30.)]),*rows[-4:]]
+            self.assertEqual(play(seen)["potong_operan_b_laga"],counted)
+
+    def test_a_short_jump_nobody_saw_is_no_interception(self):
+        """SWE - GER, 80:07: KIMMICH had it all along; a boot of FORSBERG was taken for the ball."""
+        rows = passing(length=8.,seconds=.6)
+        self.assertEqual(play(rows)["potong_operan_b_laga"],1)
+        unseen = [r for r in rows if r[1] is not None]
+        self.assertEqual(play(unseen)["potong_operan_b_laga"],1)            # he clearly had it until then
+        self.assertEqual(play([r for r in unseen if r[0] not in (.5,.75)])["potong_operan_b_laga"],0)
+
     def test_a_tackle_is_no_interception(self):
         self.assertEqual(play(passing(free=.8,seconds=2.5))["potong_operan_b_laga"],0)      # the rival was beside it
         self.assertEqual(play(passing(length=4.))["potong_operan_b_laga"],0)        # it hardly moved

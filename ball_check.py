@@ -187,10 +187,14 @@ class BallCheck:
         # speaks for the ball then, so less will do than anywhere else.
         return [(a,b,.81) for (a,b),score in zip(spots,values) if score>=FOLLOW]
 
-    def sweep(self,source,limit=140,rows=()):
-        """Look over the whole pitch for a ball far from any player."""
+    def bright_spots(self,source,limit=140):
+        """The small bright spots of a picture with their scores; needs no players, so it can be done beforehand."""
         spots = small_spots(source)[:limit]
-        values = self.scores(source,spots)
+        return spots,self.scores(source,spots)
+
+    def sweep(self,source,limit=140,rows=(),known=None):
+        """Look over the whole pitch for a ball far from any player. known: its bright_spots()."""
+        spots,values = known or self.bright_spots(source,limit)
         found = sorted(((value,x,y) for value,(x,y) in zip(values,spots)
                         if value>=AT_FEET),reverse=True)
         if not found:

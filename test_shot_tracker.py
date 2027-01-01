@@ -199,6 +199,26 @@ class ShotTests(unittest.TestCase):
         self.feed([(104.7,27.7),None,(104.9,33.4),(104.2,27.5)],end+2,broken=(0,))
         self.assertEqual(self.shots(),[("a",18)])
 
+    def test_a_cross_along_the_goal_line_is_no_goal(self):
+        """PSG - VAL, 91:46: from the far wing past everybody."""
+        for wing,shots in (([(99.,7.5),(101.,9.)],[]),([(99.,20.),(101.,24.)],[("a",15)])):
+            self.setUp()
+            self.feed([(87.,37.),None,*wing,None,(104.7,28.),(104.7,33.)],step=.25)
+            self.assertEqual(self.shots(),shots)
+
+    def test_the_keeper_dives_on_a_long_ball_back(self):
+        """TOR - RSO, 73:31: MONREAL's side played it back over 25 metres, ZAZA ran after it."""
+        for team,shots in ((1,0),(0,1)):
+            s = ShotTracker()
+            for k in range(4):
+                s.observe(10+k*.2,(76.,50.),team,1)
+            for k,x in enumerate((82.,87.,90.,92.,94.)):
+                s.observe(11.2+k*.3,(x,34.),None,1)
+            for t in (13.4,13.6,13.8):
+                s.observe(t,None,None,1)
+                s.dived(t,1,1)
+            self.assertEqual(len(s.done),shots)
+
     def test_ball_behind_the_line_beside_the_goal(self):
         end = self.feed([(87,25.6),(89.9,24.4)])
         self.feed([(104.7,10),(104.7,10),(104.7,10)],end+1)

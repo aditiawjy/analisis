@@ -1,3 +1,4 @@
+import goal_pattern
 import json
 import unittest
 
@@ -32,6 +33,17 @@ def told(story,t,distance=12.,key="a",direction=1,shots=(),corners=()):
 stay = lambda u,v:lambda t:(u,v)
 MEN = [stay(90,30),stay(91,38)]
 BACKS = [stay(92,31),stay(93,36),stay(94,40),stay(101,34)]
+
+
+class AloneTests(unittest.TestCase):
+    def rows(self,*near):
+        return [(i*.25,(90.,30.),(),((90.5,30.),(90.+gap,30.),(70.,40.)),1,(None,None)) for i,gap in enumerate(near)]
+
+    def test_a_defender_who_vanishes_behind_the_shooter_was_there(self):
+        """MAR - CZE, 23 December 2026, picture 1724."""
+        self.assertIs(goal_pattern.alone(self.rows(2.2,2.2,2.1,6.7,8.2),1.),False)
+        self.assertIs(goal_pattern.alone(self.rows(6.,6.,6.,6.7,8.2),1.),True)
+        self.assertIsNone(goal_pattern.alone(self.rows(6.,6.),1.))
 
 
 class StoryTests(unittest.TestCase):

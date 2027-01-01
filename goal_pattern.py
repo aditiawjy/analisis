@@ -29,6 +29,7 @@ FAR = 20.           # metres; a shot from further out
 FAST = 7.           # seconds from the halfway line to the shot
 CORNER = 15.        # seconds after a corner
 REBOUND = 6.        # seconds after another shot of the same team
+CROWD,CLEAR = 3.,2.   # metres and seconds in which nobody else is near the shooter
 FREE = 3.           # metres to the nearest opponent
 RUNNERS = 3         # players of each team followed for a second before their runs are compared
 FEW = 2             # defenders between ball and goal, the keeper left out
@@ -246,7 +247,7 @@ class GoalStory:
                      lari_penyerang=max(speeds[0]) if known else None,lari_bek=half(speeds[1]) if known else None,
                      garis_bek_3d=line(rows,team,t-3),garis_bek=line(rows,team,t),
                      ikut_naik=half([sum(i==team and u>=JOINED for i,u,v,_ in row[2]) for row in last]))
-        return {k:None if v is None else round(float(v),1) for k,v in found.items()}
+        return {**{k:None if v is None else round(float(v),1) for k,v in found.items()},"sendiri":alone(rows,t)}
 
     def stats(self,end):
         """Per team how its goals and its shots came about, the most frequent first."""
@@ -403,6 +404,15 @@ def room(row,team):
     mates = [gap(u,v) for i,u,v,_ in players if i==team]
     rivals = [gap(u,v) for i,u,v,_ in players if i!=team]
     return min(rivals) if rivals and mates and min(mates)<=2.5 else None
+
+
+def alone(rows,t):
+    """Nobody but the shooter within CROWD metres of the ball in the last seconds; None when it was hardly seen.
+
+    MAR - CZE, 23 December 2026: the defender at HLOZEK's side vanished behind him, and the next one was six metres away.
+    """
+    seen = [[p for p in row[3] if hypot(p[0]-row[1][0],p[1]-row[1][1])<=CROWD] for row in rows if t-CLEAR<=row[0]<=t+.3 and row[1] and row[3]]
+    return max(map(len,seen))<=1 if len(seen)>=3 else None
 
 
 def counted(kinds):

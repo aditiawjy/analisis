@@ -151,6 +151,10 @@ def parse(text,side):
     number = "1" if number in STROKES else number.translate(DIGITS)
     name = " ".join(words).translate(LETTERS)
     name = re.sub(r"^[^A-ZÀ-Þ]+|[^A-ZÀ-Þ]+$","",name)
+    # GER - ARG, 31 December 2026: DI MARIA 11 was read as DI MARIA III 1, and number 1 is the keeper.
+    strokes = r"^I{2,3} (?=.)" if side==0 else r"(?<=.) I{2,3}$"
+    if number=="1" and re.search(strokes,name):
+        number,name = "11",re.sub(strokes,"",name)
     name = re.sub(r"^[A-Z] (?=[A-Z]\. ?[A-Z])","",name)       # the edge of the plate read as a letter
     # VV. OSIMHEN, DO. AKPEYI, G6. ALABA: the edge of the first letter read as a second one.
     first = re.match(r"([A-Z])([A-Z\d])\.",name)

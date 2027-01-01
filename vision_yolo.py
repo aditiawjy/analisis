@@ -12,7 +12,7 @@ import numpy as np
 
 import ball_check
 from ball_tracker import BallTracker, candidates, tile_candidates
-from pitch_mapper import ROW, PitchMapper, Projection, line_segments
+from pitch_mapper import ROW, PitchMapper, Projection, find_lines, line_segments, lines_known
 
 MODEL = Path(__file__).with_name("models") / "yolo11n.onnx"
 DIGEST = "5ad2aa77f7f678c06880f024444cb02f5eb53f991b4a64c819805c6c701fc9b8"
@@ -35,6 +35,33 @@ def session():
 @lru_cache(maxsize=1)
 def worker():
     return ThreadPoolExecutor(max_workers=1,thread_name_prefix="yolo")
+
+
+@lru_cache(maxsize=1)
+def helpers():
+    return ThreadPoolExecutor(max_workers=2,thread_name_prefix="gambar")
+
+
+def small(source):
+    return cv2.resize(source,(640,360),interpolation=cv2.INTER_AREA)
+
+
+def persons(rgb, engine):
+    """The raw output of the detector for a picture of 640x360."""
+    padded = cv2.copyMakeBorder(rgb,140,140,0,0,cv2.BORDER_CONSTANT,value=(114,114,114))
+    return engine.run(None,{"images":cv2.dnn.blobFromImage(padded,1/255)})
+
+
+class Ahead:
+    """The next picture. What needs nothing of the picture before it is done while that one is still worked out."""
+    def __init__(self, source, engine):
+        self.source = source
+        self.rgb = small(source)
+        self.gray = cv2.cvtColor(self.rgb,cv2.COLOR_RGB2GRAY)
+        self.output = worker().submit(persons,self.rgb,engine)
+        self.lines = helpers().submit(find_lines,self.gray)
+        check = ball_check.load()
+        self.spots = helpers().submit(check.bright_spots,source) if check else None
 
 
 def end_lines(gray, grass):
@@ -99,17 +126,17 @@ def close_up(raw):
                 np.count_nonzero((people[:,3]>=12) & (people[:,3]<=54))<4)
 
 
-def people(rgb, engine, balls=None, airborne=None, lying=None, low=None):
+def people(rgb, engine, balls=None, airborne=None, lying=None, low=None, ahead=None):
     """Everybody on the pitch. low: gets everyone surely seen at the bottom of the picture, also beside the pitch."""
     hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
     grass = cv2.inRange(hsv,(24,63,30),(87,255,255))
     if cv2.countNonZero(grass) < .52*grass.size:
         return None
     field = cv2.blur(grass,(37,37))
-    padded = cv2.copyMakeBorder(rgb,140,140,0,0,cv2.BORDER_CONSTANT,value=(114,114,114))
-    tensor = cv2.dnn.blobFromImage(padded,1/255)
     # The graphics chip works on its own; look for lines in the meantime.
-    pending = worker().submit(engine.run,None,{"images":tensor})
+    pending = ahead.output if ahead else worker().submit(persons,rgb,engine)
+    if ahead:
+        lines_known(ahead.gray,ahead.lines.result())
     edges = end_lines(cv2.cvtColor(rgb,cv2.COLOR_RGB2GRAY),grass)
     output = pending.result()[0][0].T
     raw = output[:,:5]
@@ -512,6 +539,7 @@ class BodyTracker:
         self.tile_delay = .5
         self.striped = False    # one team wears blue and white stripes
         self.pale = [0,0]
+        self.ahead = None
         with warnings.catch_warnings():
             # The version is pinned; the notice about a later one is not for users.
             warnings.simplefilter("ignore",FutureWarning)
@@ -551,7 +579,8 @@ class BodyTracker:
         self.last_tile = now
         self.tile_count += 1
         try:
-            result = list(tile_candidates(source,self.engine,rows,center))
+            # In the same line as the next picture: the chip takes one at a time.
+            result = worker().submit(lambda:list(tile_candidates(source,self.engine,rows,center))).result()
             self.tile_delay = .5
             return result
         except Exception as error:
@@ -568,7 +597,8 @@ class BodyTracker:
         balls = []
         airborne = []
         self.lying,self.low = [],[]
-        rows = people(rgb,self.engine,balls,airborne,self.lying,self.low)
+        ahead = self.ahead if self.ahead is not None and self.ahead.source is source else None
+        rows = people(rgb,self.engine,balls,airborne,self.lying,self.low,ahead)
         if rows is None:
             self.reset()
             return []
@@ -614,7 +644,7 @@ class BodyTracker:
         if check:
             balls = check.filter(picture,balls,[(x,y) for x,y,_ in airborne],cache=checked)
             if not any(score>=.85 for *_,score in balls):
-                extra = check.at_feet(picture,rows) or check.sweep(picture,rows=rows)
+                extra = check.at_feet(picture,rows) or check.sweep(picture,rows=rows,known=ahead.spots.result() if ahead and ahead.spots else None)
                 # Both searches already require the stricter AT_FEET score.
                 checked.update({(x,y):ball_check.AT_FEET for x,y,_ in extra})
                 balls.extend(extra)

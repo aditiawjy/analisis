@@ -181,7 +181,7 @@ Baris kuning bertanda ⚠ muncul kalau pembacaan buruk, beserta cara mengatasiny
 - Permainan menampilkan nomor dan nama pemain di kiri dan kanan bawah video. Aplikasi membacanya dengan Tesseract; tiap nama cukup dibaca beberapa kali, lalu dikenali dari gambarnya.
 - Saat bola datang ke gawang, nama di sisi tim bertahan berganti menjadi nama kiper. Bertahan sekitar 1,5 detik atau lebih berarti **ditangkap**; cepat berganti ke teman satu tim berarti **ditepis**.
 - Nama kiper yang muncul tepat setelah jeda, dengan bola di depan gawangnya, berarti tendangan gawang: tembakan sebelumnya **melenceng**. Sepak pojok setelah nama kiper muncul berarti **ditepis**.
-- Tembakan yang bolanya tidak terlihat ikut tercatat kalau nama kiper muncul saat bola di depan gawang. Umpan balik ke kiper tidak dihitung. Bola lepas yang menggelinding pelan ke kiper (paling cepat 10 m/detik, tidak disentuh penyerang) juga tidak dihitung.
+- Tembakan yang bolanya tidak terlihat ikut tercatat kalau nama kiper muncul saat bola di depan gawang. Umpan balik ke kiper tidak dihitung. Bola lepas yang menggelinding pelan ke kiper (paling cepat 10 m/detik, tidak disentuh penyerang) juga tidak dihitung, begitu juga umpan silang yang hanya lewat di garis gawang dan bola panjang bek ke kipernya sendiri.
 - Kiper dikenali dari nomor 1. Kiper bernomor lain dikenali dari daftar kecil di `player_form.py` (`KEEPERS`), dari tendangan gawang, atau karena namanya berkali-kali muncul hanya di depan gawang sendiri. Tembakan dan penyelamatan sebelum ia dikenali ikut dihitung sesudahnya. Dua pemain bernama sama di satu tim dibedakan dari nomornya.
 - Kalau nama di bawah video tidak tampil atau Tesseract tidak ada, hasil tembakan dibaca dari bola saja seperti sebelumnya.
 
@@ -202,7 +202,7 @@ Baris kuning bertanda ⚠ muncul kalau pembacaan buruk, beserta cara mengatasiny
 
 ## Interception
 
-- Dihitung untuk tim yang memotong operan lawan: bola lepas dari satu tim, bergerak bebas, lalu dikuasai tim lain. Tekel, tembakan yang ditahan, dan operan yang sempat sampai ke kawan tidak dihitung.
+- Dihitung untuk tim yang memotong operan lawan: bola lepas dari satu tim, bergerak bebas, lalu dikuasai tim lain. Tekel, tembakan yang ditahan, bola muntah di depan gawang, dan operan yang sempat sampai ke kawan tidak dihitung.
 - Adu lari di samping bola juga tidak dihitung. Begitu juga kalau sesaat kemudian bola terlihat jauh dari tempat itu, karena berarti yang terbaca tadi bukan bola.
 - Hanya yang terlihat jelas yang masuk, jadi angkanya lebih kecil daripada jumlah sebenarnya.
 - Ada di tabel, halaman ringkasan, rekap laga, dan CSV (`potong_operan_a_laga`).
@@ -243,6 +243,11 @@ Baris kuning bertanda ⚠ muncul kalau pembacaan buruk, beserta cara mengatasiny
   - Kalau penyerang di `posisi.txt` hari ini hanya terlihat bertahan (minimal 5 kali, tidak pernah di depan), ia ditulis **(b?)**; bek yang hanya terlihat di depan ditulis **(d?)**. Gelandang yang minimal 40% kemunculannya kurang dari 20 meter dari gawang sendiri dan tidak pernah terlihat di depan juga ditulis **(b?)**.
   - **Posisi keliru? Klik tandanya** di daftar Pemain: berganti ke (b), (t), (d), lalu kembali ke tebakan aplikasi. Pilihan itu berlaku untuk laga ini saja dan tetap tersimpan kalau aplikasi dibuka ulang. Untuk seterusnya, pindahkan namanya di `posisi.txt` lalu buka ulang aplikasi.
   - Kosong berarti belum cukup terlihat.
+- **NAIK / TURUN / SERING SALAH 15 MENIT TERAKHIR** (menit laga): siapa yang nilainya berubah belakangan ini, karena apa, dan siapa yang minimal 2 kali kehilangan bola, gagal memotong operan, dilewati, atau kasih ruang. Gol tidak dihitung sebagai bonus, hanya sebagai tembakan tepat, supaya terlihat siapa yang berbahaya sebelum golnya. Perlu menit laga yang terbaca; tersimpan di kolom `pemain_naik_15m_*`, `pemain_turun_15m_*`, dan `pemain_salah_15m_*`. Belum terbukti menandakan gol.
+- Bola yang sedang meninggalkan gawang saat nama kiper muncul (kiper membuang bola, atau bola disapu) bukan tembakan. Nilai kiper naik penuh untuk 3 penyelamatan pertama (+0,6), lalu +0,2 per penyelamatan.
+- Kalau aplikasi sendiri mengenali ulang tim karena satu warna salah (misalnya baju merah-putih terbaca putih, lalu merah), hitungan dan nilai pemain laga itu tetap dipakai.
+- **Kasih ruang**: tembakan dari dalam 20 meter tanpa lawan dalam 5 meter, dan tanpa orang lain dalam 3 meter selama 2 detik sebelumnya, dihitung sebagai kesalahan pemain bertahan yang terdekat (nilai -0,2). Belum terbukti menandakan gol.
+- **NILAI PEMAIN** dan **SERING SALAH SELAMA LAGA** ditulis di bawah video dan tiap menit di terminal: rata-rata nilai tiap tim dengan dua pemain terbaiknya, lalu pemain yang paling sering kehilangan bola, gagal memotong operan, dilewati, atau kasih ruang (mulai 2 kali). Muncul setelah minimal 4 pemain tiap tim punya nilai.
 - Tombol **Pemain** (atau tekan N) membuka daftar semua pemain yang namanya pernah tampil: nomor, nama, nilai, dan alasannya, dari yang terbaik. Tanda ▸ berarti namanya sedang tampil di layar, dan — berarti belum cukup terlihat untuk dinilai. Pemain yang belum pernah memegang bola tidak ada di daftar, karena gim hanya menampilkan nama pemain di dekat bola.
 - Nilai semua pemain disimpan di CSV 15 detik (`pemain_nilai_a`, `pemain_nilai_b`) dan di halaman ringkasan.
 - Di bawah video hanya satu pemain per tim; daftar lengkap di **Detail**, CSV (`pemain_bagus_a`, `pemain_kurang_a`), dan halaman ringkasan.
@@ -401,6 +406,22 @@ SEDANG mulai dari 1,2 dan TINGGI mulai dari 2,5. Setelah gol, nilainya mulai dar
 ```
 
 Perlu paling sedikit 30 gol, sebaiknya 100, sebelum hasilnya bisa disimpulkan.
+
+### Uji empat tanda
+
+Empat tanda ditetapkan 31 Desember 2026 dan diuji hanya di laga yang dipantau sesudahnya. Selama pengujian, tandanya jangan diubah.
+
+| Tanda | Muncul saat |
+|---|---|
+| A | satu pemain sudah 3 tembakan tepat (gol ikut dihitung) |
+| B | satu pemain lawan sudah 3 kali kehilangan bola atau gagal memotong operan |
+| C | A dan B bersamaan |
+| D | tim itu sudah 6 tembakan |
+
+- Tiap tanda dihitung sekali per tim per laga, lalu dilihat apakah tim itu mencetak gol dalam 15 menit laga berikutnya. Gol yang tampil di papan dalam 45 detik pertama (waktu asli) tidak dihitung, karena bisa jadi itu tembakan yang memunculkan tandanya.
+- Tanda yang baru muncul setelah menit 80, atau yang 15 menit sesudahnya tidak terlihat semua, tidak dihitung.
+- Pembandingnya tim tanpa tanda itu di menit yang mirip (selisih paling jauh 5 menit) dan sama-sama unggul, seri, atau tertinggal.
+- Hasilnya ada di bagian akhir `cek_peluang.py`, dan daftar tiap tanda disimpan di `rekaman/uji_tanda.csv`. Bandingannya baru dinilai setelah 30 gol baru.
 
 Lama tiap tim memegang bola dalam 15 detik terakhir (`pegang_bola_a`, `pegang_bola_b`) ikut dicatat dan dibandingkan dengan gol oleh perintah yang sama. Tanda ini belum ditampilkan di layar karena buktinya baru 8 gol.
 

@@ -209,7 +209,7 @@ class MemoryTests(unittest.TestCase):
             MatchMemory(self.folder).poll(r,board(),20.)
             self.assertEqual(r.shots.done,[])
 
-    def relearn(self,teams=("Merah","Putih"),names=("GER","BEL"),seen=110.):
+    def relearn(self,teams=("Merah","Putih"),names=("GER","BEL"),seen=110.,itself=False):
         """Kenali ulang at 105 s, then the teams and the board at 110 s."""
         memory = self.memory()
         memory.forget()
@@ -217,7 +217,7 @@ class MemoryTests(unittest.TestCase):
         shown = board()
         shown.names_seen = 100.
         self.time += 5
-        memory.recall(self.first,shown,105.)
+        memory.recall(self.first,shown,105.,itself)
         self.assertEqual(memory.poll(patterns(()),board(),106.),"")
         p = patterns(teams)
         self.time += 5
@@ -232,6 +232,26 @@ class MemoryTests(unittest.TestCase):
         p,_,_,text = self.relearn(("Putih","Merah"))
         self.assertTrue(text)
         self.assertEqual(p.shots.done[0][1],"a")
+
+    def test_one_colour_read_wrongly_loses_nothing(self):
+        """ASM - LIV, 31 December 2026: the red and white shirts were white in one half and red in the other."""
+        p,_,_,text = self.relearn(("Merah","Gelap"),itself=True)
+        self.assertIn("1 tembakan",text)
+        self.assertEqual(p.shots.done[0][1],"b")
+        p,_,_,text = self.relearn(("Gelap","Merah"),itself=True)
+        self.assertTrue(text)
+        self.assertEqual(p.shots.done[0][1],"a")
+        self.assertFalse(self.relearn(("Gelap","Biru"),itself=True)[3])
+
+    def test_the_counts_are_saved_before_a_wrong_colour_clears_them(self):
+        p,asked = patterns(),[]
+        p.remember = lambda itself:asked.append((itself,len(p.shots.done)))
+        play(p,50.)
+        p.scene.observe = lambda *_:""
+        p.tracker.observe = lambda *_:None
+        p.tracker.mismatch = "Putih","Merah"
+        p.observe(np.zeros((360,640,3),np.uint8),60.)
+        self.assertEqual((asked,p.shots.done),([(True,1)],[]))
 
     def test_other_colours_or_another_match_do_not_get_them_back(self):
         p,memory,_,text = self.relearn(("Gelap","Merah"))

@@ -25,6 +25,8 @@ MOUTH = 5.          # half the goal, and room for a ball that is not quite place
 APART = 4.          # metres between a highlight and the ball that is seen meanwhile
 STILL = .6          # metres; a highlight seen twice this close together is no flying ball
 DART = 6.           # metres; from closer a ball that jumps to the line may be a loose one
+BACKPASS = 2.5      # seconds a long ball back to the keeper takes
+FAR = 20.           # metres from the goal line where such a ball comes from
 DIVE = 3.           # seconds from the ball in front of goal to the keeper on the ground
 MELEE = 11.         # metres to the goal line and to the middle of the goal
 REPLAY = 12.        # after a cut, the same goal this soon is the same shot again
@@ -47,6 +49,7 @@ class ShotTracker:
         self.path = deque()
         self.joined = float("-inf")
         self.touches = deque()
+        self.kept = None     # last touch: time, team, how many in a row, ball
         self.air = deque(maxlen=5)   # time, isolated highlights in metres
         self.threat = None   # last touch in front of a goal: time, team, side, distance, depth, y
         self.before = None   # the attacker's touch just before a defender lunged at the ball
@@ -100,6 +103,8 @@ class ShotTracker:
             self.touches.popleft()
         if touch is not None:
             self.touches.append((now,touch))
+            again = self.kept and self.kept[1]==touch and now-self.kept[0]<=1
+            self.kept = now,touch,self.kept[2]+1 if again else 1,point
         if point is None:
             return
         if broken:
@@ -434,6 +439,10 @@ class ShotTracker:
         attacker = 0 if side==direction else 1
         if direction and self.played(front[-1][0]) not in (None,attacker):
             return
+        # TOR - RSO, 73:31: a long ball back to the keeper, who dived at the feet of the striker.
+        if direction and self.kept and self.kept[1]!=attacker and self.kept[2]>=3 and 0<=front[-1][0]-self.kept[0]<=BACKPASS \
+                and self.kept[3] and self.depth(self.kept[3][0],side)>=FAR:
+            return
         t,x,y = front[-1]
         self.last[side] = self.shown[side] = now
         self.threat = self.origin = self.cross = None
@@ -711,7 +720,9 @@ class ShotTracker:
             return None
         for p in reversed(self.path):
             if p[0]<hits[0] and 6<=self.depth(p[1],side)<=30 and abs(p[2]-GOAL)<=20:
-                return (p[0],self.distance(p,side)) if hits[0]-p[0]<=3 else None
+                # PSG - VAL, 91:46: a cross that went along the goal line from the far wing.
+                wing = any(p[0]<t<hits[0] and abs(v-GOAL)>20 for t,_,v in self.path)
+                return (p[0],self.distance(p,side)) if hits[0]-p[0]<=3 and not wing else None
         return None
 
     def distance(self,p,side):

@@ -3,6 +3,7 @@
 # Kalau dua pemain bernama sama, tulis nomornya di depan: 9 ALVAREZ di depan, 4 ALVAREZ di tengah.
 
 [kiper]
+T. HORN
 22 COSTA
 23 SIMON
 23 MARTINEZ
@@ -149,6 +150,11 @@ Z. STEFFEN
 Z. SUZUKI
 
 [belakang]
+K. EHIZIBUE
+R. CZICHOS
+S. BORNAUW
+J. HECTOR
+JANNES HORN
 24 ANGULO
 DRAGUSIN
 A. STRUNA
@@ -727,6 +733,7 @@ ZALDUA
 ZUBELDIA
 
 [tengah]
+E. REXHBECAJ
 KALMAR
 STANCIU
 CICALDAU
@@ -1193,6 +1200,8 @@ Z. NAGY
 ZUBIMENDI
 
 [depan]
+S. ANDERSSON
+J. THIELMANN
 CSOBOTH
 R. BEZJAK
 19 WILLIAMS

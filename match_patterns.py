@@ -25,7 +25,7 @@ from header_tracker import HeaderTracker, at_goal
 from chance_tracker import ChanceTracker
 from name_plates import NamePlates
 from support import Support
-from player_form import UNREAD, PlayerForm, backs_list, backs_text, deeds_list, deeds_text, marks_list, player_text, sharp_list, standouts
+from player_form import UNREAD, PlayerForm, backs_list, backs_text, deeds_list, deeds_text, marks_list, player_text, sharp_list, standouts, squads_text, lately_list, lately_text
 from corner_tracker import CornerTracker
 from interceptions import Interceptions
 from missed_cuts import MissedCuts
@@ -277,6 +277,11 @@ class MatchPatterns:
         """Per team the players in form and those who struggle."""
         return standouts(self.form.marks(self.results.results))
 
+    def squads_text(self,names):
+        """The teams by the marks of their players, and who goes up or down of late."""
+        everybody,names = self.form.roster(self.results.results),dict(zip("ab",names))
+        return "\n".join(filter(None,(squads_text(everybody,names),lately_text(self.form.lately(self.results.results,everybody),names))))
+
     def deeds_text(self,names):
         names = dict(zip("ab",names))
         return "\n".join(filter(None,(deeds_text(self.form.actions(self.results.results),names),backs_text(self.form.backs(),names),
@@ -284,8 +289,9 @@ class MatchPatterns:
 
     def players_stats(self):
         did,everybody = self.form.actions(self.results.results),self.form.roster(self.results.results)
-        backs = self.form.backs()
-        return {**{f"pemain_nilai_{key}":marks_list(everybody,key) for key in "ab"},
+        backs,lately = self.form.backs(),self.form.lately(self.results.results,everybody)
+        return {**{f"pemain_{kind}_15m_{key}":lately_list(lately,key,kind) for kind in ("naik","turun","salah") for key in "ab"},
+                **self.form.most(self.results.results),**{f"pemain_nilai_{key}":marks_list(everybody,key) for key in "ab"},
                 **{f"pemain_{word}_{key}":"; ".join(map(player_text,rows))
                    for key,found in self.standouts().items() for word,rows in zip(("bagus","kurang"),found)},
                 **{f"pemain_{what}_{key}":deeds_list(did,key,what) for key in "ab" for what in ("tembakan","dipotong","memotong","mematikan","gagal","dilewati")},
@@ -420,6 +426,8 @@ class MatchPatterns:
         if self.tracker.mismatch:
             gone,seen = self.tracker.mismatch
             print(f"Warna tim salah: {gone} tidak terlihat, {seen} sering terlihat. Mengenali ulang.",flush=True)
+            if self.remember:
+                self.remember(True)
             self.reset(keep_tempo=True)
             self.last,self.paused = now,pause
             return
@@ -618,6 +626,7 @@ class MatchPatterns:
         for shot in form.handed:
             self.story.passed(shot)
         form.conceded(now,self.results.results)
+        form.left_free(now,self.story.done)
         for shot,kind in form.saves.items():
             if self.told.get(shot)!=kind:
                 # A shot is only counted once the direction is sure.

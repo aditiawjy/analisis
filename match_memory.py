@@ -7,6 +7,8 @@ the old file is left alone. A different match starts from zero.
 
 The same is done when the user has the teams recognised again. Then the counts
 only return for the same two colours, as others may have been counted wrongly.
+When the program itself noticed that one colour was wrong, the other one still
+tells which team is which, and nothing is lost.
 """
 import json
 import os
@@ -147,6 +149,7 @@ class MatchMemory:
         self.wall = wall
         self.old = self.read()
         self.asked = None       # when the teams were to be recognised again
+        self.itself = False     # the program did that by itself, as one of the colours was wrong
         self.against = None     # since when the board has shown another match
         self.saved_at = float("-inf")
         self.started = None,0.  # the counters being saved, and since when they run
@@ -176,7 +179,7 @@ class MatchMemory:
             except OSError as error:
                 print(f"Catatan laga terakhir gagal dihapus: {error}",flush=True)
 
-    def recall(self,patterns,board,now):
+    def recall(self,patterns,board,now,itself=False):
         """The teams are about to be recognised again; the match may be the same."""
         if not self.path:
             return
@@ -188,7 +191,14 @@ class MatchMemory:
             if self.started[0] is not patterns.shots:
                 return
             self.old = self.read()
-        self.asked,self.against = now,None
+        self.asked,self.against,self.itself = now,None,itself
+
+    def renamed(self,teams):
+        """Old and new name of a team whose colour was wrong while the other one stayed, or None."""
+        before = tuple(self.old["teams"])
+        if self.asked is None or not self.itself or len(set(before)&set(teams))!=1:
+            return None
+        return next(c for c in before if c not in teams),next(c for c in teams if c not in before)
 
     def poll(self,patterns,board,now):
         """Call often. Returns a line for the user when a match was taken over."""
@@ -222,7 +232,8 @@ class MatchMemory:
                 self.old = self.asked = None
             return ""
         self.against = None
-        if self.asked is not None and set(old["teams"])!=set(patterns.tracker.teams):
+        renamed = self.renamed(patterns.tracker.teams)
+        if self.asked is not None and not renamed and set(old["teams"])!=set(patterns.tracker.teams):
             self.old = self.asked = None
             return ""
         swapped = self.swapped(patterns,board)
@@ -231,10 +242,14 @@ class MatchMemory:
         shift = (now-self.wall())+(old["wall"]-old["now"])
         try:
             restore(patterns,old["data"],shift,swapped)
-            if getattr(board,"official",None):
+            if getattr(board,"official",None) and not (self.asked is not None and self.itself):     # the board kept those
                 board.official.load(old.get("official",{}),lambda t:t+shift)
             # CRO - ENG, 31 December 2026: opened again at 45:20, and with nothing known until 52:00 a goal went to the wrong team.
             for *pair,n in old.get("sides",()):
+                if renamed:
+                    pair = [renamed[1] if c==renamed[0] else c for c in pair]
+                elif self.asked is not None and self.itself:
+                    break           # the board kept those as well
                 if set(pair)==set(patterns.tracker.teams):
                     board._add_side(tuple(pair),n)
         except (KeyError,TypeError,ValueError) as error:
@@ -253,6 +268,9 @@ class MatchMemory:
         before,teams = tuple(self.old["teams"]),tuple(patterns.tracker.teams)
         if set(before)==set(teams):
             return before!=teams
+        if renamed := self.renamed(teams):
+            # ASM - LIV, 31 December 2026, 57:00: ASM in red and white was white first and red later, and all was lost.
+            return before.index(renamed[0])!=teams.index(renamed[1])
         # JUV - ATA, 31 December 2026: other colours, and the match was over before the board told whose they are.
         told = players_swapped(self.old["data"].get("form"),patterns.form)
         if told is not None:

@@ -52,6 +52,8 @@ class PlateTests(unittest.TestCase):
         self.assertEqual(parse("G. DONNARUMMA 99",1),(99,"G. DONNARUMMA"))
         self.assertEqual(parse("| 7 K. MBAPP\u00c9 .",0),(7,"K. MBAPP\u00c9"))
         self.assertEqual(parse("l0 S1LVA",0),(10,"SILVA"))
+        self.assertEqual(parse("DI MARIA III 1",1),(11,"DI MARIA"))       # GER - ARG: not the keeper
+        self.assertEqual(parse("1 I SOMMER",0),(1,"I SOMMER"))
         self.assertEqual(parse("S A. REBIC 12",1),(12,"A. REBIC"))
         self.assertEqual(parse("18 A. DI MARIA",0),(18,"A. DI MARIA"))
         self.assertEqual(parse("SAKA7",1),(7,"SAKA"))
