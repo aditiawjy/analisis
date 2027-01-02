@@ -59,7 +59,7 @@ uv venv --clear --seed --python 3.12 .venv
 uv pip install --python .venv/Scripts/python.exe -r requirements.txt
 ```
 
-OCR memerlukan Tesseract (UB-Mannheim). Model YOLO11n ada di `models/`.
+OCR memerlukan Tesseract (UB-Mannheim). Model YOLO11n ada di `models/`. Saat dibuka, aplikasi membuat versi ringannya di memori (`flat_model.py`, 640x384 tanpa bingkai kosong); kalau gagal, yang dipakai model aslinya.
 
 ## Menjalankan
 
@@ -370,13 +370,16 @@ Untuk tiap gol dan tembakan, gerakan bola, penyerang, dan bek selama 12 detik se
 
 ## Prediksi akan ada gol
 
-- **PELUANG GOL LAGI** tampil besar di atas video, dan diperbarui tiap 15 detik: peluang masih ada gol sampai akhir laga, lalu peluang tiap tim mencetak gol. Peluang kedua tim kalau dijumlah bisa lebih besar dari totalnya, karena keduanya bisa sama-sama mencetak gol.
+- Keadaan **SINYAL GOL** tampil besar di atas video dan di jendela **Pemain dan nilainya**, diperbarui tiap 15 detik: terpenuhi atau belum, dan berapa dari 4 tandanya. Di jendela pemain, keempat tandanya ditulis dengan ✓ atau ✗. Peluang masih ada gol sampai akhir laga tetap ada di baris PELUANG dan hanya dihitung dari sisa waktu. Peluang tiap tim tidak ditampilkan lagi, hanya dicatat di CSV.
   - Totalnya dari sisa waktu. Pembagian ke tim dari jumlah tembakan yang terbaca: di catatan sampai 29 Desember 2026, tim dengan tembakan lebih banyak mencetak gol berikutnya 16 dari 23 kali (70%). Sepak pojok dan bola masuk kotak tidak membantu menebak, jadi tidak dipakai.
   - Ini peluang, bukan kepastian. Datanya baru 30 gol. Di CSV 15 detik: `peluang_gol_1` dan `peluang_gol_2`, urutannya sesuai nama di papan skor.
   - Apakah awal babak yang ramai pertanda akan ada gol, dihitung oleh `python cek_peluang.py` di bagian "Awal babak". Belum ada jawabannya sampai cukup banyak laga dipantau mulai menit 0 atau 45.
 - `PELUANG` muncul di bawah video dan tiap menit di terminal: peluang masih ada minimal satu gol lagi (tim mana pun) sampai akhir laga, dan dalam 15 menit ke depan. Akhir laga dihitung menit 93, karena laga di catatan biasanya berjalan sampai sekitar situ. Di CSV 15 detik: `peluang_gol_lagi`.
 - Dasarnya hanya sisa waktu: 79 gol dalam 3.030 menit yang ditonton, kira-kira 2,35 gol per 90 menit. Tembakan, keterbukaan, tempo, dan jumlah gol sebelumnya sudah diuji dan tidak membuat tebakannya lebih tepat, jadi tidak dipakai.
 - Kekuatan tim (109 laga, 82 tim) dan selisih skor (130 laga) juga sudah diuji pada 29 Desember 2026 dan belum terbukti membantu. Kebanyakan tim baru tercatat 1 sampai 3 laga. Gol per 90 menit: 2,9 saat seri, 2,4 saat beda satu, 1,8 saat beda dua atau lebih. Layak diuji ulang kalau catatannya sudah jauh lebih banyak.
+- **Sinyal pemain** ada di jendela **Pemain**, di sebelah nilainya: `GOL 8%` = peluang dia mencetak gol sampai akhir laga (kuning = 3 teratas di timnya), `SALAH 3x` = kesalahan dalam 15 menit terakhir, `NAIK +0,5` atau `TURUN -0,4` = perubahan nilai dalam 15 menit terakhir, dan `TAHAN 3/4` = tembakan yang diselamatkan kiper. Tiga teratas tiap tim juga tampil di jendela utama dan terminal (SINYAL GOL PEMAIN).
+  - Peluang timnya dibagi ke pemain menurut posisi dan jumlah tembakannya. Di 17 gol yang pencetaknya jelas, 12 dicetak penyerang, 5 gelandang, tidak ada bek, dan pencetaknya ada di 3 teratas 11 kali (asal tebak: 5). Datanya masih sedikit. `cek_peluang.py` menghitungnya lagi di laga baru dari kolom `sinyal_gol_a/b` dan `pemain_gol_a/b`. Pemain yang sudah diganti masih ikut terhitung.
+- Mulai menit 60, tulisan **SINYAL GOL TERPENUHI** muncul paling atas di jendela utama, di jendela **Pemain dan nilainya**, dan di terminal kalau 3 dari 4 tanda ada: skor imbang atau selisih 1 gol, satu tim sudah menembak 6 kali atau lebih (4 kali kalau laganya baru dibuka setelah menit 40, supaya babak pertama yang tidak terbaca tidak merugikan), ada pertahanan RAPUH, tempo tidak lambat. Golnya bisa dari tim mana pun. Kalau tandanya kurang, kedua jendela menulis SINYAL GOL BELUM ADA dan terminal diam. Tanda ini masih diuji dan tidak mengubah persentasenya: di catatan lama, gol 5 menit laga kemudian hampir sama seringnya dengan atau tanpa tanda. Jumlahnya dicatat di kolom `tanda_menit_60`, menit pertama yang terbaca di `dibaca_sejak_menit`, dan `cek_peluang.py` menghitung hasilnya di laga baru.
 - Angkanya sama untuk semua laga pada menit yang sama. Ini peluang, bukan kepastian. `cek_peluang.py` membandingkannya dengan kenyataan.
 
 - **IKUT MENYERANG** menghitung berapa pemain sebuah tim yang ada di depan (paling jauh 40 meter dari garis gawang lawan) saat timnya memegang bola di sana, rata-rata per serangan, setelah minimal 3 serangan. Permainan tidak menulis posisi, jadi bek tidak dikenali satu per satu; 7 orang atau lebih hampir pasti ada bek yang ikut. Di dua rekaman hitungannya sama atau kurang 1 sampai 2 orang dari yang terlihat. Di CSV: `ikut_naik_a_laga`, `ikut_naik_a_60s`, `naik_ramai_a_laga` (serangan dengan 7 orang atau lebih), `serangan_dihitung_a_laga`, sama untuk b, dan `ikut_naik` di catatan tembakan. Hubungannya dengan gol belum diuji.

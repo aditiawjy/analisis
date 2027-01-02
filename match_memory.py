@@ -44,7 +44,7 @@ def snapshot(patterns):
         losses=p.mistakes.losses,free=p.mistakes.free,headers=p.headers.done,
         spaces=p.weak.attacks,conceded=p.weak.goals,beaten=p.weak.beaten,
         stories=[[t,k,story] for (t,k),story in p.story.done.items()],goal_stories=p.story.goals,
-        corners=p.corners.done,cuts=p.cuts.done,lost=p.cuts.lost,duels=p.duels.done,dribbled=p.duels.lost,missed=p.missed.done,free_kicks=p.free.done,support=p.support.done,form=p.form.dump())
+        corners=p.corners.done,cuts=p.cuts.done,lost=p.cuts.lost,duels=p.duels.done,dribbled=p.duels.lost,missed=p.missed.done,free_kicks=p.free.done,support=p.support.done,form=p.form.dump(),seen_from=p.seen_from)
 
 
 def restore(patterns,data,shift,swapped=False):
@@ -99,6 +99,8 @@ def restore(patterns,data,shift,swapped=False):
     p.form.count += len(done)
     for seen in p.unnamed:
         seen[0] += len(done)
+    known = [m for m in (p.seen_from,data.get("seen_from")) if m is not None]
+    p.seen_from = min(known,default=None)
     if "form" in data:
         p.form.load(data["form"],at,key)
 

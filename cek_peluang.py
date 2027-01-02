@@ -237,6 +237,81 @@ def chance_report(asked):
     return "\n".join(lines)
 
 
+LATE_START,LATE_GAP,LATE_END = (60,75),2,15     # match minutes: two windows a match; a goal sooner was already on its way
+
+
+def by_late(folder,signs=lambda row:number(row.get("tanda_menit_60"))):
+    """Per window after minute 60 the signs at its start, and whether a goal fell 2-15 match minutes later."""
+    found = []
+    for path in sorted(Path(folder).glob("*_15s.csv")):
+        matches = {}
+        for row in read(path):
+            minute,score = minute_of(row.get("menit")),row.get("skor") or ""
+            if minute is not None and score.replace("-","").isdigit() and row.get("nama_1") and row.get("nama_2"):
+                matches.setdefault(row.get("laga"),[]).append((minute,sum(map(int,score.split("-"))),row))
+        for rows in matches.values():
+            run = rows[:1]
+            for minute,goals,row in rows[1:]:       # a clock or score read wrong never goes back
+                if minute>=run[-1][0]-.5 and 0<=goals-run[-1][1]<=2:
+                    run.append((minute,goals,row))
+            for start in LATE_START:
+                first = next((r for r in run if start<=r[0]<=start+3),None)
+                count = first and signs(first[2])
+                if count is None or run[-1][0]<min(first[0]+LATE_END,90):
+                    continue
+                window = [r for r in run if first[0]+LATE_GAP<=r[0]<=first[0]+LATE_END]
+                before = [r for r in run if r[0]<first[0]+LATE_GAP]
+                found.append((count,bool(window) and window[-1][1]>before[-1][1]))
+    return found
+
+
+def late_report(found):
+    lines = ["","Tanda menit 60 ke atas: gol 2-15 menit laga sesudahnya"]
+    for name,test in (("3 tanda atau lebih",lambda n:n>=3),("kurang dari 3",lambda n:n<3)):
+        hits = [hit for n,hit in found if test(n)]
+        lines.append(f"{name:<24}"+("-" if not hits else f"{100*sum(hits)/len(hits):.0f}% ({sum(hits)} dari {len(hits)}), "
+                                    "kira-kira antara {:.0f}% dan {:.0f}%".format(*between(sum(hits),len(hits)))))
+    if sum(n>=3 for n,_ in found)<FEW:
+        lines.append(f"Belum bisa disimpulkan. Perlu paling sedikit {FEW} kali dengan 3 tanda.")
+    return "\n".join(lines)
+
+
+def named_numbers(text):
+    """{"H. KANE (9)": 14} of "H. KANE (9) 14; GREALISH (11) 12"."""
+    return {name:int(n) for part in (text or "").split("; ") if " " in part for name,n in [part.rsplit(" ",1)] if n.isdigit()}
+
+
+def by_scorer(folder):
+    """Per goal of a known player: his place by sinyal_gol in his team 30 to 90 seconds before, and how many had one; None when not listed."""
+    found = []
+    for path in sorted(Path(folder).glob("*_15s.csv")):
+        rows = read(path)
+        if not rows or "sinyal_gol_a" not in rows[0]:
+            continue
+        for i,(old,row) in enumerate(zip(rows,rows[1:]),1):
+            for k in "ab":
+                if any(old[key]!=row[key] for key in ("laga","tim_"+k)):
+                    continue
+                before,now = named_numbers(old["pemain_gol_"+k]),named_numbers(row["pemain_gol_"+k])
+                known = [named_numbers(r["sinyal_gol_"+k]) for r in rows[max(0,i-6):max(0,i-1)][::-1] if (r["laga"],r["tim_"+k])==(row["laga"],row["tim_"+k])]
+                known = next(filter(None,known),None)
+                if known:
+                    found += [(1+sum(v>known[name] for v in known.values()) if name in known else None,len(known))
+                              for name,n in now.items() if n>before.get(name,0)]
+    return found
+
+
+def scorer_report(found):
+    lines = ["","Sinyal gol pemain: pencetak ada di 3 teratas timnya sebelum gol"]
+    if not found:
+        return "\n".join(lines+["Belum ada data. Terisi setelah laga dipantau dengan versi ini."])
+    guess = sum(min(1,3/n) for _,n in found)
+    lines.append(f"{sum(place is not None and place<=3 for place,_ in found)} dari {len(found)} gol, asal tebak kira-kira {guess:.0f}")
+    if len(found)<FEW:
+        lines.append(f"Belum bisa disimpulkan. Perlu paling sedikit {FEW} gol.")
+    return "\n".join(lines)
+
+
 OPENINGS = {"awal babak 1":(0,15),"awal babak 2":(45,60)}
 BUSY = 4          # shots of both teams in such a quarter of an hour; about half of the matches have as many
 
@@ -324,6 +399,8 @@ def main():
     print(chance_report(by_minute(folder)))
     print(stall_report(by_stall(folder)))
     print(opening_report(by_opening(folder)))
+    print(late_report(by_late(folder)))
+    print(scorer_report(by_scorer(folder)))
     matches = uji_tanda.matches_in(folder)
     signs = uji_tanda.collect(matches)
     print(uji_tanda.report(signs,matches,between))

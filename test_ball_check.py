@@ -15,6 +15,16 @@ def field(width=802,height=454):
 
 
 class BallCheckTests(unittest.TestCase):
+    def test_scores_follow_the_formula_for_one_and_many(self):
+        c = self.check
+        patches = list(np.random.default_rng(3).integers(0,255,(40,24,24,3),np.uint8))
+        values = (ball_check.features(patches)-c.mean)/c.scale
+        distance = ((values[:,None]-c.vectors[None,:2000])**2).sum(axis=2)
+        rest = c.squares[2000:]-2*(values@c.vectors[2000:].T)+(values**2).sum(axis=1)[:,None]
+        plain = np.exp(-c.gamma*np.concatenate((distance,rest),axis=1))@c.weights-c.bias
+        for n in (1,2,40):
+            np.testing.assert_allclose(c.patch_scores(patches[:n]),plain[:n],atol=1e-3)
+
     def setUp(self):
         self.check = ball_check.BallCheck()
         self.image = field()

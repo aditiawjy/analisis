@@ -71,6 +71,7 @@ class BallCheck:
             self.vectors,self.weights = data["vectors"].astype(np.float32),data["weights"]
             self.gamma,self.bias = float(data["gamma"]),float(data["bias"])
         self.squares = (self.vectors**2).sum(axis=1)
+        self.reach = np.float32(self.gamma)*self.squares
 
     def scores(self,source,spots):
         """One score per (x, y)."""
@@ -80,8 +81,12 @@ class BallCheck:
 
     def patch_scores(self,patches):
         values = (features(patches)-self.mean)/self.scale
-        distance = self.squares-2*(values@self.vectors.T)+(values**2).sum(axis=1)[:,None]
-        return (np.exp(-self.gamma*distance)@self.weights-self.bias).tolist()
+        # exp(-gamma*distance^2) to all 13,751 examples, worked out in one block of memory.
+        near = values@self.vectors.T
+        near *= 2*self.gamma
+        near -= self.reach
+        near -= np.float32(self.gamma)*(values**2).sum(axis=1)[:,None]
+        return (cv2.exp(near,near).reshape(near.shape)@self.weights-self.bias).tolist()
 
     def __call__(self,source,x,y):
         return self.scores(source,[(x,y)])[0]

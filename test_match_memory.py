@@ -83,6 +83,17 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(totals(p,20.),totals(self.first,160.))
         self.assertEqual(p.entries.events[0][0],50-140)
 
+    def test_the_first_minute_seen_comes_back_too(self):
+        self.first.seen_from = 12.
+        for file in self.folder.iterdir():
+            file.unlink()       # else it waits for that match to come back first
+        self.memory().save(self.first,board(),100.)
+        p = patterns()
+        p.seen_from = 51.       # read before the old counts returned
+        self.assertEqual(self.restart(p=p)[0].seen_from,12.)
+        p.reset(p.tracker.teams)
+        self.assertIsNone(p.seen_from)
+
     def test_official_numbers_come_back_too(self):
         first = board()
         first.official = OfficialStats()

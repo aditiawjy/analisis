@@ -26,6 +26,7 @@ from chance_tracker import ChanceTracker
 from name_plates import NamePlates
 from support import Support
 from player_form import UNREAD, PlayerForm, backs_list, backs_text, deeds_list, deeds_text, marks_list, player_text, sharp_list, standouts, squads_text, lately_list, lately_text
+from player_signals import signals
 from corner_tracker import CornerTracker
 from interceptions import Interceptions
 from missed_cuts import MissedCuts
@@ -283,6 +284,11 @@ class MatchPatterns:
         everybody,names = self.form.roster(self.results.results),dict(zip("ab",names))
         return "\n".join(filter(None,(squads_text(everybody,names),lately_text(self.form.lately(self.results.results,everybody),names))))
 
+    def signals(self,chances):
+        """What speaks for and against every player now, by his index in the form."""
+        everybody = self.form.roster(self.results.results)
+        return signals(everybody,self.form.lately(self.results.results,everybody),chances)
+
     def deeds_text(self,names):
         names = dict(zip("ab",names))
         return "\n".join(filter(None,(deeds_text(self.form.actions(self.results.results),names),backs_text(self.form.backs(),names),
@@ -295,7 +301,7 @@ class MatchPatterns:
                 **self.form.most(self.results.results),**{f"pemain_nilai_{key}":marks_list(everybody,key) for key in "ab"},
                 **{f"pemain_{word}_{key}":"; ".join(map(player_text,rows))
                    for key,found in self.standouts().items() for word,rows in zip(("bagus","kurang"),found)},
-                **{f"pemain_{what}_{key}":deeds_list(did,key,what) for key in "ab" for what in ("tembakan","dipotong","memotong","mematikan","gagal","dilewati","melewati")},
+                **{f"pemain_{what}_{key}":deeds_list(did,key,what) for key in "ab" for what in ("tembakan","gol","dipotong","memotong","mematikan","gagal","dilewati","melewati")},
                 **{f"bek_naik_{key}":backs_list(backs,key) for key in "ab"},
                 **{f"bek_belum_naik_{key}":backs_list(backs,key,False) for key in "ab"},
                 **{f"pemain_tajam_{key}":sharp_list(did,key) for key in "ab"}}
@@ -358,6 +364,7 @@ class MatchPatterns:
         self.holder = BallHolder()
         self.direction_changed = False
         self.began = None       # first picture since these counters were empty
+        self.seen_from = None   # lowest match minute read since then
         self.resumed = None     # counts taken over from before a restart: since when, and when
         self.last = None
         self.current = None

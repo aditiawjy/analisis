@@ -29,7 +29,8 @@ import ringkasan
 from chance_tracker import GoalWatch, goal_text
 from weak_spots import signal_text
 from support import support_text
-from goal_chance import another_goal, by_side, sides_text, minute_of, prediction_text, stalled, stalled_text, fading, fading_text, goalless, goalless_text
+from goal_chance import another_goal, by_side, minute_of, prediction_text, stalled, stalled_text, fading, fading_text, goalless, goalless_text, late_signs, late_text, team_chances
+from player_signals import signals_list, signals_text
 from jejak import ENDING as TRAIL, Trail
 from big_chances import big_chance_stats
 from signal_log import FIELDS as SIGNAL_FIELDS, PASS_FIELDS, SHOT_FIELDS, PassWatch, ShotWatch, SignalWatch
@@ -1398,6 +1399,14 @@ class ReportClock:
             chance = another_goal(minute_of(row["menit"]))
             row["peluang_gol_lagi"] = "" if chance is None else chance
             row["peluang_gol_1"],row["peluang_gol_2"] = by_side(row) or ("","")
+            likely = self.patterns.signals(team_chances(row))
+            row.update({f"sinyal_gol_{key}":signals_list(likely,key) for key in "ab"})
+            minute = minute_of(row["menit"])
+            if minute is not None:
+                self.patterns.seen_from = min(minute,self.patterns.seen_from or minute)
+            row["dibaca_sejak_menit"] = "" if self.patterns.seen_from is None else round(self.patterns.seen_from,1)
+            signs = late_signs(row)
+            row["tanda_menit_60"] = "" if signs is None else len(signs)
             why = stalled([row,*self.history])
             row["mandek_60s"] = "" if why is None else "YA" if why else "TIDAK"
             self.longer.appendleft(row)
@@ -1405,7 +1414,10 @@ class ReportClock:
             row["kendur"] = "" if why is None else why or "TIDAK"
             why = goalless(self.longer)
             row["belum_gol"] = "" if why is None else why or "TIDAK"
+            before = late_text(self.history)
             self.history.appendleft(row)
+            if late_text(self.history) and not before and self.elapsed%60:      # else the minute report says it
+                print(f"{stamp}  {late_text(self.history)}",flush=True)
             board_line = board.board_text()+"\n" if board and (board.clock or board.score or any(names)) else ""
             unsure = " (belum yakin)" if row["keyakinan"]=="RENDAH" else ""
             # A stream that stopped would fill the terminal with the same line.
@@ -1437,6 +1449,10 @@ class ReportClock:
                         print(f"{stamp}  {line}",flush=True)
                     if support_text(row,(row["tim_a"],row["tim_b"])):
                         print(f"{stamp}  {support_text(row,(row['tim_a'],row['tim_b']))}",flush=True)
+                    if signals_text(likely,dict(a=row["tim_a"],b=row["tim_b"])):
+                        print(f"{stamp}  {signals_text(likely,dict(a=row['tim_a'],b=row['tim_b']))}",flush=True)
+                    if late_text(self.history):
+                        print(f"{stamp}  {late_text(self.history)}",flush=True)
                     if fading_text(row):
                         print(f"{stamp}  {fading_text(row)}",flush=True)
                     if goalless_text(row):
@@ -1445,8 +1461,6 @@ class ReportClock:
                         print(f"{stamp}  {stalled_text(self.history)}",flush=True)
                     if prediction_text(row["menit"]):
                         print(f"{stamp}  {prediction_text(row['menit'])}",flush=True)
-                    if sides_text(row):
-                        print(f"{stamp}  {sides_text(row)}",flush=True)
                     print(flush=True)
                 try:
                     self.logger.write_60(summary)

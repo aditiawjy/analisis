@@ -293,6 +293,16 @@ class LostDotTests(unittest.TestCase):
             self.assertEqual(name_plates.spelled((7,read)),(7,right))
         self.assertEqual(name_plates.spelled((23,"SUSZ")),name_plates.spelled((23,"SLI62Z")))
 
+    def test_mata_is_not_morata(self):
+        """UDI - GET, 2 January 2027."""
+        from player_form import listed_position
+        for read,right in (((7,"MATA"),(7,"MATA")),((7,"MORATA"),(7,"MORATA")),((7,"MATA I"),(7,"MATA")),
+                           ((17,"GLIVERA"),(17,"OLIVERA")),((22,"T. AR SLAM"),(22,"T. ARSLAN")),
+                           ((5,"A. SEMENYO"),(5,"A. SEMENOV")),((20,"A. LONG"),(20,"A. IONOV")),      # RUS - BEL
+                           ((24,"A. SEMENYO"),(24,"A. SEMENYO")),((4,"A. LONG"),(4,"A. LONG"))):
+            self.assertEqual(name_plates.spelled(read),right)
+        self.assertEqual([listed_position(p) for p in ((7,"MATA"),(2,"DJENE"),(22,"HERNANDEZ"),(13,"DAVID SORIA"))],["d","b","b","k"])
+
 
 if __name__ == "__main__":
     unittest.main()

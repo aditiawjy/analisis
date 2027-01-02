@@ -45,7 +45,10 @@ class ReportTests(unittest.TestCase):
         p.form.shown = [silva,None]
         board.update_players()
         texts = [[cell.cget("text") for cell in board.list_cells[i][0]] for i in range(2)]
-        self.assertEqual(texts,[["▸ 40 SILVA","(–)","7,5","1 gol"],["  9 KANE","(d)","—","baru sebentar terlihat"]])
+        self.assertEqual(texts,[["▸ 40 SILVA","(–)","7,5","1 gol",""],["  9 KANE","(d)","—","baru sebentar terlihat",""]])
+        board.latest = dict(menit="60:00",skor="1-0",nama_1="NED",nama_2="ENG",tim_a="NED",tembakan_a_laga=4,tembakan_b_laga=4)
+        board.update_players()
+        self.assertEqual([board.list_cells[i][0][4].cget("text") for i in range(2)],["GOL 4%","GOL 8%"])
         self.assertEqual([name.cget("text") for name in board.list_names],["NED   rata-rata 7,5","ENG"])
         self.assertEqual(board.list_cells[0][1][0].cget("text"),"")
         shown = []
@@ -57,6 +60,27 @@ class ReportTests(unittest.TestCase):
         p.reset(("Merah","Putih"))              # the next match
         board.update_players()
         self.assertEqual(board.list_cells[0][0][0].cget("text"),"")
+        board.list_panel.withdraw()
+
+    def test_goal_signal_above_the_players(self):
+        from match_patterns import MatchPatterns
+        board = self.board
+        board.patterns = MatchPatterns()
+        row = dict(menit="66:00",skor="0-1",laga="1",pola="POSSESSION",tim_a="LEI",tim_b="ARS",tembakan_a_laga="4",tembakan_b_laga="6",
+                   pertahanan_a_laga="RAPUH",indeks_tempo="60")
+        board.show_signal()                 # the window was never opened
+        board.reports = [row]
+        board.show_players()
+        self.assertTrue(board.list_signal.cget("text").startswith("SINYAL GOL TERPENUHI   \u00b7   4 DARI 4 TANDA"))
+        self.assertIn("\u2713 tembakan LEI 4, ARS 6",board.list_signs.cget("text"))
+        board.reports = [dict(row,tembakan_b_laga="2",indeks_tempo="40")]
+        board.update_players()
+        self.assertTrue(board.list_signal.cget("text").startswith("SINYAL GOL BELUM ADA   \u00b7   2 DARI 4 TANDA"))
+        self.assertIn("\u2717 tembakan LEI 4, ARS 2 (perlu 6)",board.list_signs.cget("text"))
+        board.blocked = True
+        board.reports = [row]
+        board.show_signal()
+        self.assertIn("menunggu",board.list_signal.cget("text"))
         board.list_panel.withdraw()
 
     def test_reports_from_the_clock_are_shown(self):

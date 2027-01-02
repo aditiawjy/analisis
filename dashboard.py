@@ -10,7 +10,8 @@ import time
 
 import cv2
 import numpy as np
-from goal_chance import fading_text, goalless_text, headline, prediction_text, sides_text, stalled_text
+from goal_chance import fading_text, goalless_text, headline, late_text, prediction_text, signs_text, stalled_text, team_chances
+from player_signals import signal_text, signals_text
 from defense_tracker import attack_text
 from peringatan import Warning as Advice, diagnose
 from player_tracker import visible_motion
@@ -446,6 +447,8 @@ class Dashboard:
             self.def_lines[seconds] = line
         self.moves = None
         self.list_panel = None          # the window with all players, once it was opened
+        self.latest = {}        # the last report of 15 seconds
+        self.reports = []       # the last few, the newest first
         self.preview = tk.Label(root, bg="#080f19", bd=0, highlightthickness=0)
         self.preview.pack(fill="both",expand=True,padx=16)
         self.blocked = False
@@ -523,10 +526,12 @@ class Dashboard:
 
     def show_report(self,history,seconds,minute=""):
         self.tempo.config(text=f"Laporan {seconds:02d} dtk")
-        latest = history[0] if history else {}
+        self.reports = list(history)
+        latest = self.latest = history[0] if history else {}
+        self.show_signal()
         self.pace.config(text=pace_text(latest),
                          fg={"CEPAT":MINT,"SEDANG":GOLD,"LAMBAT":"#ff8894"}.get(latest.get("tempo_laga"),MUTED))
-        self.next_goal.config(text="" if self.blocked or not latest else headline(latest) or "PELUANG GOL:  menunggu menit laga terbaca")
+        self.next_goal.config(text="" if self.blocked or not latest else headline(history) or "SINYAL GOL:  menunggu menit dan skor terbaca")
         if self.blocked:
             return
         if not history:
@@ -544,13 +549,15 @@ class Dashboard:
         if minute:
             lines.insert(0,"Ringkasan 1 menit:  "+minute.split("\n")[-1].split(" | ")[0])
         if prediction_text(row.get("menit")):
-            lines[:0] = filter(None,(prediction_text(row["menit"]),sides_text(row)))
+            lines.insert(0,prediction_text(row["menit"]))
         if stalled_text(history):
             lines.insert(0,stalled_text(history))
         if fading_text(row):
             lines.insert(0,fading_text(row))
         if goalless_text(row):
             lines.insert(0,goalless_text(row))
+        if late_text(history):
+            lines.insert(0,late_text(history))
         self.stats.config(text="\n".join(lines))
 
     def refresh(self, tempo, now):
@@ -795,21 +802,26 @@ class Dashboard:
                            variable=self.saba,command=self.toggle_saba,bg=BG,fg=TEXT,
                            selectcolor=CARD,activebackground=BG,activeforeground=MINT).pack(side="left")
             button(tools,"Riwayat SABA",self.show_rating_history)
+            # Both lines keep their place while empty, so the list does not jump.
+            self.list_signal = label(panel,"",22,GOLD,True,anchor="w")
+            self.list_signal.pack(fill="x",padx=12,pady=(6,0))
+            self.list_signs = label(panel,"",13,TEXT,anchor="w")
+            self.list_signs.pack(fill="x",padx=12)
             grid = tk.Frame(panel,bg=CARD,padx=12,pady=8)
-            grid.pack(padx=12,pady=(12,6))
+            grid.pack(padx=12,pady=(6,6))
             self.list_names,self.list_cells = [],[]
             for i,color in enumerate(("#50f5eb","#ffcb4a")):
                 side = tk.Frame(grid,bg=CARD)
                 side.grid(row=0,column=i,sticky="n",padx=(0,14) if not i else 0)
                 name = label(side,"",16,color,True,anchor="w")
-                name.grid(row=0,column=0,columnspan=4,sticky="w",pady=(0,3))
+                name.grid(row=0,column=0,columnspan=5,sticky="w",pady=(0,3))
                 self.list_names.append(name)
                 rows = []
                 for row in range(1,SQUAD+1):
                     # Fixed widths: the window must not jump while names come and go.
-                    cells = [label(side,"",13,TEXT,True,anchor="w",width=21),label(side,"",12,MUTED,anchor="w",width=4),label(side,"",15,TEXT,True,anchor="e",width=4),
-                             label(side,"",12,MUTED,anchor="w",width=37)]
-                    for column,cell in enumerate(cells):
+                    cells = [label(side,"",13,TEXT,True,anchor="w",width=19),label(side,"",12,MUTED,anchor="w",width=4),label(side,"",15,TEXT,True,anchor="e",width=4),
+                             label(side,"",12,MUTED,anchor="w",width=33),label(side,"",13,TEXT,True,anchor="w",width=18)]
+                    for column,cell in zip((0,1,2,4,3),cells):
                         cell.grid(row=row,column=column,sticky="w",padx=(0,8))
                     cells[1].config(cursor="hand2")
                     cells[1].bind("<Button-1>",lambda _,cell=cells[1]:self.move_player(cell))
@@ -850,10 +862,21 @@ class Dashboard:
             self.patterns.form.move(i)
             self.update_players()
 
+    def show_signal(self):
+        """The goal signal above the list of players, which is the window that stays open."""
+        if self.list_panel is None:
+            return
+        rows = [] if self.blocked else self.reports
+        text = headline(rows)
+        self.list_signal.config(text=text or "SINYAL GOL:  menunggu menit dan skor terbaca",fg=MINT if "TERPENUHI" in text else GOLD)
+        self.list_signs.config(text=signs_text(rows))
+
     def update_players(self):
+        self.show_signal()
         p = self.patterns
         self.list_index = {}
         everybody = p.form.roster(p.results.results)
+        signs = p.signals(team_chances(self.latest))
         now_up = {i for i in p.form.shown if i is not None}
         for i,team in enumerate(p.tracker.teams or ("Tim A","Tim B")):
             mine = [r for r in everybody if r["team"]=="ab"[i]]
@@ -862,18 +885,21 @@ class Dashboard:
             for k,cells in enumerate(self.list_cells[i]):
                 r = mine[k] if k<len(mine) else None
                 if r is None:
-                    texts,colors = ("","","",""),(TEXT,MUTED,TEXT,MUTED)
+                    texts,colors = ("",)*5,(TEXT,MUTED,TEXT,MUTED,TEXT)
                 else:
-                    mark = r["mark"]
+                    mark,sign = r["mark"],signs[r["index"]]
                     self.list_index[cells[1]] = r["index"]
                     texts = (f"{'▸' if r['index'] in now_up else ' '} {r['number']} {r['name']}",position_text(r) or "(–)",
                              "—" if mark is None else comma(mark),
-                             "baru sebentar terlihat" if mark is None else reasons(r["did"]) or "belum menonjol")
-                    colors = (TEXT,MUTED,MUTED if mark is None else MINT if mark>=GOOD else "#ff8894" if mark<=POOR else TEXT,MUTED)
+                             "baru sebentar terlihat" if mark is None else reasons(r["did"]) or "belum menonjol",
+                             signal_text(sign))
+                    colors = (TEXT,MUTED,MUTED if mark is None else MINT if mark>=GOOD else "#ff8894" if mark<=POOR else TEXT,MUTED,
+                              "#ff8894" if sign["wrong"] else GOLD if sign["top"] else MINT if sign["change"]>0 else MUTED)
                 for cell,text,color in zip(cells,texts,colors):
                     cell.config(text=text,fg=color)
         self.list_note.config(text="Nama pemain belum terbaca. Daftar terisi saat pemain memegang bola." if not everybody else
                               "▸ namanya sedang tampil di layar  ·  (K) kiper  (b) belakang  (t) tengah  (d) depan  ·  ? = perkiraan  ·  — belum cukup terlihat\n"
+                              "GOL = peluang dia mencetak gol sampai akhir laga, kuning 3 teratas di timnya  ·  SALAH dan NAIK/TURUN dihitung dari 15 menit terakhir  ·  TAHAN = tembakan yang diselamatkan\n"
                               "Posisi keliru? Klik tandanya untuk menggantinya di laga ini.  Nilai dari 3 sampai 10, mulai dari 6. Ini perkiraan aplikasi, bukan nilai resmi gim.")
 
     def defense_line(self,now,seconds):
@@ -988,7 +1014,7 @@ class Dashboard:
             quality = quality.replace("PERTAHANAN:", "PERTAHANAN LAGA:")
             joined = support_text(p.support.stats(now),names.values())
             often = p.deeds_text(names.values())
-            squads = p.squads_text(names.values())
+            squads = "\n".join(filter(None,(signals_text(p.signals(team_chances(self.latest)),names),p.squads_text(names.values()))))
             self.form.config(text=(squads+"\n" if squads else "")+(quality+"\n" if quality else "")+form_text(p.standouts(),names,self.root.winfo_width()<660)+(often and "\n"+often)+(joined and "\n"+joined),wraplength=max(490,self.root.winfo_width()-38))
             self.root.update_idletasks()
             self.make_room()

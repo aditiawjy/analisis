@@ -12,6 +12,7 @@ import numpy as np
 
 import ball_check
 from ball_tracker import BallTracker, candidates, tile_candidates
+from flat_model import CUT, flat
 from pitch_mapper import ROW, PitchMapper, Projection, find_lines, line_segments, lines_known
 
 MODEL = Path(__file__).with_name("models") / "yolo11n.onnx"
@@ -21,15 +22,23 @@ DIGEST = "5ad2aa77f7f678c06880f024444cb02f5eb53f991b4a64c819805c6c701fc9b8"
 @lru_cache(maxsize=1)
 def session():
     import onnxruntime as ort
-    if hashlib.sha256(MODEL.read_bytes()).hexdigest() != DIGEST:
+    data = MODEL.read_bytes()
+    if hashlib.sha256(data).hexdigest() != DIGEST:
         raise ValueError("Checksum YOLO11n tidak sesuai")
-    options = ort.SessionOptions()
-    options.enable_mem_pattern = False
-    options.intra_op_num_threads = 3
-    options.log_severity_level = 3
+    def options():
+        o = ort.SessionOptions()
+        o.enable_mem_pattern = False
+        o.intra_op_num_threads = 3
+        o.log_severity_level = 3
+        return o
     providers = [p for p in ("DmlExecutionProvider","CPUExecutionProvider")
                  if p in ort.get_available_providers()]
-    return ort.InferenceSession(str(MODEL), options, providers=providers)
+    engine = ort.InferenceSession(str(MODEL), options(), providers=providers)
+    try:
+        engine.flat = ort.InferenceSession(flat(data), options(), providers=providers)
+    except Exception as error:          # the square one finds the same, only slower
+        print(f"Model ringan tidak bisa dipakai: {error}",flush=True)
+    return engine
 
 
 @lru_cache(maxsize=1)
@@ -47,9 +56,11 @@ def small(source):
 
 
 def persons(rgb, engine):
-    """The raw output of the detector for a picture of 640x360."""
-    padded = cv2.copyMakeBorder(rgb,140,140,0,0,cv2.BORDER_CONSTANT,value=(114,114,114))
-    return engine.run(None,{"images":cv2.dnn.blobFromImage(padded,1/255)})
+    """The raw output of the detector for a picture of 640x360, which stands at row 140."""
+    light = vars(engine).get("flat")
+    border = 140-CUT if light else 140
+    padded = cv2.copyMakeBorder(rgb,border,border,0,0,cv2.BORDER_CONSTANT,value=(114,114,114))
+    return (light or engine).run(None,{"images":cv2.dnn.blobFromImage(padded,1/255)})
 
 
 class Ahead:
