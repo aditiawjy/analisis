@@ -8,6 +8,53 @@ from statistics import median
 
 from defense_tracker import AGAIN
 
+
+
+def saba_openness(score,turns,runners,entries,shots,min_runners=2,min_turns=2):
+    """Calibrated on 60 s SABA windows. Evidence is per end, never summed as chances."""
+    direct = [entry>0 or shot>0 for entry,shot in zip(entries,shots)]
+    threat = [seen or (count or 0)>=min_runners for seen,count in zip(direct,runners)]
+    if all(direct) or (all(threat) and turns>=min_turns):
+        return max(65,score),"Ancaman di kedua kotak"
+    if not all(threat) and any(count=="" and not hit for count,hit in zip(runners,direct)):
+        return min(64,score),"Cakupan kotak terbatas"
+    if sum(threat)==1:
+        return min(64,score),"Ancaman di satu sisi"
+    if all(threat):
+        return min(64,score),"Belum konsisten bergantian"
+    return min(64,score),"Ancaman dua arah belum terlihat"
+
+
+ONLY = "Baru satu sisi"      # followed by the shirt colour of the team seen to threaten
+
+
+def saba_seen(runners,entries,shots):
+    """What is certain although too little running was measured: a threat that was seen has happened.
+
+    One that was not seen may have been missed, so this never says that play is closed. Of the 19
+    labelled minutes the ball and the shots alone found 2 of the 5 open ones, and none wrongly.
+    """
+    direct = [entry>0 or shot>0 for entry,shot in zip(entries,shots)]
+    threat = [seen or (count or 0)>=2 for seen,count in zip(direct,runners)]
+    return "ab" if all(direct) else "ab"[threat.index(True)] if sum(threat)==1 else ""
+
+
+def saba_text(p,reading,names):
+    """Describe the same completed minute as the score, with recent shot context."""
+    if not p.form.saba_active or not reading["dasar_keterbukaan"] or p.last is None:
+        return ""
+    teams = p.tracker.teams
+    if not teams or len(teams)!=2:
+        return ""
+    recent = p.shots.during(p.last-30,p.last)
+    text = " · ".join(f"{names.get(team) or team} {recent[key]}" for team,key in zip(teams,"ab"))
+    basis = reading["dasar_keterbukaan"]
+    if basis.startswith(ONLY):
+        team = basis.split(" · ")[-1]
+        basis = f"Baru {names.get(team) or team} yang terlihat mengancam"
+    return f"SABA · {basis} · Tembakan 30 dtk · {text}"
+
+
 SPAN = 60.          # seconds looked back on
 SWITCHES = 2        # attack, answer, and attack again; in the logs 13% of the minutes
 FAST = 3            # this many in a minute is quick: 2% of the minutes

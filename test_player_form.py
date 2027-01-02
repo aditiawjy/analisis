@@ -693,7 +693,7 @@ class FormTests(unittest.TestCase):
         self.assertEqual([self.f.name(i) for i in self.f.cuts[3.,"b"]],["SILVA","KANE"])
         self.f.shooters.update({(5.,"a"):0,(6.,"a"):0,(7.,"a"):0})
         rows = self.f.actions({(5.,"a"):"gol",(6.,"a"):"ditepis",(7.,"a"):"melenceng"})
-        self.assertEqual(rows[0],dict(team="a",name="SILVA",number=10,place="d",tembakan=3,tepat=2,gol=1,dipotong=1,memotong=0,mematikan=0,gagal=0,dilewati=0))
+        self.assertEqual(rows[0],dict(team="a",name="SILVA",number=10,place="d",tembakan=3,tepat=2,gol=1,dipotong=1,memotong=0,mematikan=0,gagal=0,dilewati=0,melewati=0))
         self.assertEqual(deeds_text(rows,{"a":"NED","b":"ENG"}),"PENYERANG TAJAM:  NED SILVA 3 tembakan, 2 tepat, 1 gol")
         self.assertEqual((deeds_list(rows,"a","dipotong"),deeds_list(rows,"b","memotong")),("SILVA (10) 1","KANE (9) 1"))
         kept = json.loads(json.dumps(self.f.dump()))

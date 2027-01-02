@@ -146,6 +146,76 @@ class PenaltyTests(unittest.TestCase):
 
 
 class OpennessTests(unittest.TestCase):
+    def test_saba_needs_threats_at_both_ends(self):
+        p = self.sample(lambda t:int(t//5)%2)
+        p.last = 60
+        original = p.openness()
+        self.assertEqual(original["keterbukaan"],"Terbuka")
+        p.form.saba_active = True
+        self.assertEqual(p.openness()["keyakinan_keterbukaan"],"Rendah")
+        self.assertLess(p.openness()["skor_keterbukaan"],65)
+        p.shots.done = [(23,"a",10),(55,"a",15)]
+        self.assertLess(p.openness(60,60)["skor_keterbukaan"],65)
+        p.shots.done.append((56,"b",11))
+        result = p.openness(60,60)
+        self.assertEqual(result["keterbukaan"],"Terbuka")
+        self.assertEqual(result["arah_gerak"],"Dua arah")
+        from exchange import saba_text
+        self.assertIn("NOR 1",saba_text(p,result,{"Putih":"NOR"}))
+        p.form.saba_active = False
+        self.assertFalse(saba_text(p,result,{}))
+        self.assertEqual(p.openness(),original)
+
+    def test_saba_window_and_direction(self):
+        p = self.sample(lambda t:0,30)
+        p.form.saba_active = True
+        p.shots.done = [(0,"a",15),(50,"b",12),(60.1,"a",14)]
+        self.assertLess(p.openness(60,60)["skor_keterbukaan"],65)
+        self.assertEqual(p.openness(60,45)["skor_keterbukaan"],"")
+        p.tracker.orientation.manual = False
+        p.tracker.orientation.conflict = True
+        self.assertEqual(p.openness(60,60)["skor_keterbukaan"],"")
+
+    def test_saba_threats_count_when_the_running_was_missed(self):
+        """In the logs of 30 December to 2 January 43 of 307 unread minutes had a threat at both ends."""
+        from exchange import saba_text
+        p = self.sample(lambda t:0)
+        for i in range(200):
+            p.samples[i] = (*p.samples[i][:2],None)
+        p.last = 60
+        p.shots.done = [(23,"a",10)]
+        self.assertEqual((p.openness(60,60)["keterbukaan"],p.openness(60,60)["dasar_keterbukaan"]),("Data kurang",""))
+        p.form.saba_active = True
+        one = p.openness(60,60)
+        self.assertEqual((one["keterbukaan"],one["skor_keterbukaan"]),("Data kurang",""))
+        self.assertIn("Baru NOR yang terlihat mengancam",saba_text(p,one,{p.tracker.teams[0]:"NOR"}))
+        p.shots.done.append((50,"b",11))
+        both = p.openness(60,60)
+        self.assertEqual((both["keterbukaan"],both["skor_keterbukaan"],both["keyakinan_keterbukaan"]),("Terbuka","","Rendah"))
+        self.assertIn("terbuka",openness_text(both).lower())
+        self.assertIn("belum yakin",openness_text(both))
+        self.assertIn("Ancaman di kedua kotak",saba_text(p,both,{}))
+        p.tracker.orientation.manual = False
+        p.tracker.orientation.conflict = True
+        self.assertEqual(p.openness(60,60)["keterbukaan"],"Data kurang")
+        p.tracker.orientation.manual,p.tracker.orientation.conflict = True,False
+        p.quality.append((60,False,False,False,"Replay"))
+        self.assertEqual(p.openness(60,60)["keterbukaan"],"Jeda")
+
+    def test_saba_runners_alone_do_not_prove_open_play(self):
+        from exchange import saba_seen
+        self.assertEqual(saba_seen((4,3),(0,1),(0,0)),"")
+        self.assertEqual(saba_seen(("",None),(1,0),(0,2)),"ab")
+        self.assertEqual(saba_seen((1,2),(0,0),(0,0)),"b")
+        self.assertEqual(saba_seen(("",""),(0,0),(0,0)),"")
+
+    def test_saba_archive_cases(self):
+        from exchange import saba_openness
+        self.assertEqual(saba_openness(59,2,(3,1),(0,1),(0,1))[0],65)
+        self.assertEqual(saba_openness(72,3,(5,0),(1,0),(1,0))[0],64)
+        self.assertLess(saba_openness(80,1,(3,3),(0,0),(0,0))[0],65)
+        self.assertLess(saba_openness(80,3,(1,1),(0,0),(0,0))[0],65)
+
     def sample(self,side,tempo=80,seconds=60):
         p = MatchPatterns()
         p.reset(("Merah","Putih"))

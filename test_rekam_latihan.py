@@ -34,6 +34,35 @@ class RecorderTests(unittest.TestCase):
         self.print = silent.start()
         self.addCleanup(silent.stop)
 
+    def test_saba_only_records_25_distinct_frames_and_stops_on_reset(self):
+        with TrainingRecorder(self.folder,free_mb=0,saba_only=True) as recorder:
+            for n in range(27):
+                t = n/25
+                p = patterns(t)
+                p.form = NS(saba_active=0<n<26)
+                recorder.observe(self.image,t,p)
+                recorder.observe(self.image,t,p)
+        self.assertEqual([float(r["detik"]) for r in rows(self.folder)],
+                         [n/25 for n in range(1,26)])
+
+    def test_extra_frames_are_ordered_and_have_no_invented_ball(self):
+        with TrainingRecorder(self.folder,free_mb=0,saba_only=True) as recorder:
+            extra = recorder.extra = mock.Mock()
+            extra.between.side_effect = [[],[(1+n/25,"10:10:10",self.image) for n in range(1,6)]]
+            for t in (1.,1.2):
+                p = patterns(t)
+                p.form = NS(saba_active=True)
+                p.live_interval = lambda now:.04
+                recorder.observe(self.image,t,p,source=object())
+            p.form.saba_active = False
+            recorder.observe(self.image,1.3,p,source=object())
+            extra.clear.assert_called_once()
+        data = rows(self.folder)
+        self.assertEqual([float(r["detik"]) for r in data],[1+n/25 for n in range(6)])
+        for row in data[1:-1]:
+            self.assertEqual((row["bola_x"],row["bola_y"],row["bola_terukur"],row["bola_cara"]),
+                             ("","","0","Tambahan SABA"))
+
     def test_open_play_only_and_each_frame_once(self):
         with TrainingRecorder(self.folder,free_mb=0) as recorder:
             recorder.observe(self.image,1.,patterns(1.),1,"74:10","1-2")

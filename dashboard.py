@@ -1,5 +1,9 @@
 """Screen monitor layout. Pixel fonts keep controls legible at different DPI."""
 from pathlib import Path
+from datetime import datetime
+from tkinter.scrolledtext import ScrolledText
+from saba_rating import Ratings, alerts, leaders, history
+from exchange import saba_text
 import tkinter as tk
 from defense_windows import METRICS, WINDOWS
 import time
@@ -330,6 +334,10 @@ class Dashboard:
         self.last_count = -1
         self.last_entry = "belum ada"
         self.form_at = float("-inf")
+        self.rating_folder = None
+        self.rating_form = None
+        self.rating_state = Ratings()
+        self.saba = tk.BooleanVar(root,False)
         self.count_source = None
         self.count_display = CountDisplay()
         self.situation = Situation()
@@ -410,6 +418,7 @@ class Dashboard:
         self.note.pack(side="bottom",fill="x",padx=16,pady=(5,0))
         self.form = label(root,"",13,TEXT,anchor="w",justify="left")
         self.form.pack(side="bottom",fill="x",padx=16,pady=(5,0))
+        self.saba_notice = label(root,"",13,"#ff998a",True,anchor="w",justify="left")
         self.said = label(root,"",13,MINT,anchor="w",justify="left")
         table = tk.Frame(root, bg=CARD)
         table.pack(side="bottom", fill="x", padx=16, pady=(8,0))
@@ -571,7 +580,8 @@ class Dashboard:
             main = p.openness(60)
             state = main["keterbukaan"]
             color = {"Terbuka":MINT,"Sedang":GOLD,"Tertutup":"#ff8894"}.get(state,TEXT)
-            text = "\n".join(filter(None,(openness_text(main,span,self.names),points_text(main,self.names))))
+            text = "\n".join(filter(None,(openness_text(main,span,self.names),
+                                          saba_text(p,main,self.names),points_text(main,self.names))))
             self.head.config(text=text,fg=color,
                              wraplength=max(490,self.root.winfo_width()-38))
         self.sync_play(now)
@@ -779,6 +789,12 @@ class Dashboard:
             panel = self.list_panel = tk.Toplevel(self.root,bg=BG)
             panel.title("Pemain dan nilainya")
             panel.protocol("WM_DELETE_WINDOW",panel.withdraw)
+            tools = tk.Frame(panel,bg=BG)
+            tools.pack(fill="x",padx=12,pady=4)
+            tk.Checkbutton(tools,text="Laga ini dari SABA · rating dan pola live",
+                           variable=self.saba,command=self.toggle_saba,bg=BG,fg=TEXT,
+                           selectcolor=CARD,activebackground=BG,activeforeground=MINT).pack(side="left")
+            button(tools,"Riwayat SABA",self.show_rating_history)
             grid = tk.Frame(panel,bg=CARD,padx=12,pady=8)
             grid.pack(padx=12,pady=(12,6))
             self.list_names,self.list_cells = [],[]
@@ -805,6 +821,27 @@ class Dashboard:
         self.list_panel.deiconify()
         self.list_panel.lift()
         self.update_players()
+
+    def toggle_saba(self):
+        p = self.patterns
+        self.rating_form = p.form
+        p.form.saba_active = self.saba.get()
+        # A new tracker also invalidates outstanding background results.
+        from saba_rating import BlockTracker
+        p.saba_blocks = BlockTracker()
+        self.rating_state = Ratings()
+        if p.form.saba_active and not p.form.saba_id:
+            p.form.saba_id = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        self.form_at = float("-inf")
+        self.update_numbers(time.monotonic())
+
+    def show_rating_history(self):
+        window = tk.Toplevel(self.root)
+        window.title("Riwayat SABA · perubahan dari laga sebelumnya")
+        box = ScrolledText(window,width=82,height=28,bg=CARD,fg=TEXT,padx=14,pady=14)
+        box.pack(fill="both",expand=True)
+        box.insert("end",history(self.rating_folder))
+        box.config(state="disabled")
 
     def move_player(self,cell):
         """A click on somebody's position changes it for this match."""
@@ -917,11 +954,37 @@ class Dashboard:
                      " / ".join(map(str,saved)),str(kicks))
             for cell,text in zip(cells[1:],texts):
                 cell.config(text=text)
-        if now-self.form_at>=2 or now<self.form_at:
+        if self.rating_form is not p.form:
+            self.rating_form = p.form
+            self.saba.set(False)
+            self.rating_state = Ratings()
+            self.form_at = float("-inf")
+        if now-self.form_at>=(.5 if p.form.saba_active else 2) or now<self.form_at:
             self.form_at = now
             if self.list_panel is not None and self.list_panel.winfo_viewable():
                 self.update_players()
-            quality = quality_text(p.quality_report(now)[0],names.values())
+            columns,_,guard = p.quality_report(now)
+            quality = quality_text(columns,names.values())
+            notice = ""
+            if p.form.saba_active:
+                rows = p.form.roster(p.results.results)
+                latest = self.rating_state.update(rows,names)
+                if not (self.blocked or p.paused or p.tracker.offline):
+                    notice = alerts(p,now,names,columns,guard)
+                if self.order and all(self.board_names) and len(set(names.values()))==2 and self.names:
+                    try:
+                        self.rating_state.save(self.rating_folder,p.form.saba_id,rows,names)
+                    except OSError:
+                        notice += "  Riwayat SABA gagal disimpan"
+                elif self.rating_folder:
+                    latest = latest or "Riwayat menunggu nama dan urutan tim"
+                quality = "\n".join(filter(None,(leaders(rows,names),latest,quality)))
+            if notice:
+                self.saba_notice.config(text=notice,wraplength=max(490,self.root.winfo_width()-38))
+                if not self.saba_notice.winfo_manager():
+                    self.saba_notice.pack(side="bottom",fill="x",padx=16,after=self.form)
+            else:
+                self.saba_notice.pack_forget()
             quality = quality.replace("PERTAHANAN:", "PERTAHANAN LAGA:")
             joined = support_text(p.support.stats(now),names.values())
             often = p.deeds_text(names.values())
@@ -956,7 +1019,7 @@ class Dashboard:
             rows = [player_text(r) for r in marks if r[1]==key]
             attacks += f"\nNilai pemain {name} (perkiraan):  {', '.join(rows) or 'belum cukup terlihat'}"
         did = p.form.actions(p.results.results)
-        for title,what in (("Tembakan","tembakan"),("Operannya dipotong lawan","dipotong"),("Memotong operan lawan","memotong"),("Mematikan penyerang","mematikan"),("Gagal memotong operan","gagal"),("Dilewati penyerang","dilewati")):
+        for title,what in (("Tembakan","tembakan"),("Operannya dipotong lawan","dipotong"),("Memotong operan lawan","memotong"),("Mematikan penyerang","mematikan"),("Gagal memotong operan","gagal"),("Dilewati penyerang","dilewati"),("Melewati lawan","melewati")):
             attacks += f"\n{title} per pemain:  "+"   |   ".join(f"{name}: {deeds_list(did,key,what) or '—'}" for key,name in names.items())
         backs = p.form.backs()
         for title,up in (("Bek ikut naik (perkiraan)",True),("Bek belum terlihat naik",False)):

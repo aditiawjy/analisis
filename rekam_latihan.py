@@ -1,5 +1,7 @@
 """Simpan gambar permainan saat monitor berjalan, sebagai bahan latihan pengenal bola."""
 import csv
+from collections import deque
+from copy import copy
 import os
 import queue
 import shutil
@@ -8,6 +10,7 @@ import time
 from pathlib import Path
 
 import cv2
+import mss
 import numpy as np
 
 FOLDER = Path(__file__).with_name("rekaman")/"latihan"
@@ -36,9 +39,75 @@ def covered(image):
     return bool(most.size) and float(((most-least).max(axis=2)<=2).mean())>COVERED
 
 
+class ExtraPictures:
+    """Capture between slow analyses. Commit only between two open-play frames."""
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.stop = threading.Event()
+        self.request = None
+        self.pictures = deque(maxlen=25)
+        self.worker = threading.Thread(target=self.run,daemon=True)
+        self.worker.start()
+
+    def between(self,source,match,now,interval):
+        view = copy(source)
+        view.area = dict(source.area)
+        identity = (match,view.target,view.area,view.offset)
+        with self.lock:
+            if not self.request or self.request[0]!=identity:
+                self.pictures.clear()
+            self.request = identity,view,now,interval
+            frames = []
+            while self.pictures and self.pictures[0][0]<=now:
+                frames.append(self.pictures.popleft())
+            return frames
+
+    def clear(self):
+        with self.lock:
+            self.request = None
+            self.pictures.clear()
+
+    def run(self):
+        due = 0
+        with mss.MSS() as capture:
+            while not self.stop.is_set():
+                with self.lock:
+                    request = self.request
+                now = time.monotonic()
+                if not request or now-request[2] > 1:
+                    self.stop.wait(.025)
+                    due = 0
+                    continue
+                identity,view,start,interval = request
+                due = max(start+interval,min(due,now+interval))
+                if due>now:
+                    self.stop.wait(min(.01,due-now))
+                    continue
+                due = now+interval
+                view.capture = capture
+                try:
+                    if view.target is None or view.desktop.minimized(view.target):
+                        continue
+                    image = view.grab(view.area)
+                    if view.problem:
+                        continue
+                    frame = time.monotonic(),time.strftime("%H:%M:%S"),cv2.cvtColor(image,cv2.COLOR_BGRA2BGR)
+                except (mss.ScreenShotError,OSError,cv2.error):
+                    continue
+                with self.lock:
+                    if self.request and self.request[0]==identity:
+                        self.pictures.append(frame)
+
+    def close(self):
+        self.stop.set()
+        self.worker.join(1)
+
+
 class TrainingRecorder:
     """Writes every analysed frame of open play. Saving never delays the analysis."""
-    def __init__(self,folder=FOLDER,limit_mb=6000,free_mb=10000):
+    def __init__(self,folder=FOLDER,limit_mb=6000,free_mb=10000,saba_only=False):
+        self.saba_only = saba_only
+        self.extra = None
         self.folder = Path(folder)
         self.limit,self.free = limit_mb*MB,free_mb*MB
         self.stamp = time.strftime("%Y%m%d_%H%M%S")
@@ -46,15 +115,34 @@ class TrainingRecorder:
         self.stopped = ""
         self.last = self.place = self.sound = None
         self.used = size(self.folder) if self.folder.is_dir() else 0
-        self.jobs = queue.Queue(maxsize=12)
+        self.jobs = queue.Queue(maxsize=25 if saba_only else 12)
         self.thread = threading.Thread(target=self._write,daemon=True)
         self.thread.start()
 
-    def observe(self,rgb,now,patterns,match=1,clock="",score=""):
+    def observe(self,rgb,now,patterns,match=1,clock="",score="",source=None):
+        active = getattr(getattr(patterns,"form",None),"saba_active",False)
+        if self.extra and (not active or patterns.paused or self.stopped):
+            self.extra.clear()
+        if self.saba_only and not active:
+            return
         # `last` only moves when the frame was analysed, `paused` covers
         # replays, cuts, menus and frozen video.
         if self.stopped or patterns.paused or patterns.last!=now or self.last==now:
             return
+        extras = []
+        if active and source is not None:
+            if self.extra is None:
+                self.extra = ExtraPictures()
+            interval = patterns.live_interval(now)
+            previous = self.last
+            for stamp,wall,bgr in self.extra.between(source,match,now,interval):
+                if previous is None or min(stamp-previous,now-stamp)<.5*interval:
+                    continue
+                row = [wall,f"{stamp:.3f}",match,clock or "",score or "",
+                       *(patterns.tracker.teams or ("","")),"","",0,"Tambahan SABA"]
+                self.enqueue(match,bgr,row)
+                extras.append((stamp,bgr))
+                previous = stamp
         self.last = now
         ball = getattr(patterns.tracker.body,"ball",None)
         point = getattr(ball,"point",None)
@@ -64,9 +152,12 @@ class TrainingRecorder:
         row = [time.strftime("%H:%M:%S"),f"{now:.3f}",match,clock or "",score or "",
                *(patterns.tracker.teams or ("","")),x,y,
                int(bool(point is not None and ball.measured)),getattr(ball,"method","") if point is not None else ""]
+        self.enqueue(match,cv2.cvtColor(rgb,cv2.COLOR_RGB2BGR),row)
+        return extras
+
+    def enqueue(self,match,bgr,row):
         try:
-            # A copy: the capture buffer is reused for the next frame.
-            self.jobs.put_nowait((match,np.ascontiguousarray(rgb[:,:,::-1]).copy(),row))
+            self.jobs.put_nowait((match,bgr,row))
         except queue.Full:
             self.dropped += 1
 
@@ -128,6 +219,8 @@ class TrainingRecorder:
                 index.close()
 
     def close(self):
+        if self.extra:
+            self.extra.close()
         if self.sound:
             self.sound.close()
         if self.thread.is_alive():

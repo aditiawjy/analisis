@@ -252,6 +252,27 @@ class PlateTests(unittest.TestCase):
             with self.subTest(read):
                 self.assertEqual(spelled(read),right)
 
+    def test_names_of_saba_in_the_new_year(self):
+        """As read from 30 December 2026 to 2 January 2027."""
+        from name_plates import spelled
+        for read,right in {(20,"BERNARDO SRVWA"):(20,"BERNARDO SILVA"),(13,"F KUDRYASHOV"):(13,"F. KUDRYASHOV"),
+                           (15,"ALEXSEY MER ANCHUR"):(15,"ALEKSEY MIRANCHUK"),(17,"ASE NSE"):(11,"ASENSIO"),(5,"P.HBJGJERO"):(5,"P. HOJBJERG"),
+                           (35,"MACHLE"):(5,"MAEHLE"),(55,"MACHLE"):(5,"MAEHLE"),(10,"L. MOW"):(10,"L. MODRIC"),(8,"T. RINCOM"):(88,"T. RINCON"),
+                           (17,"M. AMOURA"):(19,"M. ACUNA"),(19,"M. AMOURA"):(19,"M. ACUNA"),(9,"M. AMOURA"):(9,"M. AMOURA"),
+                           (7,"G. GALE"):(9,"G. BALE"),(4,"OLAS"):(4,"DIAS"),(16,"NAVAS"):(16,"NAVAS"),(7,"HAVERTZ"):(7,"HAVERTZ")}.items():
+            with self.subTest(read):
+                self.assertEqual(spelled(read),right)
+
+    def test_one_name_with_a_misread_number_is_one_man(self):
+        from name_plates import one_man
+        for a,b,same in (((14,"CASEMIRO"),(16,"CASEMIRO"),True),((28,"AZPILICUETA"),(24,"AZPILICUETA"),True),
+                         ((20,"GUNDOGAN"),(21,"GUNDOGAN"),True),((18,"WENDELL"),(14,"WENDELL"),True),
+                         ((4,"TORRES"),(11,"TORRES"),False),((22,"HERNANDEZ"),(21,"HERNANDEZ"),False),
+                         ((23,"MARTINEZ"),(22,"MARTINEZ"),False),((14,"CASEMIRO"),(5,"CASEMIRO"),False),((14,"CASEMIRO"),(16,"CASILLAS"),False)):
+            with self.subTest(a=a,b=b):
+                self.assertEqual(one_man(a,b),same)
+                self.assertEqual(one_man(b,a),same)
+
     def test_liverpool_against_atalanta(self):
         """As read on 31 December 2026; 3 WILALOUM stood in the list beside 5 G. WIJNALDUM."""
         from name_plates import spelled

@@ -11,7 +11,7 @@ from defense_tracker import AttackTracker, DefenseTracker, attempts
 from defense_grade import DefenceRecord, defence_grades
 from keeper_grade import keeper_columns, keeper_grades
 from goal_pattern import GoalStory
-from exchange import exchange as attack_exchange
+from exchange import ONLY, exchange as attack_exchange, saba_openness, saba_seen
 from five_points import Midfield, five_points
 from big_chances import big_chance_text
 from free_kicks import NEAR as KICK_NEAR, FreeKicks, free_kick_text
@@ -29,6 +29,7 @@ from player_form import UNREAD, PlayerForm, backs_list, backs_text, deeds_list, 
 from corner_tracker import CornerTracker
 from interceptions import Interceptions
 from missed_cuts import MissedCuts
+from dribbles import Dribbles
 from duels import Duels
 
 
@@ -294,7 +295,7 @@ class MatchPatterns:
                 **self.form.most(self.results.results),**{f"pemain_nilai_{key}":marks_list(everybody,key) for key in "ab"},
                 **{f"pemain_{word}_{key}":"; ".join(map(player_text,rows))
                    for key,found in self.standouts().items() for word,rows in zip(("bagus","kurang"),found)},
-                **{f"pemain_{what}_{key}":deeds_list(did,key,what) for key in "ab" for what in ("tembakan","dipotong","memotong","mematikan","gagal","dilewati")},
+                **{f"pemain_{what}_{key}":deeds_list(did,key,what) for key in "ab" for what in ("tembakan","dipotong","memotong","mematikan","gagal","dilewati","melewati")},
                 **{f"bek_naik_{key}":backs_list(backs,key) for key in "ab"},
                 **{f"bek_belum_naik_{key}":backs_list(backs,key,False) for key in "ab"},
                 **{f"pemain_tajam_{key}":sharp_list(did,key) for key in "ab"}}
@@ -325,11 +326,15 @@ class MatchPatterns:
         self.results = ShotResults()
         self.plates = NamePlates(self.reader[0] if self.reader else None)
         self.form = PlayerForm()
+        from saba_rating import BlockTracker
+        self.saba_blocks = BlockTracker()
+        self.saba_zone = None
         self.unnamed = deque()  # pictures whose names are still being read
         self.told = {}          # what the names said about each shot, as passed on
         self.corners = CornerTracker()
         self.cuts = Interceptions()
         self.duels = Duels()
+        self.dribbles = Dribbles()
         self.midfield = Midfield()
         self.missed = MissedCuts()
         self.support = Support()
@@ -495,9 +500,36 @@ class MatchPatterns:
         self.video_frames.append((now,not again and not pause))
         self.performance.append((now,1000*(time.perf_counter()-started),body.tile_count if body else 0))
 
+    def live_interval(self,now):
+        """Screen capture target in seconds, using pitch coordinates in metres."""
+        if not self.form.saba_active or self.paused or self.tracker.offline:
+            self.saba_zone = None
+            return ANALYSIS_INTERVAL
+        if self.shots.done and 0 <= now-self.shots.done[-1][0] < 3:
+            return 1/25
+        sample = self.possession.history[-1] if self.possession.history else None
+        ball = getattr(self.tracker.body,"ball",None)
+        if sample and sample.seen and getattr(ball,"measured",False) and not getattr(ball,"discontinuity",False):
+            x,y = sample.absolute,sample.lateral
+            if x is not None and y is not None and 0 <= x <= 105 and 0 <= y <= 68:
+                depth,offset = min(x,105-x),abs(y-34)
+                if depth <= 16.5 and offset <= 20.16:
+                    interval = 1/25
+                elif depth <= 26.5 and offset <= 30.16:
+                    interval = 1/15
+                else:
+                    interval = ANALYSIS_INTERVAL
+                self.saba_zone = self.last,interval
+        # Keep filming through a brief occlusion at the defender's feet.
+        if self.saba_zone and 0 <= now-self.saba_zone[0] <= .5:
+            return self.saba_zone[1]
+        return ANALYSIS_INTERVAL
+
     def observe_blocked(self,now):
         """The video cannot be seen: report a pause, not a lack of play."""
         self.defense.clear_tracks()
+        self.saba_blocks.frames.clear()
+        self.saba_zone = None
         self.attacks.interrupt(now)
         self.shots.observe(now,None,None,None,True)
         self.results.observe(now,None,False,self.shots.done,None,True)
@@ -506,6 +538,7 @@ class MatchPatterns:
         self.corners.observe(now,None,(),None,frozen=True)
         self.cuts.observe(now,None,None,(),shots=self.shots.done,stop=True)
         self.duels.clear()
+        self.dribbles.finish()
         self.free.clear()
         self.midfield.clear()
         self.missed.clear()
@@ -609,6 +642,10 @@ class MatchPatterns:
             past = self.duels.fresh_lost.pop(0)
             if not form.beaten_by(*past):
                 form.nameless.append((past[0],form.beaten_by,past))
+        while self.dribbles.fresh and (not self.unnamed or self.unnamed[0][1]>self.dribbles.fresh[0][1]):
+            run = self.dribbles.fresh.pop(0)
+            if not form.ran_past(*run):
+                form.nameless.append((run[1],form.ran_past,run))
         while self.missed.fresh and (not self.unnamed or self.unnamed[0][1]>self.missed.fresh[0][0]):
             miss = self.missed.fresh.pop(0)
             if not form.missed_by(*miss):
@@ -662,6 +699,20 @@ class MatchPatterns:
                     held,near = at_body(ball,keeper),beside(ball,keeper)
         self.results.observe(now,point,held,self.shots.done,self.tracker.direction,stop,near)
 
+    def accept_extra_contacts(self,now,contacts):
+        if not self.form.saba_active or self.paused or self.tracker.offline:
+            return
+        pending = self.saba_blocks.pending
+        batch = list(pending)+[c for c in contacts if 0<=now-c[1]<=NAMING]
+        pending.clear()
+        pending.extend(sorted(batch,key=lambda c:c[1]))
+        self.resolve_blocks(now)
+
+    def resolve_blocks(self,now):
+        # Never decide a defender's identity ahead of the OCR queue.
+        read_until = self.unnamed[0][1] if self.unnamed else now
+        self.saba_blocks.resolve(read_until,self.form,self.shots.done)
+
     def follow_mistakes(self,touch,now,stop):
         """Where everybody stands, for balls lost at the back and free attackers."""
         sample,mode,body = self.possession.history[-1],self.tracker.orientation,self.tracker.body
@@ -677,9 +728,15 @@ class MatchPatterns:
             players = [(i,x,y) for i,x,y,_ in tracked]
             people = [p for x,y,_,h,*_ in getattr(body,"people",()) if (p:=view.ground(x,y+.46*h))]
         way = self.tracker.direction if sure else None
+        if self.form.saba_active:
+            self.resolve_blocks(now)
+            measured = getattr(getattr(body,"ball",None),"measured",False)
+            self.saba_blocks.observe(now,ball if measured and not stop and not getattr(body.ball,"discontinuity",False) else None,
+                                     players,way)
         self.mistakes.observe(now,touch,ball,players,people,way,stop)
         self.cuts.observe(now,touch,ball,players,people,self.shots.done,stop)
         self.duels.observe(now,touch,ball,players,way,stop)
+        self.dribbles.observe(now,touch,ball,players,way,stop)
         self.midfield.observe(now,touch,ball,players,people,way,stop)
         self.missed.observe(now,touch,ball,players,way,stop)
         self.follow_free_kick(now,ball,players,way,stop)
@@ -956,7 +1013,7 @@ class MatchPatterns:
     def openness(self, seconds=60, end=None, trend=True):
         """Rolling movement estimate. Only compare non-overlapping full minutes."""
         if end is None and self.last is not None:
-            key = ("openness",seconds,trend)
+            key = ("openness",seconds,trend,self.form.saba_active)
             if key not in self._live:
                 self._live[key] = self.openness(seconds,self.last,trend)
             return self._live[key].copy()
@@ -986,6 +1043,9 @@ class MatchPatterns:
         if data["status_data"]!="Valid" and not (enough and data["status_data"] in ("Jeda","Gerak valid di bawah 50%")):
             if data["status_data"]!="Mengisi":
                 result["keterbukaan"] = "Jeda" if data["status_data"]=="Jeda" else "Data kurang"
+            if (result["keterbukaan"]=="Data kurang" and seconds==60 and self.form.saba_active and played>=seconds/2
+                    and not data.get("perubahan_arah",0) and self.sure_direction() is not None):
+                self.seen_threats(result,end,played)
             return result
         if data.get("perubahan_arah",0):
             result["keterbukaan"] = "Data kurang"
@@ -1045,6 +1105,15 @@ class MatchPatterns:
             score = min(score,64)
         if swinging:
             score = max(65 if result["saling_serang"]=="CEPAT" else 50,score)
+        basis = "Gerak + bola" if ball or swinging or alone else "Gerak pemain"
+        calibrated = seconds==60 and self.form.saba_active
+        if calibrated:
+            if self.sure_direction() is None:
+                result["keterbukaan"] = "Data kurang"
+                return result
+            shots = self.shots.during(end-60,end)
+            runners = tuple(boxes["pemain_masuk_"+k] for k in "ab")
+            score,basis = saba_openness(score,turns,runners,attacks,(shots["a"],shots["b"]))
         state = "Terbuka" if score>=65 else "Sedang" if score>=35 else "Tertutup"
         direction = "Dua arah" if two_way else "Belum konsisten"
         if one_way:
@@ -1056,12 +1125,19 @@ class MatchPatterns:
             direction = "Dua arah"
         elif alone:
             direction = "Satu arah · "+self.tracker.teams["ab".index(alone)]
+        if calibrated:
+            if state=="Terbuka":
+                direction = "Dua arah"
+            elif basis=="Cakupan kotak terbatas":
+                direction = "Belum konsisten"
         confidence = "Rendah" if coverage<seconds*.7 else "Sedang"
         if ball and coverage>=seconds*.85 and data.get("penguasaan_valid_pct",0)>=70:
             confidence = "Tinggi"
+        if calibrated and basis=="Cakupan kotak terbatas":
+            confidence = "Rendah"
         result.update(keterbukaan=state,skor_keterbukaan=score,arah_gerak=direction,detik_dinilai=round(played),
                       pergantian_gerak=turns,keyakinan_keterbukaan=confidence,
-                      dasar_keterbukaan="Gerak + bola" if ball or swinging or alone else "Gerak pemain")
+                      dasar_keterbukaan=basis)
         if seconds==60 and trend:
             before = self.openness(60,end-60,False)
             previous = before["skor_keterbukaan"]
@@ -1070,6 +1146,16 @@ class MatchPatterns:
                 diff = score-previous
                 result["tren_keterbukaan"] = "Naik" if diff>=5 else "Turun" if diff<=-5 else "Stabil"
         return result
+
+    def seen_threats(self,result,end,played):
+        """Open play can be told from the threats alone. Without the running there is no score, and never "closed"."""
+        boxes,shots = self.boxes.stats(60,end),self.shots.during(end-60,end)
+        seen = saba_seen([boxes["pemain_masuk_"+k] for k in "ab"],self.entries.count("serangan",60,end),(shots["a"],shots["b"]))
+        if seen=="ab":
+            result.update(keterbukaan="Terbuka",arah_gerak="Dua arah",keyakinan_keterbukaan="Rendah",
+                          detik_dinilai=round(played),dasar_keterbukaan="Ancaman di kedua kotak")
+        elif seen:
+            result["dasar_keterbukaan"] = f"{ONLY} · {self.tracker.teams['ab'.index(seen)]}"
 
     def interval_evidence(self,end):
         """Use only contiguous projected tracks; never connect a cut or a missing ID."""

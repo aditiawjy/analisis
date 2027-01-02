@@ -69,18 +69,20 @@ def read(path):
 
 def replay(path):
     """The rules of now on the numbers of then: per match its interceptions and duels, with the clock."""
+    from dribbles import Dribbles
     from duels import Duels
     from interceptions import Interceptions
     from missed_cuts import MissedCuts
     found = {}
     for head,row in read(path):
-        one = found.setdefault(head["laga"],dict(tim=head["tim"],mulai=head["mulai"],cuts=Interceptions(),duels=Duels(),missed=MissedCuts(),shots=[],seen=Counter()))
+        one = found.setdefault(head["laga"],dict(tim=head["tim"],mulai=head["mulai"],cuts=Interceptions(),duels=Duels(),dribbles=Dribbles(),missed=MissedCuts(),shots=[],seen=Counter()))
         one["tim"] = head["tim"] or one["tim"]
         one["shots"] += [tuple(shot) for shot in row["h"]]
         now,ball = row["t"],row["b"] and tuple(row["b"])
         men = [tuple(m) for m in row["m"]]
         one["cuts"].observe(now,row["k"],ball,men,[tuple(p) for p in row["p"]],one["shots"],bool(row["s"]))
         one["duels"].observe(now,row["k"],ball,men,row["w"],bool(row["s"]))
+        one["dribbles"].observe(now,row["k"],ball,men,row["w"],bool(row["s"]))
         one["missed"].observe(now,row["k"],ball,men,row["w"],bool(row["s"]))
         one["seen"]["jeda" if row["s"] else "ada yang pegang" if row["k"] is not None else row["r"] or "tidak diketahui"] += 1
         one["last"] = now

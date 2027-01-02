@@ -322,6 +322,7 @@ def misread():
     """Readings too far off to guess, with the number and name they stand for: 19 D. SIDIBE = O. SWWIBE in the list.
 
     Without a number, M. LUONGO = H. LUONGO, the number stays as it was read; it is 0 here.
+    With a number behind the sign as well, 19 M. ACUNA = 17 M. AMOURA, only that number and name are meant.
     """
     try:
         lines = SPELLING.read_text(encoding="utf-8-sig").upper().splitlines()
@@ -383,6 +384,9 @@ def spelled(player):
     """The right spelling of a name that was read nearly right."""
     if player is None:
         return None
+    if f"{player[0]} {player[1]}" in misread():
+        number,name = misread()[f"{player[0]} {player[1]}"]
+        return number or player[0],name
     # M. AMOURA is a player himself, but number 8 of Argentina is M. ACUNA.
     if player[1] in misread() and (player[1] not in listed() or misread()[player[1]][0]==player[0]):
         number,name = misread()[player[1]]
@@ -417,6 +421,22 @@ def numbers_alike(a,b):
     return len(wrong)==1 and (wrong[0] in TWINS or wrong[0][::-1] in TWINS)
 
 
+@lru_cache(1024)
+def only_one(name):
+    """Whether the list knows a single player with this name, so not TORRES, who may be FERRAN or PAU."""
+    return len(name)>=5 and name in everybody() and sum(other.endswith(" "+name) for other in listed())<=1
+
+
+def number_misread(a,b):
+    """One name with two numbers, of which the list has one and the other differs in one digit.
+
+    RMA - CHE, 1 January 2027: CASEMIRO was listed as 14 and 16, AZPILICUETA as 24 and 28.
+    """
+    x,y = str(a[0]),str(b[0])
+    return (a[1]==b[1] and len(x)==len(y)==2 and sum(p!=q for p,q in zip(x,y))==1
+            and sum(p[1] in spellings().get(p[0],()) for p in (a,b))==1 and only_one(a[1]))
+
+
 @lru_cache(20000)
 def one_man(a,b):
     """Whether two readings, number and name, are one player of one team.
@@ -428,6 +448,8 @@ def one_man(a,b):
     alike = ratio(last,rest)
     if a[0]==b[0]:
         return max(alike,ratio(a[1],b[1]))>=.55
+    if number_misread(a,b):
+        return True
     if alike<.8 or all(p[1] in spellings().get(p[0],()) for p in (a,b)):
         return False                        # both are in the list, so there are two of them
     if first and other:                     # two of one team with the same initial and name are hardly ever seen

@@ -3,6 +3,55 @@
 Membaca video pertandingan dari layar, URL stream, atau file, lalu memperkirakan tempo,
 pola serangan, dan skor. Semua hasil adalah estimasi.
 
+### Rating dan permainan terbuka khusus SABA
+
+Centang **Pemain → Laga ini dari SABA** hanya pada pertandingan SABA.
+Setelah satu menit dengan data gerak dan arah yang cukup, dashboard menampilkan
+alasan penilaian dan jumlah tembakan per tim dalam 30 detik terakhir.
+Tren membandingkan dua menit berturut-turut bila durasi bermain mencukupi.
+
+Dalam mode ini, skor minimal 65 berarti kedua tim mengancam. Masing-masing
+harus mencatat tembakan atau serangan yang membawa bola ke kotak lawan.
+Jika salah satu sisi hanya terlihat dari pergerakan pemain, perlu setidaknya
+dua kejadian pemain masuk kotak di sisi tersebut dan dua pergantian gerak maju
+dalam semenit. Kamera yang tidak memperlihatkan kotak dapat membuat tekanan
+luput. Saat cakupan kotak terbatas, keyakinan diturunkan.
+Kalau gerak pemain kurang terbaca tetapi tembakan atau bola masuk kotak sudah
+terlihat di kedua sisi, tulisannya tetap **TERBUKA (belum yakin)**, tanpa skor.
+Kalau baru satu sisi, yang ditulis hanya tim yang terlihat mengancam; aplikasi
+tidak menyebutnya tertutup karena serangan lawan mungkin luput.
+Di luar mode ini aturan lama tetap berlaku.
+
+Lihat [hasil kalibrasi arsip](uji_shot/saba/keterbukaan.md).
+
+Untuk merekam, buka **Rekam SABA.cmd** (setara dengan
+`monitor_video.py --rekam-saba` dalam mode layar). Penyimpanan JPG dimulai
+setelah mode SABA dicentang dan berhenti saat dinonaktifkan. Tanpa audio.
+Targetnya 10 FPS di tengah, 15 FPS dalam jarak 10 m dari batas kotak
+dan 25 FPS di dalam kotak atau selama tiga detik setelah tembakan terdeteksi.
+Saat bola tertutup pemain, zona terakhir dipertahankan hingga setengah detik.
+FPS aktual mengikuti sumber video dan kemampuan komputer.
+
+Jika jendela video dikenali, perekam mengambil gambar di sela analisis.
+Di `rekaman/latihan/*/daftar.csv`, baris **Tambahan SABA** adalah gambar
+yang disimpan sebelum hasil pelacakan tambahan tersedia. Koordinatnya tetap
+kosong di CSV. Dekat gawang, aplikasi memeriksa pantulan bola pada gambar
+tambahan di latar belakang. Rating diperbarui setelah tembakan, arah permainan,
+posisi bek dan nama pemain dapat dicocokkan. Gambar tambahan tidak menambah
+jumlah tembakan. Rekaman lebih rapat memakai ruang disk
+lebih cepat dan tetap mengikuti batas penyimpanan perekam.
+
+Di **Pemain**, centang **Laga ini dari SABA** saat mulai memantau SABA.
+Pilihan ini kembali mati setiap ganti laga. Biarkan mati untuk V-Soccer.
+Dashboard menampilkan perubahan nilai, alasannya, MOTM sementara dan peringatan
+pertahanan beserta sisi yang sering ditembus bila datanya tersedia.
+Blok bek diperkirakan dari lintasan bola, posisi pemain dan nama yang terbaca.
+Blok biasa bernilai +0,3 dan blok di garis gawang +0,6, tanpa dijumlahkan.
+
+**Riwayat SABA** membandingkan nilai terakhir berdasarkan tim, nama dan nomor
+pemain. Setelah nama dan urutan tim diketahui, data disimpan di subfolder
+`rating_saba` dalam folder catatan. Opsi `--tanpa-log` mematikan penyimpanan.
+
 ## Pemasangan
 
 ```powershell
@@ -230,6 +279,7 @@ Baris kuning bertanda ⚠ muncul kalau pembacaan buruk, beserta cara mengatasiny
   - Tiap kehilangan bola mengurangi 0,25 dan tiap rebut bola menambah 0,25. Hitungannya sama dengan **Bola hilang** di tabel tim: lawan harus benar-benar menguasai bola. Kalau nama pemainnya tidak terbaca, bola hilang itu hanya dihitung untuk tim, jadi jumlah pemain bisa lebih kecil daripada jumlah tim.
   - Tembakan yang melenceng, diblok, atau hasilnya tidak terbaca juga ditulis di samping nama, misalnya `1 tembakan`. Angkanya adalah semua tembakan pemain itu.
 - **Bek yang sering gagal memotong operan nilainya turun:** 0,2 untuk tiap kegagalan, mulai dari 2 kali dalam satu laga. Gagal berarti operan lawan lewat paling jauh 2 meter dari dia tetapi tetap sampai ke kawannya. Umpan lebih dari 25 meter tidak dihitung karena sering melambung di atasnya, begitu juga operan di daerah lawan. Pemainnya diambil dari nama yang tampil saat bola lewat; kiper tidak ikut. Gim tidak menampilkan posisi, jadi gelandang yang ikut bertahan juga bisa kena. Jumlahnya ada di **Detail** dan CSV (`gagal_potong_a_laga`, `pemain_gagal_a`).
+- **Pemain yang melewati lawan nilainya naik:** 0,2 tiap lawan, ditambah 0,2 kalau sekali lari melewati 2 lawan atau lebih (melewati 3 orang = 0,8). Lawannya harus berdiri di jalur ke gawang, lalu tertinggal di belakang pemain itu, dan nama di papan harus tetap satu orang; kalau namanya berganti, itu operan. Di catatan 12 laga (30 Desember 2026–1 Januari 2027) ini jarang: 6 lari, 2 di antaranya melewati 2 orang. Jumlahnya ada di **Detail**, baris **JAGO LEWATI LAWAN**, dan CSV (`pemain_melewati_a`).
 - **Bek yang dilewati nilainya turun:** 0,3 tiap kali. Dihitung kalau ia menghadang penyerang, lalu penyerang itu maju minimal 4 meter dengan bola di kakinya, bek itu tertinggal paling jauh 5 meter dari bola, dan tidak ada bek lain di depannya. Di catatan 29–31 Desember 2026, 15 dari 35 kejadian ini berlanjut jadi tembakan, dibanding 18 dari 169 saat bek menang. Jumlahnya ada di **Detail** dan CSV (`bek_dilewati_a_laga`, `pemain_dilewati_a`).
 - **Hadangan bek menambah nilai:** 0,2 tiap kali ia mematikan penyerang (lihat bagian berikutnya). Kalau bolanya juga ia rebut, yang dihitung hanya rebutannya.
 - **Umpan sebelum tembakan:** pengoper yang bolanya langsung ditembak penerimanya dalam 6 detik mendapat 0,8 kalau jadi gol (`assist`) dan 0,2 kalau tidak (`umpan jadi tembakan`). Hanya dihitung kalau nama keduanya terbaca.

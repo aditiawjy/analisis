@@ -196,7 +196,9 @@ def openness_text(reading,elapsed=0,names=None):
         note += "  (belum yakin)"
     if swing:
         score = reading["skor_keterbukaan"]
-        return "1 MENIT TERAKHIR:  "+swing+(f"  ·  {state.lower()} {score}/100{note}" if score!="" else "")
+        return "1 MENIT TERAKHIR:  "+swing+(f"  ·  {state.lower()} {score}/100{note}" if score!="" else f"  ·  terbuka{note}" if state=="Terbuka" else "")
+    if reading["skor_keterbukaan"]=="" and state=="Terbuka":      # seen from the threats alone
+        return f"1 MENIT TERAKHIR:  TERBUKA  ·  kedua tim mengancam kotak lawan{note}"
     if reading["skor_keterbukaan"]=="":
         return "1 MENIT TERAKHIR:  "+("jeda" if state=="Jeda" else "belum cukup terbaca")
     way = reading["arah_gerak"]

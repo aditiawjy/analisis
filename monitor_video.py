@@ -145,13 +145,15 @@ class LiveCadence:
     """Schedule capture starts on the same clock, including grab and render time."""
     def __init__(self):
         self.deadline = None
+        self.interval = ANALYSIS_INTERVAL
 
-    def delay(self, started, finished):
-        if self.deadline is None or abs(started-self.deadline)>=ANALYSIS_INTERVAL:
+    def delay(self, started, finished, interval=ANALYSIS_INTERVAL):
+        if self.deadline is None or interval!=self.interval or abs(started-self.deadline)>=interval:
             self.deadline = started
-        self.deadline += ANALYSIS_INTERVAL
+        self.interval = interval
+        self.deadline += interval
         # Recover normal capture jitter gradually. Never replay missed frames.
-        target = max(started+.065,self.deadline)
+        target = max(started+.65*interval,self.deadline)
         return max(1,round(1000*(target-finished)))
 
 
@@ -2093,7 +2095,11 @@ def main():
     parser.add_argument("--debug-analisis",action="store_true",help="Tampilkan perubahan visual, kamera dan tempo mentah.")
     parser.add_argument("--rekam",action="store_true",
                         help="Mode layar: simpan gambar permainan ke rekaman/latihan/ sebagai bahan latihan pengenal bola.")
+    parser.add_argument("--rekam-saba",action="store_true",
+                        help="Simpan gambar hanya saat rating SABA aktif, tanpa audio.")
     args = parser.parse_args()
+    if args.rekam_saba and (args.source or args.rekam):
+        parser.error("--rekam-saba hanya untuk mode layar tanpa --rekam.")
     if args.rekam and args.source:
         parser.error("--rekam hanya untuk mode layar, tanpa --sumber.")
     DEBUG_ANALYSIS = args.debug_analisis
@@ -2217,23 +2223,26 @@ def main():
     analyzer = MatchAnalyzer(window_sec=max(60.0, args.jendela * 4))
 
     full_speed()
-    if args.rekam:
+    if args.rekam or args.rekam_saba:
         from rekam_latihan import TrainingRecorder
-        saving = TrainingRecorder()
+        saving = TrainingRecorder(saba_only=args.rekam_saba)
         print(f"Perekam latihan aktif: {saving.folder}",flush=True)
     else:
         saving = nullcontext()
+    from saba_rating import ExtraAnalysis
     with (mss.MSS() as capture, ThreadPoolExecutor(max_workers=1) as executor,
+          ExtraAnalysis() as extra_analysis,
           ThreadPoolExecutor(max_workers=1) as name_reader, AnalysisLogger(args.log) as logger,
           saving as recorder):
         source = VideoSource(capture,area)
-        if recorder:
+        if recorder and not args.rekam_saba:
             from rekam_suara import SoundRecorder
             recorder.sound = SoundRecorder(source.program,lambda:recorder.place)
         players[0].enable_names(tesseract,name_reader)
         official = dashboard.official = score_tracker.official
         official.executable = tesseract
         memory = MatchMemory(logger.path.parent if logger.path else None)
+        dashboard.rating_folder = logger.path.parent if logger.path else None
         if logger.path:
             score_tracker.recap = logger.path.parent
         players[0].remember = lambda itself=False:memory.recall(players[0],score_tracker,time.monotonic(),itself)
@@ -2427,6 +2436,10 @@ def main():
             nonlocal previous, previous_pitch, was_large, place
             started = time.perf_counter()
             source.follow()
+            if recorder and recorder.extra and (not players[0].form.saba_active
+                    or source.problem or not source.settled or source.target is None):
+                recorder.extra.clear()
+                extra_analysis.clear()
             dashboard.notice = source.notice
             dashboard.covered = source.covered
             if source.problem or (source.target is None and dashboard.overlaps()):
@@ -2453,6 +2466,9 @@ def main():
             try:
                 screenshot = source.grab(area)
             except mss.ScreenShotError as error:
+                if recorder and recorder.extra:
+                    recorder.extra.clear()
+                    extra_analysis.clear()
                 previous = None
                 previous_pitch = None
                 queue.clear()
@@ -2509,15 +2525,20 @@ def main():
                     rgb=rgb, paced=True, now=taken,
                 )
                 if recorder:
-                    recorder.observe(rgb,frame_time,players[0],logger.match_number,
-                                     score_tracker.clock,"-".join(map(str,score_tracker.score or ())))
+                    extras = recorder.observe(rgb,frame_time,players[0],logger.match_number,
+                                              score_tracker.clock,"-".join(map(str,score_tracker.score or ())),source=source)
+                    if extras is not None and players[0].form.saba_active:
+                        extra_analysis.observe(players[0],frame_time,rgb,extras)
+                    else:
+                        extra_analysis.clear()
                 if score > 18.0 and not was_large:
                     debug_print(f"{time.strftime('%H:%M:%S')} - {label} ({score:.1f}%)", flush=True)
                 was_large = score > 18.0
             previous = current
             previous_pitch = curr_pitch
             dashboard.draw(rgb, tempo, now=frame_time)
-            root.after(cadence.delay(started,time.perf_counter()),update)
+            interval = players[0].live_interval(time.monotonic())
+            root.after(cadence.delay(started,time.perf_counter(),interval),update)
 
         root.after(0, update)
         if stat_areas and tesseract:
